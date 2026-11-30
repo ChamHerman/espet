@@ -188,4 +188,4 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
 - No fake data: charts render only from real endpoints/localStorage samples;
   unavailable device features (e.g. the camera endpoint until firmware ships
   it) show a clear offline state, never a placeholder frame.
-- Destructive actions go through `confirm()`; dirty state guards navigation.
+- Destructive actions go through `confirm()` (or exact typed-sentence confirmation modals for batch/bulk RAG vector deletion); dirty state guards navigation.
