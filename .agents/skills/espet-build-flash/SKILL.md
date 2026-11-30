@@ -48,7 +48,7 @@ mimiclaw.bin binary size 0x...  Smallest app partition is 0x300000 ... free.
 - Report the binary size / partition-free line to the user.
 - New `.c` files must be registered in `main/CMakeLists.txt` `SRCS` or the
   link fails — check that before blaming the toolchain.
-- Repo rule (AGENTS.md): after editing `mimi_secrets.h`, `partitions.csv`, or
+- Repo rule (AGENTS.md): after editing `partitions.csv` or
   `sdkconfig.defaults*`, run `idf.py fullclean` first, then build.
 
 ## Flash

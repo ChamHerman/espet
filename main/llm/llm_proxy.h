@@ -8,7 +8,7 @@
 #include "mimi_config.h"
 
 /**
- * Initialize the LLM proxy. Reads model from build-time secrets (mimi_secrets.h) or defaults, and API key / provider from secrets / NVS.
+ * Initialize the LLM proxy. Loads model, provider, and API key from NVS or defaults.
  */
 esp_err_t llm_proxy_init(void);
 

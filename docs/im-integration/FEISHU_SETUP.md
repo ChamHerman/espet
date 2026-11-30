@@ -107,31 +107,9 @@ MimiClaw currently does not verify these tokens, so you can leave them empty for
 
 ## Step 4: Configure MimiClaw
 
-You need to provide the **App ID** and **App Secret** to MimiClaw.
+You need to provide the **App ID** and **App Secret** via the Serial CLI:
 
-### Option 1: Build-time Configuration
-
-1. Copy the secrets template if you haven't already:
-
-```bash
-cp main/mimi_secrets.h.example main/mimi_secrets.h
-```
-
-2. Edit `main/mimi_secrets.h`:
-
-```c
-#define MIMI_SECRET_FEISHU_APP_ID     "cli_xxxxxxxxxxxxxx"
-#define MIMI_SECRET_FEISHU_APP_SECRET "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-```
-
-3. Rebuild and flash:
-
-```bash
-idf.py fullclean && idf.py build
-idf.py -p PORT flash monitor
-```
-
-### Option 2: Runtime Configuration via Serial CLI
+### Runtime Configuration via Serial CLI
 
 Connect to the UART (COM) port and run:
 

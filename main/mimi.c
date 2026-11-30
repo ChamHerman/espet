@@ -2,6 +2,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_event.h"
 #include "esp_system.h"
@@ -44,6 +45,9 @@ extern char s_last_chat_id[64]; // Tracked by telegram_bot for camera sends
 static camera_fb_t *s_snap_fb = NULL;
 static volatile bool s_snap_in_flight = false;
 
+#define SNAP_WORKER_STACK_SIZE 16384
+#define SNAP_QUEUE_LEN         2
+
 typedef struct {
     camera_fb_t *fb;
     uint32_t hold_ms;
@@ -51,12 +55,15 @@ typedef struct {
     double rms;
 } snap_job_t;
 
-static void snap_process_task(void *arg)
+static QueueHandle_t s_snap_queue = NULL;
+static TaskHandle_t  s_snap_task  = NULL;
+static StackType_t  *s_snap_stack = NULL;  /* PSRAM-allocated so internal SRAM exhaustion cannot block snaps */
+static StaticTask_t *s_snap_tcb   = NULL;  /* internal RAM */
+
+static void snap_process_job(snap_job_t *job)
 {
-    snap_job_t *job = (snap_job_t *)arg;
     if (!job) {
         s_snap_in_flight = false;
-        vTaskDelete(NULL);
         return;
     }
 
@@ -75,7 +82,6 @@ static void snap_process_task(void *arg)
         if (fb) tool_camera_return_picture(fb);
         s_snap_in_flight = false;
         display_status_idle();
-        vTaskDelete(NULL);
         return;
     }
 
@@ -111,6 +117,28 @@ static void snap_process_task(void *arg)
         ESP_LOGI(TAG, "Vision response: '%s' (OLED: '%s' / '%s')",
                  reply, oled_l1, oled_l2);
         voice_client_speak_with_display(reply, oled_l1[0] ? oled_l1 : NULL, oled_l2[0] ? oled_l2 : NULL);
+
+        /* Record camera interaction in unified session after playback so follow-up
+         * corrections or questions on Telegram/Voice have full context (0 ms I/O impact). */
+        const char *session_id = session_resolve_id(MIMI_CHAN_SYSTEM, "camera");
+        if (transcript && transcript[0] != '\0') {
+            size_t ulen = strlen("[via camera+voice, STT transcript]: ") + strlen(transcript) + 1;
+            char *user_line = malloc(ulen);
+            if (user_line) {
+                snprintf(user_line, ulen, "[via camera+voice, STT transcript]: %s", transcript);
+                session_append(session_id, "user", user_line);
+                free(user_line);
+            }
+        } else {
+            session_append(session_id, "user", "[via camera snapshot]: (photo captured)");
+        }
+        size_t alen = strlen("[via camera]: ") + strlen(reply) + 1;
+        char *asst_line = malloc(alen);
+        if (asst_line) {
+            snprintf(asst_line, alen, "[via camera]: %s", reply);
+            session_append(session_id, "assistant", asst_line);
+            free(asst_line);
+        }
         free(reply);
     } else {
         ESP_LOGW(TAG, "Vision query returned no reply or failed");
@@ -128,7 +156,54 @@ static void snap_process_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(1500));
     display_status_idle();
     s_snap_in_flight = false;
-    vTaskDelete(NULL);
+}
+
+static void snap_worker_task(void *arg)
+{
+    (void)arg;
+    snap_job_t *job = NULL;
+    while (1) {
+        if (xQueueReceive(s_snap_queue, &job, portMAX_DELAY) == pdTRUE) {
+            snap_process_job(job);
+        }
+    }
+}
+
+static bool snap_worker_ensure_started(void)
+{
+    if (s_snap_task && s_snap_queue) {
+        return true;
+    }
+    if (!s_snap_queue) {
+        s_snap_queue = xQueueCreate(SNAP_QUEUE_LEN, sizeof(snap_job_t *));
+    }
+    if (!s_snap_queue) {
+        ESP_LOGE(TAG, "Failed to create snap queue");
+        return false;
+    }
+    if (!s_snap_task) {
+        if (!s_snap_stack) {
+            s_snap_stack = heap_caps_malloc(SNAP_WORKER_STACK_SIZE * sizeof(StackType_t), MALLOC_CAP_SPIRAM);
+        }
+        if (!s_snap_tcb) {
+            s_snap_tcb = heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        }
+        if (s_snap_stack && s_snap_tcb) {
+            s_snap_task = xTaskCreateStatic(snap_worker_task, "snap_proc",
+                                            SNAP_WORKER_STACK_SIZE, NULL, 5,
+                                            s_snap_stack, s_snap_tcb);
+        }
+        if (!s_snap_task) {
+            free(s_snap_stack); s_snap_stack = NULL;
+            free(s_snap_tcb);   s_snap_tcb = NULL;
+            xTaskCreate(snap_worker_task, "snap_proc", 8192, NULL, 5, &s_snap_task);
+        }
+    }
+    if (!s_snap_task) {
+        ESP_LOGE(TAG, "Failed to start snap_worker_task");
+        return false;
+    }
+    return true;
 }
 
 static void on_camera_button_down(void)
@@ -211,8 +286,8 @@ static void on_camera_button_up(uint32_t hold_duration_ms)
     s_snap_fb = NULL;
     s_snap_in_flight = true;
 
-    if (xTaskCreate(snap_process_task, "snap_proc", 16384, job, 5, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create snap_process_task");
+    if (!snap_worker_ensure_started() || xQueueSend(s_snap_queue, &job, 0) != pdTRUE) {
+        ESP_LOGE(TAG, "Failed to enqueue snap job (queue/worker unavailable)");
         tool_audio_manual_capture_release();
         tool_camera_return_picture(job->fb);
         free(job);
@@ -290,6 +365,40 @@ static bool should_speak_reply(const char *content)
 }
 
 
+static void dispatch_voice_turn_async(const char *content, uint32_t turn_gen, bool force_speak)
+{
+    bool speak = force_speak ? (content && content[0] != '\0') : should_speak_reply(content);
+    if (speak) {
+        if (!voice_client_speak_async_turn(content, NULL, NULL, turn_gen)) {
+            voice_client_turn_finished(turn_gen);
+        }
+    } else {
+        voice_client_turn_finished(turn_gen);
+    }
+}
+
+typedef esp_err_t (*outbound_send_fn_t)(const char *chat_id, const char *text);
+
+static esp_err_t send_with_retries(const char *chan_label, outbound_send_fn_t fn,
+                                   const char *chat_id, const char *text)
+{
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 1; attempt <= TG_SEND_RETRIES; attempt++) {
+        err = fn(chat_id, text);
+        if (err == ESP_OK) {
+            return ESP_OK;
+        }
+        if (attempt < TG_SEND_RETRIES) {
+            ESP_LOGW(TAG, "%s send failed (attempt %d/%d) — retrying in %d s",
+                     chan_label, attempt, TG_SEND_RETRIES, TG_SEND_RETRY_MS / 1000);
+            vTaskDelay(pdMS_TO_TICKS(TG_SEND_RETRY_MS));
+        }
+    }
+    ESP_LOGE(TAG, "%s send failed for %s after %d attempts: %s",
+             chan_label, chat_id, TG_SEND_RETRIES, esp_err_to_name(err));
+    return err;
+}
+
 static void outbound_dispatch_task(void *arg)
 {
     ESP_LOGI(TAG, "Outbound dispatch started");
@@ -309,75 +418,22 @@ static void outbound_dispatch_task(void *arg)
         ESP_LOGI(TAG, "Dispatching response to %s:%s", msg.channel, msg.chat_id);
 
         if (strcmp(msg.channel, MIMI_CHAN_TELEGRAM) == 0) {
+            /* Start speaker asynchronously first so TTS fetch/playback runs in parallel with Telegram HTTP */
+            dispatch_voice_turn_async(msg.content, msg.turn_gen, false);
             if (msg.chat_id[0] == '\0') {
                 ESP_LOGW(TAG, "Skipping Telegram send: chat_id is empty");
-                voice_client_turn_finished(msg.turn_gen);
-            } else {
-                esp_err_t send_err = ESP_FAIL;
-                for (int attempt = 1; attempt <= TG_SEND_RETRIES; attempt++) {
-                    send_err = telegram_send_message(msg.chat_id, msg.content);
-                    if (send_err == ESP_OK) {
-                        break;
-                    }
-                    if (attempt < TG_SEND_RETRIES) {
-                        ESP_LOGW(TAG, "Telegram send failed (attempt %d/%d) — "
-                                      "retrying in %d s", attempt,
-                                 TG_SEND_RETRIES, TG_SEND_RETRY_MS / 1000);
-                        vTaskDelay(pdMS_TO_TICKS(TG_SEND_RETRY_MS));
-                    }
-                }
-                if (send_err != ESP_OK) {
-                    ESP_LOGE(TAG, "Telegram send failed for %s after %d attempts: %s",
-                             msg.chat_id, TG_SEND_RETRIES,
-                             esp_err_to_name(send_err));
-                    voice_client_turn_finished(msg.turn_gen);
-                } else {
-                    ESP_LOGI(TAG, "Telegram send success for %s (%d bytes)", msg.chat_id, (int)strlen(msg.content));
-                    /* Final agent replies are spoken too (user request):
-                     * every text answer also comes out of the speaker. */
-                    if (should_speak_reply(msg.content)) {
-                        voice_client_speak_turn(msg.content, msg.turn_gen);
-                    } else {
-                        voice_client_turn_finished(msg.turn_gen);
-                    }
-                }
+            } else if (send_with_retries("Telegram", telegram_send_message, msg.chat_id, msg.content) == ESP_OK) {
+                ESP_LOGI(TAG, "Telegram send success for %s (%d bytes)", msg.chat_id, (int)strlen(msg.content));
             }
 #if MIMI_CLOUD_LINK_ENABLE
         } else if (strcmp(msg.channel, MIMI_CHAN_CLOUD) == 0) {
-            /* Hybrid mode: replies to cloud-routed Telegram messages go back
-             * through the gateway. Same retry discipline as Telegram sends. */
+            /* Enqueue TTS first (<1ms) then push Cloud Link WS text immediately so both run in parallel */
+            dispatch_voice_turn_async(msg.content, msg.turn_gen, false);
             if (msg.chat_id[0] == '\0') {
                 ESP_LOGW(TAG, "Skipping cloud send: chat_id is empty");
-                voice_client_turn_finished(msg.turn_gen);
-            } else {
-                esp_err_t send_err = ESP_FAIL;
-                for (int attempt = 1; attempt <= TG_SEND_RETRIES; attempt++) {
-                    send_err = cloud_link_send_text(msg.chat_id, msg.content);
-                    if (send_err == ESP_OK) {
-                        break;
-                    }
-                    if (attempt < TG_SEND_RETRIES) {
-                        ESP_LOGW(TAG, "Cloud send failed (attempt %d/%d) — "
-                                      "retrying in %d s", attempt,
-                                 TG_SEND_RETRIES, TG_SEND_RETRY_MS / 1000);
-                        vTaskDelay(pdMS_TO_TICKS(TG_SEND_RETRY_MS));
-                    }
-                }
-                if (send_err != ESP_OK) {
-                    ESP_LOGE(TAG, "Cloud send failed for %s after %d attempts: %s",
-                             msg.chat_id, TG_SEND_RETRIES,
-                             esp_err_to_name(send_err));
-                    voice_client_turn_finished(msg.turn_gen);
-                } else {
-                    ESP_LOGI(TAG, "Cloud send success for %s (%d bytes)",
-                             msg.chat_id, (int)strlen(msg.content));
-                    /* Final agent replies are spoken too (user request) */
-                    if (should_speak_reply(msg.content)) {
-                        voice_client_speak_turn(msg.content, msg.turn_gen);
-                    } else {
-                        voice_client_turn_finished(msg.turn_gen);
-                    }
-                }
+            } else if (send_with_retries("Cloud", cloud_link_send_text, msg.chat_id, msg.content) == ESP_OK) {
+                ESP_LOGI(TAG, "Cloud send success for %s (%d bytes)",
+                         msg.chat_id, (int)strlen(msg.content));
             }
         }
 #endif
@@ -400,15 +456,10 @@ static void outbound_dispatch_task(void *arg)
             voice_client_turn_finished(msg.turn_gen);
         } else if (strcmp(msg.channel, MIMI_CHAN_SYSTEM) == 0) {
             ESP_LOGI(TAG, "System message [%s]: %.128s", msg.chat_id, msg.content);
-            /* Voice pipeline output: bridge to Telegram chat so user sees output
-             * while speaker is unavailable/untested, and speak through MAX98357A speaker. */
+            /* Voice pipeline output: launch TTS worker asynchronously (<1ms) and immediately
+             * send the reply to Telegram/Chat in parallel instead of waiting for WAV playback. */
             if (strcmp(msg.chat_id, "voice") == 0) {
-                /* Audio-First: speak through MAX98357A speaker immediately without waiting for Telegram HTTP roundtrip */
-                if (msg.content) {
-                    voice_client_speak_turn(msg.content, msg.turn_gen);
-                } else {
-                    voice_client_turn_finished(msg.turn_gen);
-                }
+                dispatch_voice_turn_async(msg.content, msg.turn_gen, true);
                 if (msg.turn_gen == 0 || !voice_client_is_turn_aborted(msg.turn_gen)) {
                     size_t prefix_len = strlen("🤖 ESPET: ");
                     size_t content_len = msg.content ? strlen(msg.content) : 0;
@@ -479,6 +530,7 @@ void app_main(void)
     ESP_ERROR_CHECK(llm_proxy_init());
     ESP_ERROR_CHECK(tool_registry_init());
     ESP_ERROR_CHECK(tool_camera_init());
+    snap_worker_ensure_started();
     ESP_ERROR_CHECK(button_handler_init(on_camera_button_down, on_camera_button_up));
     ESP_ERROR_CHECK(cron_service_init());
     ESP_ERROR_CHECK(heartbeat_init());

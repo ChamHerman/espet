@@ -21,7 +21,7 @@
 
 static const char *TAG = "telegram";
 
-static char s_bot_token[128] = MIMI_SECRET_TG_TOKEN;
+static char s_bot_token[128] = {0};
 static char s_last_chat_id[64] = {0};
 static int64_t s_update_offset = 0;
 static int64_t s_last_saved_offset = -1;
@@ -466,18 +466,11 @@ static void telegram_poll_task(void *arg)
 
 esp_err_t telegram_bot_init(void)
 {
-    /* Build-time secret takes priority */
-    if (MIMI_SECRET_TG_TOKEN[0] != '\0') {
-        strncpy(s_bot_token, MIMI_SECRET_TG_TOKEN, sizeof(s_bot_token) - 1);
-    }
-
     nvs_handle_t nvs;
     if (nvs_open(MIMI_NVS_TG, NVS_READWRITE, &nvs) == ESP_OK) {
         char nvs_token[128] = {0};
         size_t len = sizeof(nvs_token);
-        bool has_nvs_token = (nvs_get_str(nvs, MIMI_NVS_KEY_TG_TOKEN, nvs_token, &len) == ESP_OK && nvs_token[0]);
-
-        if (s_bot_token[0] == '\0' && has_nvs_token) {
+        if (nvs_get_str(nvs, MIMI_NVS_KEY_TG_TOKEN, nvs_token, &len) == ESP_OK && nvs_token[0]) {
             strncpy(s_bot_token, nvs_token, sizeof(s_bot_token) - 1);
         }
 

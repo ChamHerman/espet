@@ -31,6 +31,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "cJSON.h"
 #include "esp_mac.h"
 #include "mbedtls/base64.h"
@@ -54,6 +56,10 @@ static const char *TAG = "voice";
 #define VOICE_TASK_STACK       (12 * 1024)  /* stack lives in PSRAM */
 #define VOICE_TASK_PRIO        3            /* low priority to not starve IDLE0 */
 #define VOICE_TASK_CORE        0            /* Core 0 */
+#define VOICE_TTS_TASK_STACK   (12 * 1024)  /* stack lives in PSRAM */
+#define VOICE_TTS_TASK_PRIO    5            /* matches outbound dispatcher */
+#define VOICE_TTS_TASK_CORE    0            /* Core 0 */
+#define VOICE_TTS_QUEUE_LEN    4
 
 #define VAD_CHUNK_MS           32           /* 32 ms frame */
 #define VAD_CHUNK_SAMPLES      (TOOL_AUDIO_SAMPLE_RATE * VAD_CHUNK_MS / 1000) /* 512 samples */
@@ -105,6 +111,18 @@ static const char *TAG = "voice";
 static TaskHandle_t         s_voice_task     = NULL;
 static StackType_t         *s_voice_stack    = NULL;  /* PSRAM-allocated */
 static StaticTask_t        *s_voice_tcb      = NULL;  /* internal RAM */
+typedef struct {
+    char    *text;
+    char     line1[17];
+    char     line2[17];
+    uint32_t turn_gen;
+} voice_tts_job_t;
+static QueueHandle_t        s_tts_queue      = NULL;
+static TaskHandle_t         s_tts_task       = NULL;
+static StackType_t         *s_tts_stack      = NULL;  /* PSRAM-allocated */
+static StaticTask_t        *s_tts_tcb        = NULL;  /* internal RAM */
+static StaticSemaphore_t    s_tts_init_buf;
+static SemaphoreHandle_t    s_tts_init_mutex = NULL;
 static volatile bool        s_running        = false;
 static volatile bool        s_listen_enabled = true;  /* autonomous VAD listener toggle (always on by default) */
 static portMUX_TYPE         s_voice_mux      = portMUX_INITIALIZER_UNLOCKED;
@@ -386,7 +404,8 @@ static void ack_play(void)
  * STT: POST raw PCM → {"text": ..., "raw_text": ..., "wake_matched": ...}
  * --------------------------------------------------------------------- */
 
-bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_result_t *out_res)
+bool voice_client_transcribe_with_mode(const int16_t *pcm, size_t samples,
+                                       const char *stt_mode, voice_stt_result_t *out_res)
 {
     if (!out_res) return false;
     memset(out_res, 0, sizeof(*out_res));
@@ -423,6 +442,9 @@ bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_
     }
     esp_http_client_set_header(client, "Authorization", "Bearer " MIMI_BACKEND_API_KEY);
     esp_http_client_set_header(client, "Content-Type", "application/octet-stream");
+    if (stt_mode && stt_mode[0] != '\0') {
+        esp_http_client_set_header(client, "X-STT-Mode", stt_mode);
+    }
     {
         char rate_hdr[12];
         snprintf(rate_hdr, sizeof(rate_hdr), "%d", TOOL_AUDIO_SAMPLE_RATE);
@@ -481,10 +503,15 @@ bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_
     return ok;
 }
 
+bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_result_t *out_res)
+{
+    return voice_client_transcribe_with_mode(pcm, samples, "wake", out_res);
+}
+
 char *voice_client_transcribe(const int16_t *pcm, size_t samples)
 {
     voice_stt_result_t res;
-    if (!voice_client_transcribe_full(pcm, samples, &res)) {
+    if (!voice_client_transcribe_with_mode(pcm, samples, "command", &res)) {
         return NULL;
     }
     char *ret = NULL;
@@ -758,11 +785,23 @@ static uint8_t *voice_tts_fetch(const char *text, size_t *out_len,
     return wav;
 }
 
+static void word_wrap_oled(const char *text, char *l1, size_t l1_sz, char *l2, size_t l2_sz);
+
 static void voice_speak_internal(const char *text, const char *display_l1,
                                  const char *display_l2, uint32_t turn_gen)
 {
     if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
         return;
+    }
+
+    /* Update OLED immediately before blocking on HTTP TTS synthesis. */
+    if ((display_l1 && display_l1[0]) || (display_l2 && display_l2[0])) {
+        display_status_set_text_timed(display_l1 ? display_l1 : "", display_l2 ? display_l2 : "", 8000);
+    } else if (!display_status_is_held() && text && text[0]) {
+        char l1[17] = {0};
+        char l2[17] = {0};
+        word_wrap_oled(text, l1, sizeof(l1), l2, sizeof(l2));
+        display_status_set_text_timed(l1, l2, 8000);
     }
 
     tool_audio_speaker_session_begin();
@@ -782,17 +821,10 @@ static void voice_speak_internal(const char *text, const char *display_l1,
         tool_audio_speaker_session_end();
         return;
     }
-    if ((display_l1 && display_l1[0]) || (display_l2 && display_l2[0])) {
-        display_status_set_text_timed(display_l1 ? display_l1 : "", display_l2 ? display_l2 : "", 8000);
-    } else if (!display_status_is_held()) {
-        if (fetched_l1[0] || fetched_l2[0]) {
-            display_status_set_text_timed(fetched_l1, fetched_l2, 8000);
-        } else if (text && text[0]) {
-            char l1[17] = {0};
-            char l2[17] = {0};
-            word_wrap_oled(text, l1, sizeof(l1), l2, sizeof(l2));
-            display_status_set_text_timed(l1, l2, 8000);
-        }
+    /* Refine OLED summary with backend keywords if no explicit/agent summary is held. */
+    if (!(display_l1 && display_l1[0]) && !(display_l2 && display_l2[0]) &&
+        !display_status_is_held() && (fetched_l1[0] || fetched_l2[0])) {
+        display_status_set_text_timed(fetched_l1, fetched_l2, 8000);
     }
     esp_err_t perr = tool_audio_play_wav_turn(wav, wav_len, turn_gen);
     free(wav);
@@ -926,7 +958,7 @@ static void voice_run_command(void)
              (unsigned)samples, (unsigned)dur);
 
     voice_stt_result_t stt_res = {0};
-    bool ok = voice_client_transcribe_full(pcm, samples, &stt_res);
+    bool ok = voice_client_transcribe_with_mode(pcm, samples, "command", &stt_res);
     if (!ok) {
         ESP_LOGW(TAG, "transcript failed or backend unavailable");
         telegram_send_to_last_chat("⚠️ Speech recognition failed or backend unavailable.");
@@ -971,10 +1003,13 @@ static void voice_run_command(void)
         return;
     }
 
-    /* Provide immediate feedback of recognized user command to Telegram */
-    char you_msg[384];
-    snprintf(you_msg, sizeof(you_msg), "🗣️ You: \"%s\"", cmd_text);
-    telegram_send_to_last_chat(you_msg);
+    /* Queue agent work first so LLM processing runs in parallel with Telegram echo */
+    char *you_msg = NULL;
+    size_t you_sz = strlen("🗣️ You: \"\"") + strlen(cmd_text) + 1;
+    you_msg = malloc(you_sz);
+    if (you_msg) {
+        snprintf(you_msg, you_sz, "🗣️ You: \"%s\"", cmd_text);
+    }
 
     uint32_t new_gen = voice_client_turn_begin(0);
     mimi_msg_t msg = {0};
@@ -995,7 +1030,11 @@ static void voice_run_command(void)
                  (unsigned long)new_gen, cmd_text);
         s_vad_busy = false;
         display_status_set("Thinking...", "");
+        if (you_msg) {
+            telegram_send_to_last_chat(you_msg);
+        }
     }
+    free(you_msg);
 }
 
 /* -----------------------------------------------------------------------
@@ -1245,10 +1284,6 @@ static void voice_task(void *arg)
                 /* Case 1: One-shot command! E.g. "Hey Mimi turn on the LED" */
                 ESP_LOGI(TAG, "*** ONE-SHOT COMMAND: '%.60s' ***", stt_res.text);
                 display_status_set("Thinking...", "");
-                char notif[384];
-                snprintf(notif, sizeof(notif), "🎤 Wake word matched: %s\n🗣️ You: \"%s\"",
-                         stt_res.wake_word ? stt_res.wake_word : "ESPET", stt_res.text);
-                telegram_send_to_last_chat(notif);
 
                 uint32_t new_gen = voice_client_turn_begin(0);
                 mimi_msg_t msg = {0};
@@ -1267,6 +1302,10 @@ static void voice_task(void *arg)
                     ESP_LOGI(TAG, "one-shot command queued to agent (gen=%lu): %.60s",
                              (unsigned long)new_gen, stt_res.text);
                     tool_audio_ring_flush();
+                    char notif[384];
+                    snprintf(notif, sizeof(notif), "🎤 Wake word matched: %s\n🗣️ You: \"%s\"",
+                             stt_res.wake_word ? stt_res.wake_word : "ESPET", stt_res.text);
+                    telegram_send_to_last_chat(notif);
                 }
                 s_vad_busy = false;
             } else {
@@ -1349,8 +1388,121 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
     return !aborted;
 }
 
+static void voice_tts_worker_task(void *arg)
+{
+    (void)arg;
+    voice_tts_job_t job;
+    while (1) {
+        if (xQueueReceive(s_tts_queue, &job, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        if (job.text) {
+            voice_client_speak_with_display_turn(
+                job.text,
+                job.line1[0] ? job.line1 : NULL,
+                job.line2[0] ? job.line2 : NULL,
+                job.turn_gen);
+            free(job.text);
+        } else {
+            voice_client_turn_finished(job.turn_gen);
+        }
+    }
+}
+
+static bool voice_tts_worker_ensure_started(void)
+{
+    if (s_tts_task && s_tts_queue) {
+        return true;
+    }
+
+    taskENTER_CRITICAL(&s_voice_mux);
+    if (!s_tts_init_mutex) {
+        s_tts_init_mutex = xSemaphoreCreateMutexStatic(&s_tts_init_buf);
+    }
+    taskEXIT_CRITICAL(&s_voice_mux);
+
+    if (!s_tts_init_mutex || xSemaphoreTake(s_tts_init_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        return false;
+    }
+
+    bool ok = (s_tts_task != NULL && s_tts_queue != NULL);
+    if (!ok) {
+        if (!s_tts_queue) {
+            s_tts_queue = xQueueCreate(VOICE_TTS_QUEUE_LEN, sizeof(voice_tts_job_t));
+        }
+        if (s_tts_queue && !s_tts_task) {
+            if (!s_tts_stack) {
+                s_tts_stack = heap_caps_malloc(VOICE_TTS_TASK_STACK * sizeof(StackType_t), MALLOC_CAP_SPIRAM);
+            }
+            if (!s_tts_tcb) {
+                s_tts_tcb = heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            }
+            if (s_tts_stack && s_tts_tcb) {
+                s_tts_task = xTaskCreateStatic(voice_tts_worker_task, "voice_tts",
+                                               VOICE_TTS_TASK_STACK, NULL,
+                                               VOICE_TTS_TASK_PRIO, s_tts_stack, s_tts_tcb);
+            }
+            if (!s_tts_task) {
+                free(s_tts_stack); s_tts_stack = NULL;
+                free(s_tts_tcb);   s_tts_tcb = NULL;
+                xTaskCreatePinnedToCore(voice_tts_worker_task, "voice_tts",
+                                        6 * 1024, NULL,
+                                        VOICE_TTS_TASK_PRIO, &s_tts_task,
+                                        VOICE_TTS_TASK_CORE);
+            }
+        }
+        ok = (s_tts_task != NULL && s_tts_queue != NULL);
+    }
+
+    xSemaphoreGive(s_tts_init_mutex);
+    return ok;
+}
+
+bool voice_client_speak_async_turn(const char *text, const char *line1,
+                                   const char *line2, uint32_t turn_gen)
+{
+    if (!text || !*text) {
+        voice_client_turn_finished(turn_gen);
+        return false;
+    }
+    if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
+        ESP_LOGW(TAG, "Skipping aborted async TTS enqueue (gen=%lu)", (unsigned long)turn_gen);
+        voice_client_turn_finished(turn_gen);
+        return false;
+    }
+    if (!voice_tts_worker_ensure_started()) {
+        ESP_LOGW(TAG, "TTS worker unavailable, falling back to synchronous speak");
+        return voice_client_speak_with_display_turn(text, line1, line2, turn_gen);
+    }
+
+    if ((line1 && line1[0]) || (line2 && line2[0])) {
+        display_status_set_text_timed(line1 ? line1 : "", line2 ? line2 : "", 8000);
+    }
+
+    voice_tts_job_t job = {0};
+    job.text = strdup(text);
+    if (!job.text) {
+        voice_client_turn_finished(turn_gen);
+        return false;
+    }
+    if (line1) strlcpy(job.line1, line1, sizeof(job.line1));
+    if (line2) strlcpy(job.line2, line2, sizeof(job.line2));
+    job.turn_gen = turn_gen;
+
+    if (xQueueSend(s_tts_queue, &job, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "TTS queue full, dropping speech for gen=%lu", (unsigned long)turn_gen);
+        free(job.text);
+        voice_client_turn_finished(turn_gen);
+        return false;
+    }
+    return true;
+}
+
 esp_err_t voice_client_start(void)
 {
+    /* Pre-start async TTS worker even if voice wake listener setup later fails */
+    voice_tts_worker_ensure_started();
+
     if (s_voice_task) {
         return ESP_OK;
     }

@@ -12,12 +12,32 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from auth.device_auth import verify_device_key
+from services.gateway_settings import gateway_settings
 from services.rag_service import rag_service
 import config_store as store
 
 logger = logging.getLogger("espet-backend.api.memory")
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
+
+CONFIRM_DELETE_ALL_PHRASE = "I confirm to delete all my long-term memories."
+CONFIRM_DELETE_SELECTED_PHRASE = "I confirm to delete selected long-term memories."
+
+
+class MemorySettingsRequest(BaseModel):
+    allow_agent_memory_delete: bool
+
+
+class MemoryBatchDeleteRequest(BaseModel):
+    device_id: str = Field(default="espet_s3_01", description="Device ID")
+    ids: list[int] = Field(..., min_length=1, description="Selected memory chunk IDs to delete")
+    confirmation: str = Field(..., min_length=1, description="Exact typed confirmation phrase")
+
+
+class MemoryClearAllRequest(BaseModel):
+    device_id: str = Field(default="espet_s3_01", description="Device ID")
+    category: str | None = Field(default=None, description="Optional category filter")
+    confirmation: str = Field(..., min_length=1, description="Exact typed confirmation phrase")
 
 
 class MemoryCreateRequest(BaseModel):
@@ -118,6 +138,74 @@ async def update_memory_item(
     except Exception as e:
         logger.error("Failed to update memory item %d: %r", item_id, e)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/settings", summary="Get long-term memory policy settings")
+async def get_memory_settings(
+    _key: str = Depends(verify_device_key),
+) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "allow_agent_memory_delete": gateway_settings.allow_agent_memory_delete(),
+        "confirm_delete_all_phrase": CONFIRM_DELETE_ALL_PHRASE,
+        "confirm_delete_selected_phrase": CONFIRM_DELETE_SELECTED_PHRASE,
+    }
+
+
+@router.put("/settings", summary="Update long-term memory policy settings")
+async def update_memory_settings(
+    payload: MemorySettingsRequest,
+    _key: str = Depends(verify_device_key),
+) -> dict[str, Any]:
+    snap = gateway_settings.update({
+        "allow_agent_memory_delete": bool(payload.allow_agent_memory_delete),
+    })
+    logger.info("Updated allow_agent_memory_delete=%s", snap.get("allow_agent_memory_delete"))
+    return {
+        "ok": True,
+        "allow_agent_memory_delete": bool(snap.get("allow_agent_memory_delete", False)),
+    }
+
+
+@router.post("/delete-batch", summary="Batch-delete selected long-term memory items")
+async def delete_memory_batch(
+    payload: MemoryBatchDeleteRequest,
+    _key: str = Depends(verify_device_key),
+) -> dict[str, Any]:
+    if payload.confirmation.strip() != CONFIRM_DELETE_SELECTED_PHRASE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Confirmation phrase mismatch. Type exactly: {CONFIRM_DELETE_SELECTED_PHRASE}",
+        )
+    deleted = await asyncio.to_thread(
+        rag_service.delete_memories_by_ids,
+        payload.device_id,
+        payload.ids,
+    )
+    return {"ok": True, "deleted_count": deleted, "device_id": payload.device_id}
+
+
+@router.post("/delete-all", summary="Delete all long-term memory items for a device")
+async def delete_all_memories(
+    payload: MemoryClearAllRequest,
+    _key: str = Depends(verify_device_key),
+) -> dict[str, Any]:
+    if payload.confirmation.strip() != CONFIRM_DELETE_ALL_PHRASE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Confirmation phrase mismatch. Type exactly: {CONFIRM_DELETE_ALL_PHRASE}",
+        )
+    deleted = await asyncio.to_thread(
+        rag_service.delete_all_memories,
+        payload.device_id,
+        category=payload.category,
+    )
+    return {
+        "ok": True,
+        "deleted_count": deleted,
+        "device_id": payload.device_id,
+        "category": payload.category,
+    }
 
 
 @router.delete("/item/{item_id}", summary="Delete a long-term memory item")

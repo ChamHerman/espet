@@ -30,6 +30,7 @@ _KEYS = (
     "llm_base_url",
     "llm_model",
     "vision_model",
+    "allow_agent_memory_delete",
 )
 
 
@@ -51,6 +52,7 @@ class GatewaySettings:
             "llm_base_url": getattr(settings, "llm_base_url", "https://api.openai.com/v1"),
             "llm_model": getattr(settings, "llm_model", ""),
             "vision_model": getattr(settings, "vision_model", "sensenova/sensenova-6.8-flash-lite"),
+            "allow_agent_memory_delete": bool(getattr(settings, "allow_agent_memory_delete", False)),
         }
         try:
             if self.persist_path.exists():
@@ -95,6 +97,9 @@ class GatewaySettings:
         return {"api_key": snap.get("llm_api_key") or "",
                 "base_url": snap.get("llm_base_url") or "",
                 "model": snap.get("llm_model") or ""}
+
+    def allow_agent_memory_delete(self) -> bool:
+        return bool(self.get().get("allow_agent_memory_delete", False))
 
 
 # Singleton

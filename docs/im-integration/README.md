@@ -10,11 +10,6 @@ Configuration guides for MimiClaw's instant messaging channel integrations.
 
 ## Overview
 
-MimiClaw supports multiple IM channels for interacting with the AI agent. Each guide below walks through obtaining API credentials, configuring MimiClaw (build-time or runtime), and verifying the integration.
+MimiClaw supports multiple IM channels for interacting with the AI agent. Each guide below walks through obtaining API credentials, configuring runtime NVS settings via the Serial CLI (or companion backend), and verifying the integration.
 
-All credentials can be set in two ways:
-
-1. **Build-time** — define in `main/mimi_secrets.h` and rebuild
-2. **Runtime** — use serial CLI commands (saved to NVS flash, no rebuild needed)
-
-See [mimi_secrets.h.example](../../main/mimi_secrets.h.example) for the full list of configurable secrets.
+All device-side channel credentials are persisted in NVS flash via serial CLI commands (no firmware rebuild needed).

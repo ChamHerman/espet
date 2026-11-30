@@ -567,7 +567,7 @@ static int cmd_skill_search(int argc, char **argv)
 
 /* --- config_show command --- */
 static void print_config(const char *label, const char *ns, const char *key,
-                         const char *build_val, bool mask)
+                         const char *default_val, bool mask)
 {
     char nvs_val[128] = {0};
     const char *source = "not set";
@@ -584,10 +584,10 @@ static void print_config(const char *label, const char *ns, const char *key,
         nvs_close(nvs);
     }
 
-    /* Fall back to build-time value */
-    if (strcmp(source, "not set") == 0 && build_val[0] != '\0') {
-        source = "build";
-        display = build_val;
+    /* Fall back to runtime/compile default when provided */
+    if (strcmp(source, "not set") == 0 && default_val && default_val[0] != '\0') {
+        source = "default";
+        display = default_val;
     }
 
     if (mask && strlen(display) > 6 && strcmp(display, "(empty)") != 0) {
@@ -597,8 +597,7 @@ static void print_config(const char *label, const char *ns, const char *key,
     }
 }
 
-static void print_config_u16(const char *label, const char *ns, const char *key,
-                             const char *build_val)
+static void print_config_u16(const char *label, const char *ns, const char *key)
 {
     char nvs_val[16] = {0};
     const char *source = "not set";
@@ -615,27 +614,22 @@ static void print_config_u16(const char *label, const char *ns, const char *key,
         nvs_close(nvs);
     }
 
-    if (strcmp(source, "not set") == 0 && build_val[0] != '\0') {
-        source = "build";
-        display = build_val;
-    }
-
     printf("  %-14s: %s  [%s]\n", label, display, source);
 }
 
 static int cmd_config_show(int argc, char **argv)
 {
     printf("=== Current Configuration ===\n");
-    print_config("WiFi SSID",  MIMI_NVS_WIFI,   MIMI_NVS_KEY_SSID,     MIMI_SECRET_WIFI_SSID,  false);
-    print_config("WiFi Pass",  MIMI_NVS_WIFI,   MIMI_NVS_KEY_PASS,     MIMI_SECRET_WIFI_PASS,  true);
-    print_config("TG Token",   MIMI_NVS_TG,     MIMI_NVS_KEY_TG_TOKEN, MIMI_SECRET_TG_TOKEN,   true);
-    print_config("API Key",    MIMI_NVS_LLM,    MIMI_NVS_KEY_API_KEY,  MIMI_SECRET_API_KEY,    true);
-    printf("  %-14s: %s  [%s]\n", "Model", llm_get_model(), (MIMI_SECRET_MODEL[0] != '\0') ? "secret" : "default");
-    print_config("Provider",   MIMI_NVS_LLM,    MIMI_NVS_KEY_PROVIDER, MIMI_SECRET_MODEL_PROVIDER, false);
-    print_config("Proxy Host", MIMI_NVS_PROXY,  MIMI_NVS_KEY_PROXY_HOST, MIMI_SECRET_PROXY_HOST, false);
-    print_config_u16("Proxy Port", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_PORT, MIMI_SECRET_PROXY_PORT);
-    print_config("Search Key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_API_KEY,  MIMI_SECRET_SEARCH_KEY, true);
-    print_config("Tavily Key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_TAVILY_KEY, MIMI_SECRET_TAVILY_KEY, true);
+    print_config("WiFi SSID",  MIMI_NVS_WIFI,   MIMI_NVS_KEY_SSID,       NULL, false);
+    print_config("WiFi Pass",  MIMI_NVS_WIFI,   MIMI_NVS_KEY_PASS,       NULL, true);
+    print_config("TG Token",   MIMI_NVS_TG,     MIMI_NVS_KEY_TG_TOKEN,   NULL, true);
+    print_config("API Key",    MIMI_NVS_LLM,    MIMI_NVS_KEY_API_KEY,    NULL, true);
+    print_config("Model",      MIMI_NVS_LLM,    MIMI_NVS_KEY_MODEL,      MIMI_LLM_DEFAULT_MODEL, false);
+    print_config("Provider",   MIMI_NVS_LLM,    MIMI_NVS_KEY_PROVIDER,   MIMI_LLM_PROVIDER_DEFAULT, false);
+    print_config("Proxy Host", MIMI_NVS_PROXY,  MIMI_NVS_KEY_PROXY_HOST, NULL, false);
+    print_config_u16("Proxy Port", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_PORT);
+    print_config("Search Key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_API_KEY,    NULL, true);
+    print_config("Tavily Key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_TAVILY_KEY, NULL, true);
     {
         char cur_backend[96] = {0};
         backend_discovery_base_url(cur_backend, sizeof(cur_backend));

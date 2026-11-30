@@ -20,6 +20,7 @@ import json
 import logging
 import math
 import os
+import re as _re_mod
 import struct
 import sys
 import tempfile
@@ -53,6 +54,98 @@ _capture_lock = threading.Lock()
 _capture_ring: deque[dict] = deque(maxlen=_MAX_DEBUG_CAPTURES)
 _capture_by_id: dict[str, dict] = {}
 _latest_capture_meta: dict | None = None
+
+_STT_PROMPT_TTL_S = 60.0
+_stt_prompt_lock = threading.Lock()
+_stt_prompt_cache: dict[str, object] = {"ts": 0.0, "prompt": ""}
+
+_ENTITY_STOPWORDS = frozenset({
+    "user", "profile", "working", "memory", "notes", "note", "preferences",
+    "preference", "language", "timezone", "default", "english", "chinese",
+    "fact", "event", "daily", "assistant", "espet", "assistant", "none",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "june", "july", "august",
+    "september", "october", "november", "december",
+})
+
+
+def invalidate_stt_command_prompt_cache() -> None:
+    """Clear the cached Whisper command-mode entity prompt."""
+    with _stt_prompt_lock:
+        _stt_prompt_cache["ts"] = 0.0
+        _stt_prompt_cache["prompt"] = ""
+
+
+def _extract_entity_hints(text: str, wake_words_lower: set[str], seen: set[str], out: list[str], limit: int = 12) -> None:
+    if not text or len(out) >= limit:
+        return
+    # Match titles + names ("Dr Wong", "Prof Tan") or capitalized proper nouns/acronyms ("TAR UMT", "Kuala Lumpur")
+    pattern = r"\b(?:Dr|Mr|Ms|Mrs|Prof)\.?\s+[A-Z][a-zA-Z0-9_-]{1,20}\b|\b[A-Z][a-zA-Z0-9_-]{2,20}(?:\s+[A-Z][a-zA-Z0-9_-]{2,20}){0,2}\b"
+    for m in _re_mod.finditer(pattern, text):
+        term = " ".join(m.group(0).split()).strip(".,:;!?")
+        if not term or len(term) < 3:
+            continue
+        low = term.lower()
+        if low in _ENTITY_STOPWORDS or any(w in low for w in wake_words_lower if len(w) >= 2):
+            continue
+        if low not in seen:
+            seen.add(low)
+            out.append(term)
+            if len(out) >= limit:
+                return
+
+
+def _get_stt_command_prompt(device_id: str = "espet_s3_01") -> str | None:
+    """Build a compact Whisper initial_prompt biased toward known names/entities (TTL-cached).
+
+    ONLY used when X-STT-Mode == 'command' (post-wake or PTT). Passive wake detection
+    must remain strictly neutral to prevent self-wake loops.
+    """
+    now = time.monotonic()
+    with _stt_prompt_lock:
+        cached_ts = float(_stt_prompt_cache.get("ts") or 0.0)
+        if now - cached_ts < _STT_PROMPT_TTL_S:
+            val = str(_stt_prompt_cache.get("prompt") or "")
+            return val or None
+
+    wake_words_lower = {
+        w.strip().lower() for w in (settings.voice_wake_words or "").split(",") if w.strip()
+    }
+    terms: list[str] = []
+    seen: set[str] = set()
+
+    try:
+        import config_store as store
+        cfg = store.get_config(device_id) or {}
+        for key in ("user_md", "memory_md"):
+            _extract_entity_hints(str(cfg.get(key) or ""), wake_words_lower, seen, terms)
+    except Exception:
+        pass
+
+    try:
+        from services.rag_service import rag_service
+        for item in rag_service.list_memories(device_id=device_id, limit=25):
+            _extract_entity_hints(str(item.get("content") or ""), wake_words_lower, seen, terms)
+            if len(terms) >= 12:
+                break
+    except Exception:
+        pass
+
+    base = (settings.voice_stt_prompt or "").strip()
+    if terms:
+        hint = f"Known names and terms: {', '.join(terms)}."
+        prompt = f"{base} {hint}".strip() if base else hint
+    else:
+        prompt = base
+
+    if len(prompt) > 220:
+        prompt = prompt[:220].rsplit(",", 1)[0].strip()
+
+    with _stt_prompt_lock:
+        _stt_prompt_cache["ts"] = now
+        _stt_prompt_cache["prompt"] = prompt
+
+    return prompt or None
 
 
 def _atomic_write_bytes(target: Path, data: bytes) -> None:
@@ -365,6 +458,7 @@ def _transcribe_pcm_impl(
     *,
     apply_denoise: bool = True,
     save_capture: bool = True,
+    initial_prompt_override: str | None = None,
 ) -> dict:
     """Internal Whisper runner returning transcript + acoustic/confidence diagnostics."""
     if len(pcm16) < ESP_SAMPLE_RATE // 5:  # < 0.2 s of audio
@@ -401,6 +495,11 @@ def _transcribe_pcm_impl(
 
     try:
         beam_size = max(1, settings.voice_stt_beam_size)
+        effective_prompt = (
+            initial_prompt_override
+            if initial_prompt_override is not None
+            else (settings.voice_stt_prompt or None)
+        )
         try:
             segments, info = model.transcribe(
                 tmp_path,
@@ -412,7 +511,7 @@ def _transcribe_pcm_impl(
                 max_new_tokens=96,
                 vad_filter=True,
                 vad_parameters=dict(min_silence_duration_ms=500, min_speech_duration_ms=100),
-                initial_prompt=settings.voice_stt_prompt or None,
+                initial_prompt=effective_prompt,
                 condition_on_previous_text=False,
             )
         except RuntimeError as e:
@@ -433,7 +532,7 @@ def _transcribe_pcm_impl(
                     max_new_tokens=96,
                     vad_filter=True,
                     vad_parameters=dict(min_silence_duration_ms=500, min_speech_duration_ms=100),
-                    initial_prompt=settings.voice_stt_prompt or None,
+                    initial_prompt=effective_prompt,
                     condition_on_previous_text=False,
                 )
             else:
@@ -471,7 +570,7 @@ def _transcribe_pcm_impl(
                 max_new_tokens=96,
                 vad_filter=True,
                 vad_parameters=dict(min_silence_duration_ms=500, min_speech_duration_ms=100),
-                initial_prompt=settings.voice_stt_prompt or None,
+                initial_prompt=effective_prompt,
                 condition_on_previous_text=False,
             )
         segs = list(segments)
@@ -489,7 +588,7 @@ def _transcribe_pcm_impl(
                 no_repeat_ngram_size=3,
                 max_new_tokens=96,
                 vad_filter=False,
-                initial_prompt=settings.voice_stt_prompt or None,
+                initial_prompt=effective_prompt,
                 condition_on_previous_text=False,
             )
             segs = list(segments)
@@ -680,12 +779,15 @@ async def transcribe(request: Request):
             # Pure silence / faint electrical noise: skip Whisper entirely (do NOT clobber last valid capture).
             logger.info("STT skipped: rms=%.0f < voice_min_rms=%.0f", rms, settings.voice_min_rms)
             return {"text": "", "raw_text": "", "wake_matched": False, "wake_word": ""}
+        stt_mode = (request.headers.get("x-stt-mode") or "wake").strip().lower()
+        cmd_prompt = _get_stt_command_prompt() if stt_mode == "command" else None
         stt_res = await asyncio.to_thread(
             _transcribe_pcm_impl,
             pcm,
             settings.voice_language,
             apply_denoise=True,
             save_capture=False,
+            initial_prompt_override=cmd_prompt,
         )
     except HTTPException:
         raise

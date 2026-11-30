@@ -110,8 +110,6 @@ curl -X POST http://localhost:8000/api/mcp/execute \
 | `POST` | `/api/ui/jobs` | API Key | Create cron job |
 | `PUT` | `/api/ui/jobs/{id}` | API Key | Edit cron job |
 | `DELETE` | `/api/ui/jobs/{id}` | API Key | Delete cron job |
-| `GET` | `/api/ui/avatar` | API Key | Agent avatar dress-up state (dashboard-only) |
-| `PUT` | `/api/ui/avatar` | API Key | Update agent avatar |
 
 ## Config Sync (Dashboard → Device)
 

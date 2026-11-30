@@ -117,12 +117,8 @@ automatically forever.
 ### Flash the firmware
 
 ```bash
-# 1. Copy the secrets template and fill in your WiFi + backend IP
-cp main/mimi_secrets.h.example main/mimi_secrets.h
-#     → BACKEND_IP = the LAN IP of the machine running the backend
-#     → MIMI_SECRET_WIFI_SSID / PASS
-
-# 2. Build & flash
+# 1. Build & flash (BACKEND_IP / HOST_IP auto-detected by main/CMakeLists.txt;
+#    Wi-Fi & API config handled via BLE provisioning, mDNS, and Serial CLI NVS)
 idf.py build flash monitor
 ```
 
@@ -139,13 +135,12 @@ npm install --legacy-peer-deps   # lobe-charts peer-wants @lobehub/ui ^4; 5.x is
 # install-scripts approve esbuild + @lobehub/editor (postinstall) if npm blocks them
 
 npm run build:app       # React SPA: src/ → static/vendor/app/ (also stamps cache-bust ?v in index.html)
-npm run build:vendor    # 3D robot viewer: tools/toy-entry.js → static/vendor/toy.bundle.js
-npm run build           # both
+npm run build           # alias for build:app
 ```
 
-Built assets are committed to `static/` (like `toy.bundle.js`), so the firmware
-CI never needs Node. Rebuild after any change under `src/` (dashboard) or
-`tools/toy-entry.js` (3D). `--legacy-peer-deps` is required once because
+Built assets are committed to `static/vendor/app/`, so the firmware
+CI never needs Node. Rebuild after any change under `src/` (dashboard).
+`--legacy-peer-deps` is required once because
 `@lobehub/charts` declares a `@lobehub/ui@^4` peer while the app ships 5.x.
 
 
@@ -154,7 +149,6 @@ CI never needs Node. Rebuild after any change under `src/` (dashboard) or
 | Port | Service | Notes |
 |------|---------|-------|
 | `:8000` | FastAPI backend | Dashboard + API + MCP router |
-| `:80` | WiFi onboarding (captive portal) | On the ESP32, first-boot only |
 | `:1234` | LM Studio (optional) | LLM inference if using local model |
 | `:18789` | WebSocket gateway | On the ESP32, LAN debug clients |
 | `:18790` | Feishu webhook receiver | On the ESP32 |
@@ -227,7 +221,7 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
    - Read directly into the Core 1 agent loop system prompt on every turn (fast, offline-capable, zero network latency).
    - Contains high-priority user profile bullets, enduring preferences, and active goals.
    - Refreshed from the backend via automated distillation (`distill_working_memory`).
-   - Session history is ring-buffered per chat in `/spiffs/sessions/tg_<chat_id>.jsonl` (last 20 messages).
+   - Session history is mutex-protected and unified across interactive owner surfaces (Telegram, Voice, Camera+Voice, Web Chat, WebSocket, Serial CLI) in `/spiffs/sessions/tg_main.jsonl` via `session_resolve_id()` (last 20 messages, tagged with origin markers like `[via voice, STT transcript]` / `[via telegram]` and compact `[Tools executed: ...]` breadcrumbs written asynchronously after outbound queuing), while background `cron`/`heartbeat` sessions stay isolated in `tg_<chat_id>.jsonl`.
 
 2. **Tier 2: Lightweight Execution Action Audit Log (`action_logs` table)**:
    - Dedicated SQLite table storing raw tool invocations (`gpio_write`, `read_file`, `take_photo`, etc.) with 7-day rolling TTL (`purge_expired_actions`).
@@ -367,7 +361,6 @@ direct station connection in ~1-3s. Legacy SoftAP captive portal has been comple
 | `GET/POST/PUT/DELETE` | `/api/ui/jobs[/{id}]` | device key | Web-managed cron jobs |
 | `GET/POST/PUT/DELETE` | `/api/ui/skills[/{id}]` | device key | Web-managed skill markdown files |
 | `GET` | `/api/skills/sync` | device key | Skill bundle the device pulls when `versions.skills` advances (enabled skills only) |
-| `GET/PUT` | `/api/ui/avatar` | device key | Agent avatar dress-up state (dashboard-only) |
 | `POST` | `/api/voice/transcribe` | device key | Raw 16 kHz mono PCM (or WAV) in → faster-whisper STT → `{"text"}` out |
 | `POST` | `/api/voice/tts` | device key | `{"text"}` in → edge-tts + ffmpeg → 16 kHz mono 16-bit WAV out |
 | `GET` | `/api/voice/last-capture-audio` | — | Most recent 16 kHz mono 16-bit WAV captured from hardware mic |
@@ -481,11 +474,8 @@ Rules implemented in `main/sync/config_sync.c`:
 `static/vendor/app/` (ESM + code-splitting — the entry is ~13 KB, lobe-editor's
 Lexical/shiki/mermaid and lobe-charts/recharts are lazy chunks). The committed
 bundle is served by FastAPI exactly as before (`GET /` → `static/index.html`,
-`/static` mount); **no backend API changes were made** — the SPA consumes the
-same `/api/config`, `/api/ui/*`, `/health`, `/auth/*`, `/api/tools` endpoints.
-The 3D RobotExpressive viewer is unchanged (`static/vendor/toy.bundle.js` global,
-wrapped by `<ToyAvatar>`). Build: `npm run build:app` (also `build:vendor` for
-the 3D toy).
+`/static` mount); the SPA consumes the `/api/config`, `/api/ui/*`, `/health`,
+`/auth/*`, `/api/tools` endpoints. Build: `npm run build:app`.
 
 **Brand + visual system (2026-09 design pass):**
 - **Monochrome system**: black + white only. Canvas `#050507` with a moving
@@ -683,7 +673,6 @@ espet/
 ├── main/                      firmware (ESP-IDF component)
 │   ├── mimi.c                 boot + service wiring
 │   ├── mimi_config.h          all compile-time constants & pin map
-│   ├── mimi_secrets.h         wifi/keys (gitignored; see .example)
 │   ├── agent/                 agent_loop, context_builder
 │   ├── llm/                   llm_proxy (provider abstraction, streaming)
 │   ├── tools/                 local tools + tool_registry (local/remote dispatch)
@@ -702,10 +691,9 @@ espet/
 │   ├── auth/                  device_auth (Bearer key) · oauth_manager · token_store
 │   ├── mcp/                   client + auto-discovery registry
 │   ├── db/tokens.db           OAuth token store (SQLite)
-│   ├── package.json           front-end vendor deps (animejs, three) + esbuild
-│   ├── tools/toy-entry.js     esbuild entry → static/vendor/toy.bundle.js (3D agent)
-│   ├── static/                index.html · style.css · app.js
-│   │                          toy.bundle.js (three.js) · models/robot.glb
+│   ├── package.json           front-end SPA deps (react 19, antd 6, lobe-ui) + esbuild
+│   ├── tools/build-app.mjs    esbuild entry → static/vendor/app/ (SPA)
+│   ├── static/                index.html · stt.html · ble_prov.html · vendor/app/
 │   └── data/config.json       live config (gitignored, seeded on first run)
 ├── DESIGN.MD                  dashboard design system doc (tokens, components, layout)
 ├── docs/ARCHITECTURE.md       firmware-deep architecture
@@ -1403,3 +1391,14 @@ Append-only session log. Newest first. One line per change:
 - 2026-11-27 — Fixed speaker output failures, playback concurrency races, and destructive GPIO bus policy: (1) Generation-Scoped Wake-Word Barge-In: decoupled `s_vad_busy` from `s_agent_turn_active` in `voice_client.{h,c}` and added monotonic `uint32_t turn_gen` to `mimi_msg_t` (`message_bus.h`), propagated across `agent_loop.c` → `outbound_dispatch_task` (`mimi.c`) → `tool_audio_play_wav_turn()`, eliminating self-abort on `'Yes?'`, standalone `tts_say` / `snap_process_task` / `audio_spktest`, and newly woken commands while supporting clean barge-in without a 35s deaf window. (2) Speaker Session Refcounting & TX Serialization (`tool_audio.{h,c}`): derived `s_speaker_busy` under `portMUX_TYPE s_audio_mux` from refcounted `s_speaker_session_depth > 0 || s_playing || s_cache_clearing`, replaced `tool_audio_clear_cache()`'s unsafe `was_busy` restore, added non-recursive `s_tx_mutex` strictly around I2S TX writes, drained 160 ms of zero frames through TX DMA before unparking `mic_feeder_task`, wrapped `audio_spktest_execute()` in a continuous speaker session, and fixed WAV `fmt ` bounds check (`idx + 24 <= len`), unsigned sample shift, and `play_tone` volume check. (3) GPIO Policy & Pinout Docs: restricted `MIMI_GPIO_ALLOWED_CSV` (`gpio_policy.h`) to `"41,42"` protecting active I2S (`21,38,39,40`), OLED I2C (`1,2`), and Camera DVP (`4-18`) pins, removed legacy GPIO 38/39 pull-ups in `tool_gpio.c`, updated `tool_registry.c` `gpio_read_all` description, and aligned `AGENTS.md` and `.agent/ESPET_PINS.MD` (files: main/bus/message_bus.h, main/voice/voice_client.h, main/voice/voice_client.c, main/tools/tool_audio.h, main/tools/tool_audio.c, main/agent/agent_loop.c, main/mimi.c, main/tools/gpio_policy.h, main/tools/tool_gpio.c, main/tools/tool_registry.c, AGENTS.md, .agent/ESPET_PINS.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-27 — Fixed ESP32-S3 I2S0 full-duplex clock/GPIO-matrix split silencing MAX98357A speaker and aligned genuine 16 kHz RX capture: diagnosed in ESP-IDF v5.5.4 `i2s_std.c` that passing asymmetric `tx_cfg` (`I2S_STD_SLOT_BOTH`, `dout=21`) and `rx_cfg` (`I2S_STD_SLOT_LEFT`, `din=40`) failed the `memcmp` full-duplex check, leaving both channels as independent simplex Masters (`sig_loopback=0`) and causing `s_rx_handle` init to overwrite GPIO 38/39 (`BCLK`/`WS`) away from TX; unified `tool_audio_init()` (`main/tools/tool_audio.c`) onto a single `memset`-zeroed `i2s_std_config_t` (`I2S_STD_SLOT_BOTH`, `left_align=true`, `dout=21`, `din=40`) so TX runs as Master and RX runs as synchronized full-duplex Slave on shared `BCLK`/`WS`; updated `voice_hw_rate_8k` default to `False` in `espet-backend/config.py` and simplified `check_and_fix_pitch` in `espet-backend/api/voice_router.py` so genuine 16 kHz RX audio is not falsely stretched (files: main/tools/tool_audio.c, espet-backend/config.py, espet-backend/api/voice_router.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-27 — Fixed speaker lockout by background VAD, Wi-Fi transient disconnect BLE trap, and loopback backend URL provisioning: (1) Separated manual/timed recording (`s_manual_owner || s_timed_capture`) from preemptible background wake-word VAD capture in `main/tools/tool_audio.{c,h}` (`audio_preempt_vad_if_needed()`, `tool_audio_was_capture_preempted()`, wrapped `audio_play_tone` in a speaker session) and exited VAD capture loops cleanly on preemption in `main/voice/voice_client.c`, preventing `play_tone: busy (recording=1)` from blocking `audio_play_tone`, `audio_spktest`, and WAV playback during active VAD. (2) Updated `main/wifi/wifi_manager.c` and `main/mimi_config.h` (`MIMI_WIFI_MAX_RETRY=7`, `MIMI_WIFI_RUNTIME_RETRY_MAX_MS=30000`, `pmf_cfg.capable=true`) so transient runtime Wi-Fi drops keep retrying with backoff instead of rebooting into blocking BLE provisioning. (3) Added `backend_discovery_is_loopback_url()` in `main/sync/backend_discovery.{c,h}` (auto-ignoring/clearing `localhost`/`127.x`/`::1`/`0.0.0.0` in NVS on boot), rejected loopback URLs in `main/onboard/wifi_onboard_ble.c` and Web Bluetooth pages (`espet-backend/static/ble_prov.html`, `docs/ble_prov.html`), and added `set_backend <url|clear>` plus `backend_cfg` display/reset in `main/cli/serial_cli.c` (files: main/tools/tool_audio.h, main/tools/tool_audio.c, main/voice/voice_client.c, main/wifi/wifi_manager.c, main/mimi_config.h, main/sync/backend_discovery.h, main/sync/backend_discovery.c, main/onboard/wifi_onboard_ble.c, main/cli/serial_cli.c, espet-backend/static/ble_prov.html, docs/ble_prov.html, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Consolidated repository agent rules into single root `AGENTS.md` (#11): deleted obsolete `.agent/AGENTS.MD` and `.agent/AGENTS V2.MD`, and merged ESPET ("Expert" — Embodied ESP32 Pet) and TAR UMT FYP contributor context into `AGENTS.md` (files: AGENTS.md, .agent/AGENTS.MD, .agent/AGENTS V2.MD, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Removed obsolete `mimi_secrets.h` compile-time secrets & `MIMI_SECRET_*` fallbacks (#13): deleted `main/mimi_secrets.h` and `main/mimi_secrets.h.example`, stripped `MIMI_SECRET_*` macro definitions and build-time fallback/override branches across `mimi_config.h`, `wifi_manager.c`, `llm_proxy.{h,c}` (also loading NVS `MIMI_NVS_KEY_MODEL` on init), `http_proxy.c`, `tool_web_search.c`, `telegram_bot.c`, `feishu_bot.c`, `wifi_onboard.c`, and `serial_cli.c` while preserving CMake `HOST_IP`/`BACKEND_IP` discovery, and updated `.gitignore`, `CONTRIBUTING.md`, `AGENTS.MD`, `skills/deploy/`, and active docs (files: main/mimi_secrets.h.example, main/mimi_config.h, main/wifi/wifi_manager.c, main/llm/llm_proxy.h, main/llm/llm_proxy.c, main/proxy/http_proxy.c, main/tools/tool_web_search.c, main/channels/telegram/telegram_bot.c, main/channels/feishu/feishu_bot.c, main/onboard/wifi_onboard.c, main/cli/serial_cli.c, .gitignore, AGENTS.MD, CONTRIBUTING.md, .agents/skills/espet-build-flash/SKILL.md, skills/deploy/SKILL.md, skills/deploy/scripts/deploy.sh, skills/deploy/scripts/validate.sh, docs/WIFI_ONBOARDING_AP.md, docs/im-integration/README.md, docs/im-integration/FEISHU_SETUP.md, docs/tool-setup/README.md, docs/tool-setup/TAVILY_SETUP.md, main/channels/feishu/README.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Rebranded `README.md` to ESPET and removed translated variants (#12): deleted `README_CN.md` and `README_JA.md`, rewrote root `README.md` with ESPET ("Expert" — Embodied ESP32 Pet) branding, navbar logo (`espet-backend/static/brand/espet_logo.jpg`), portfolio README layout, latest full-duplex voice/vision/Cloud Link/React 19 modules, hardware pinout & NVS/BLE Quick Start, TAR UMT FYP attribution (Cham Herman, Jeff Wong), and MimiClaw/OpenClaw acknowledgments (files: README.md, README_CN.md, README_JA.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Resolved two-axis code review findings for #11–#13: normalized root `AGENTS.MD` casing to `AGENTS.md`, fixed `README.md` Serial CLI prompt from `mimi>` to `espet>`, updated `docs/ARCHITECTURE.md` to remove stale `mimi_secrets.h` documentation, and fixed `json_add_effective_config()` in `main/onboard/wifi_onboard.c` to treat empty NVS strings as unset before falling back to `default_val` (files: AGENTS.md, README.md, docs/ARCHITECTURE.md, main/onboard/wifi_onboard.c, .agents/skills/espet-build-flash/SKILL.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Replaced all Unicode emojis in `README.md` with local SVG icons under `docs/assets/icons/*.svg` (files: README.md, docs/assets/icons/*.svg, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Parallelized multi-modal output pipeline (OLED + Speaker TTS + Telegram/Cloud Chat) so outputs execute concurrently without blocking each other: (1) Added dedicated PSRAM-stacked `voice_tts` FreeRTOS worker + `s_tts_queue` (`voice_client_speak_async_turn()`) in `main/voice/voice_client.{h,c}`, updated `voice_speak_internal()` to show OLED text immediately before blocking on `/api/voice/tts` HTTP fetch, and queued inbound voice turns before sending Telegram echoes; (2) Updated `main/agent/agent_loop.c` to push final replies to `s_outbound_queue` immediately after updating OLED (concurrently with SPIFFS `session_append()`); (3) Refactored `outbound_dispatch_task()` in `main/mimi.c` (`dispatch_voice_turn_async()` + `send_with_retries()`) so `MIMI_CHAN_SYSTEM` ("voice"), `MIMI_CHAN_TELEGRAM`, and `MIMI_CHAN_CLOUD` enqueue TTS asynchronously (<1 ms) and immediately dispatch Telegram/Cloud chat in parallel instead of waiting for WAV playback; (4) Parallelized Telegram photo upload with Vision LLM inference and Telegram/Web Chat reply broadcast in `espet-backend/api/camera_router.py` (files: main/voice/voice_client.h, main/voice/voice_client.c, main/agent/agent_loop.c, main/mimi.c, espet-backend/api/camera_router.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Removed retired SoftAP captive-portal onboarding code & docs and standardized documentation on BLE Wi-Fi provisioning: deleted `main/onboard/wifi_onboard.{c,h}`, `main/onboard/onboard_html.h`, and `docs/WIFI_ONBOARDING_AP.md`; stripped unused `MIMI_ONBOARD_*` macros from `main/mimi_config.h`; wrote `docs/WIFI_BLE_PROVISIONING.md`; updated `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/tool-setup/README.md`, and `.agent/SYSTEM_OVERVIEW.md` (files: docs/WIFI_BLE_PROVISIONING.md, docs/WIFI_ONBOARDING_AP.md, main/onboard/wifi_onboard.c, main/onboard/wifi_onboard.h, main/onboard/onboard_html.h, main/mimi_config.h, README.md, AGENTS.md, docs/ARCHITECTURE.md, docs/tool-setup/README.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Fixed long-term RAG memory deletion UX & safety across backend, agent tools, and Memory dashboard: (1) Added `allow_agent_memory_delete` policy toggle (default `False`) in `espet-backend/config.py` and `services/gateway_settings.py`, plus transactional `delete_memories_by_ids()` and `delete_all_memories()` in `services/rag_service.py`; (2) Added `GET/PUT /api/memory/settings`, `POST /api/memory/delete-batch`, and `POST /api/memory/delete-all` enforcing exact typed confirmation phrases in `api/memory_router.py`; (3) Added `memory_list` / `clear_all` support and substring fallback in `api/custom_tools.py` + `main/agent/context_builder.c`, gating all agent RAG deletions behind `allow_agent_memory_delete` and requiring `confirm=true` for full wipes instead of failing silently via thresholded vector search; (4) Added **Allow Agent to Delete Memories** switch, multi-select checkboxes, **Delete Selected**, **Delete All**, and typed-sentence confirmation modal in `espet-backend/src/views/Memory.tsx` + `src/api.ts` + `DESIGN.MD` (files: espet-backend/config.py, espet-backend/services/gateway_settings.py, espet-backend/services/rag_service.py, espet-backend/api/memory_router.py, espet-backend/api/custom_tools.py, espet-backend/src/api.ts, espet-backend/src/views/Memory.tsx, espet-backend/tests/test_memory_system.py, espet-backend/static/vendor/app/, espet-backend/static/index.html, main/agent/context_builder.c, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Fixed `Failed to create snap_process_task` internal-SRAM exhaustion on camera button press: converted `snap_process_task` in `main/mimi.c` into a persistent static worker (`snap_worker_task` + `s_snap_queue`, 16 KB stack in PSRAM via `xTaskCreateStatic`, pre-started in `app_main()` before Wi-Fi/services fragment DRAM) so button releases enqueue jobs without allocating internal SRAM; trimmed `button_task` stack in `main/tools/button_handler.c` from 16 KB to 6 KB (with `pdPASS` check) freeing 10 KB of internal SRAM (files: main/mimi.c, main/tools/button_handler.c, AGENTS.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Engineered cross-channel unified session context & STT repair with zero outbound I/O delay: (1) Unified interactive owner session (`MIMI_UNIFIED_SESSION_ID = "main"` / `/spiffs/sessions/tg_main.jsonl`) with FreeRTOS mutex locking in `main/memory/session_mgr.{h,c}` across Voice, Camera+Voice, Telegram, Web Chat, WebSocket, and CLI (keeping `cron`/`heartbeat` isolated); (2) Tagged user messages with origin prefixes (`[via voice, STT transcript]`, `[via telegram]`, `[via web_chat]`), recorded compact `[Tools executed: ...]` breadcrumbs inside `main/agent/agent_loop.c` **after** pushing outbound OLED/TTS/Telegram replies, appended Camera+Voice Q&A turns post-playback in `main/mimi.c`, resolved Telegram target `chat_id` for voice-created `cron_add` jobs, and added STT correction rules in `main/agent/context_builder.c`; (3) Added `X-STT-Mode: command` (`voice_client_transcribe_with_mode()`) in `main/voice/voice_client.{h,c}` + 60s-cached entity hint `initial_prompt` (excluding wake words) in `espet-backend/api/voice_router.py`, plus origin-prefix stripping, correction-clue RAG reformulation, and conditional `list_recent_actions()` injection in `espet-backend/api/cloud_router.py` (`espet-backend/tests/test_context_engineering.py`) (files: main/memory/session_mgr.h, main/memory/session_mgr.c, main/agent/agent_loop.c, main/agent/context_builder.c, main/mimi.c, main/voice/voice_client.h, main/voice/voice_client.c, espet-backend/api/voice_router.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Cleaned up README, MIT LICENSE, ESP-IDF `v5.5.4` pinning, and deleted retired 3D avatar & contributing files: deleted `espet-backend/tools/toy-entry.js`, `espet-backend/static/vendor/toy.bundle.js`, `espet-backend/static/vendor/models/robot.glb`, `espet-backend/src/components/ToyAvatar.tsx`, `espet-backend/src/views/Agent.tsx`, `espet-backend/src/views/avatar.ts`, and `CONTRIBUTING.md`; removed `/api/ui/avatar` endpoints and `config_store` avatar helpers (`get_avatar`/`update_avatar`), removed `three`/`build:vendor` from `espet-backend/package.json` and `AvatarState` from `src/{types.ts,api.ts}` and rebuilt `static/vendor/app/`; updated `README.md` (removed `Role & Focus`, FYP wording, contributing link, and 3D references; linked `@jeffwgg`), updated `LICENSE` to `ChamHerman`, and pinned ESP-IDF to `v5.5.4` across `README.md`, `AGENTS.md`, `.github/workflows/{build,release}.yml`, `scripts/*.sh`, and `skills/deploy/SKILL.md` (files: README.md, LICENSE, AGENTS.md, CONTRIBUTING.md, .github/workflows/build.yml, .github/workflows/release.yml, scripts/*.sh, skills/deploy/SKILL.md, espet-backend/package.json, espet-backend/README.md, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/src/{types.ts,api.ts}, espet-backend/static/index.html, espet-backend/static/vendor/**, .agent/SYSTEM_OVERVIEW.md).

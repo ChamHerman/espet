@@ -41,19 +41,6 @@ esp_err_t http_proxy_init(void)
         nvs_close(nvs);
     }
 
-    /* Build-time secrets from mimi_secrets.h take precedence */
-    if (MIMI_SECRET_PROXY_HOST[0] != '\0') {
-        strncpy(s_proxy_host, MIMI_SECRET_PROXY_HOST, sizeof(s_proxy_host) - 1);
-        s_proxy_port = (uint16_t)atoi(MIMI_SECRET_PROXY_PORT);
-        if (MIMI_SECRET_PROXY_TYPE[0] != '\0') {
-            strncpy(s_proxy_type, MIMI_SECRET_PROXY_TYPE, sizeof(s_proxy_type) - 1);
-        }
-    } else {
-        /* If secrets explicitly define empty proxy, force direct connection */
-        s_proxy_host[0] = '\0';
-        s_proxy_port = 0;
-    }
-
     if (s_proxy_host[0] && s_proxy_port) {
         ESP_LOGI(TAG, "Proxy configured: %s:%d (%s)", s_proxy_host, s_proxy_port, s_proxy_type);
     } else {
