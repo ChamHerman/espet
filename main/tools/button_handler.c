@@ -161,8 +161,11 @@ esp_err_t button_handler_init(button_press_down_cb_t down_cb, button_press_up_cb
         return err;
     }
 
-    /* Create worker task to handle debounced button events (16KB stack for HTTPS calls) */
-    xTaskCreate(button_task, "button_task", 16384, NULL, 10, NULL);
+    /* Create worker task to handle debounced button events (6KB stack is plenty; keeps internal SRAM free) */
+    if (xTaskCreate(button_task, "button_task", 6144, NULL, 10, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create button_task");
+        return ESP_FAIL;
+    }
 
     /* Install ISR service and add handlers */
     esp_err_t isr_err = gpio_install_isr_service(0);
