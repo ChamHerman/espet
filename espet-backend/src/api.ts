@@ -155,6 +155,19 @@ export const client = {
     api<{ ok: boolean; id: number; item: MemoryItem }>(`/api/memory/item/${id}`, json("PUT", p)),
   deleteMemoryItem: (id: number) =>
     api<{ ok: boolean; deleted: boolean; id: number }>(`/api/memory/item/${id}`, { method: "DELETE" }),
+  getMemorySettings: () =>
+    api<{
+      ok: boolean;
+      allow_agent_memory_delete: boolean;
+      confirm_delete_all_phrase: string;
+      confirm_delete_selected_phrase: string;
+    }>("/api/memory/settings"),
+  updateMemorySettings: (allow_agent_memory_delete: boolean) =>
+    api<{ ok: boolean; allow_agent_memory_delete: boolean }>("/api/memory/settings", json("PUT", { allow_agent_memory_delete })),
+  deleteMemoryBatch: (p: { device_id: string; ids: number[]; confirmation: string }) =>
+    api<{ ok: boolean; deleted_count: number; device_id: string }>("/api/memory/delete-batch", json("POST", p)),
+  deleteAllMemories: (p: { device_id: string; category?: string; confirmation: string }) =>
+    api<{ ok: boolean; deleted_count: number; device_id: string; category?: string }>("/api/memory/delete-all", json("POST", p)),
   queryMemory: (query: string, top_k = 3, threshold = 0.28, device_id = "espet_s3_01") =>
     api<MemoryQueryResponse>("/api/memory/query", json("POST", { query, top_k, threshold, device_id })),
   syncFromMemoryMd: (device_id = "espet_s3_01") =>

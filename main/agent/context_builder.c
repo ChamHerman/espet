@@ -46,7 +46,7 @@ esp_err_t context_build_system_prompt(char *buf, size_t size)
         "When the user asks you to modify how you behave, remember facts, add skills, or configure settings:\n"
         "- Personality & Presets: Call update_personality (supports presets: 'default', 'robotic_pet', 'butler', 'scholar', or custom traits/rules).\n"
         "- User Profile: Call update_user_profile (update user name, language, timezone, preferences).\n"
-        "- Memories: Call manage_memory (actions: 'save', 'search', 'update', 'forget', or 'append_working_note').\n"
+        "- Memories: Call manage_memory (actions: 'save', 'search', 'list', 'update', 'forget', 'clear_all', or 'append_working_note').\n"
         "- Skills: Call manage_skills (actions: 'create', 'update', 'toggle', 'delete', 'list').\n"
         "- Schedules: Call manage_schedules (actions: 'create', 'delete', 'list').\n"
         "- Device Name / Timezone: Call manage_device_settings.\n"
