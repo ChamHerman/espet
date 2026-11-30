@@ -4,7 +4,7 @@ Configuration guides for MimiClaw's external service integrations.
 
 Related local setup guide:
 
-- [Wi-Fi AP Onboarding Guide](../WIFI_ONBOARDING_AP.md) — configure firmware builds that expose the local `MimiClaw-XXXX` onboarding/admin access point
+- [Wi-Fi BLE Provisioning Guide](../WIFI_BLE_PROVISIONING.md) — onboard ESPET wirelessly via BLE (`PROV_ESPET_XXXX`) and Web Bluetooth (`ble_prov.html`)
 
 ## Guides
 
