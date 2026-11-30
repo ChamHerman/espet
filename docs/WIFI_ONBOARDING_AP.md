@@ -46,23 +46,22 @@ The page should prefill the currently effective configuration so you can edit on
 
 ## Config Priority
 
-The onboarding page follows the same config priority as the firmware:
+All runtime configuration is stored in NVS flash:
 
-1. saved NVS values
-2. build-time defaults from `main/mimi_secrets.h`
+1. saved NVS values (set via BLE/SoftAP onboarding or Serial CLI)
+2. compile-time defaults from `main/mimi_config.h` (model/provider/backend fallback)
 
 That means:
 
-- if a field exists in NVS, it overrides the build-time default
-- if you clear a saved field and reboot, the device falls back to `main/mimi_secrets.h`
-- if both NVS and build-time values are empty, the field stays empty
+- if a field exists in NVS, it takes effect immediately
+- if you clear a saved field and reboot, the device falls back to empty (unconfigured) or the built-in default
 
 ## Clearing Saved Values
 
 On firmware versions that support clearing fields from the portal:
 
 - leaving a field blank and saving removes the corresponding NVS key
-- after reboot, the page shows the build-time fallback if one exists
+- after reboot, the page shows the field as empty (or default for provider/model)
 
 If you need to wipe all saved runtime settings, use:
 
@@ -84,9 +83,9 @@ mimi> config_reset
 - reconnect to the AP and open `http://192.168.4.1` again
 - if needed, restart the browser once to clear stale captive portal state
 
-### The build-time provider/model do not show up
+### The provider/model do not show up
 
-Model selection strictly follows build-time secrets in `main/mimi_secrets.h` (`MIMI_SECRET_MODEL`), falling back to `MIMI_LLM_DEFAULT_MODEL` if omitted. NVS values do not override the model. Provider configuration still supports NVS overrides.
+Model selection defaults to `MIMI_LLM_DEFAULT_MODEL` and provider defaults to `MIMI_LLM_PROVIDER_DEFAULT`, both overridable in NVS via `set_model` / `set_model_provider` or the onboarding portal.
 
 ## Notes
 

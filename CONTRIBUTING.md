@@ -24,7 +24,7 @@ We accept contributions in these areas:
 
 - Install ESP-IDF v5.5+.
 - Build targets are in `idf.py`.
-- Default config lives in `main/mimi_secrets.h.example`.
+- Compile-time hardware/system defaults live in `main/mimi_config.h`; runtime credentials live in NVS via BLE onboarding, Serial CLI, or the companion backend.
 
 ## Branching and Commits
 

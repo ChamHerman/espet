@@ -2,42 +2,6 @@
 
 /* ESPET Global Configuration */
 
-/* Build-time secrets (highest priority, override NVS) */
-#if __has_include("mimi_secrets.h")
-#include "mimi_secrets.h"
-#endif
-
-#ifndef MIMI_SECRET_WIFI_SSID
-#define MIMI_SECRET_WIFI_SSID ""
-#endif
-#ifndef MIMI_SECRET_WIFI_PASS
-#define MIMI_SECRET_WIFI_PASS ""
-#endif
-#ifndef MIMI_SECRET_TG_TOKEN
-#define MIMI_SECRET_TG_TOKEN ""
-#endif
-#ifndef MIMI_SECRET_API_KEY
-#define MIMI_SECRET_API_KEY ""
-#endif
-#ifndef MIMI_SECRET_MODEL
-#define MIMI_SECRET_MODEL ""
-#endif
-#ifndef MIMI_SECRET_MODEL_PROVIDER
-#define MIMI_SECRET_MODEL_PROVIDER "openai"
-#endif
-#ifndef MIMI_SECRET_PROXY_HOST
-#define MIMI_SECRET_PROXY_HOST ""
-#endif
-#ifndef MIMI_SECRET_PROXY_PORT
-#define MIMI_SECRET_PROXY_PORT ""
-#endif
-#ifndef MIMI_SECRET_PROXY_TYPE
-#define MIMI_SECRET_PROXY_TYPE ""
-#endif
-#ifndef MIMI_SECRET_SEARCH_KEY
-#define MIMI_SECRET_SEARCH_KEY ""
-#endif
-
 /* Feishu Channel Enable Flag: controlled via Kconfig / sdkconfig */
 #ifndef MIMI_FEISHU_ENABLE
 #if defined(CONFIG_ESPET_ENABLE_FEISHU) && CONFIG_ESPET_ENABLE_FEISHU
@@ -45,18 +9,6 @@
 #else
 #define MIMI_FEISHU_ENABLE 0
 #endif
-#endif
-
-#if MIMI_FEISHU_ENABLE
-#ifndef MIMI_SECRET_FEISHU_APP_ID
-#define MIMI_SECRET_FEISHU_APP_ID ""
-#endif
-#ifndef MIMI_SECRET_FEISHU_APP_SECRET
-#define MIMI_SECRET_FEISHU_APP_SECRET ""
-#endif
-#endif
-#ifndef MIMI_SECRET_TAVILY_KEY
-#define MIMI_SECRET_TAVILY_KEY ""
 #endif
 
 /* WiFi */
@@ -109,11 +61,7 @@
 #ifndef BACKEND_IP
 #define BACKEND_IP "127.0.0.1" /* Fallback for Backend Server */
 #endif
-#ifdef MIMI_SECRET_OPENAI_URL
-#define MIMI_OPENAI_API_URL          MIMI_SECRET_OPENAI_URL
-#else
 #define MIMI_OPENAI_API_URL          "https://apihub.agnes-ai.com/v1/chat/completions"
-#endif
 #define MIMI_BACKEND_URL             "http://" BACKEND_IP ":8000"
 #define MIMI_BACKEND_API_KEY         "espet_secret_device_key_2026"
 

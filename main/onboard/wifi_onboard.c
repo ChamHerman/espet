@@ -26,7 +26,7 @@ static bool s_captive_mode = false;
 
 static void json_add_effective_config(cJSON *root, const char *json_key,
                                       const char *ns, const char *nvs_key,
-                                      const char *build_val)
+                                      const char *default_val)
 {
     char value[256] = {0};
     bool found = false;
@@ -40,32 +40,25 @@ static void json_add_effective_config(cJSON *root, const char *json_key,
         nvs_close(nvs);
     }
 
-    if (!found && build_val) {
-        strlcpy(value, build_val, sizeof(value));
+    if (!found && default_val) {
+        strlcpy(value, default_val, sizeof(value));
     }
 
     cJSON_AddStringToObject(root, json_key, value);
 }
 
 static void json_add_effective_config_u16(cJSON *root, const char *json_key,
-                                          const char *ns, const char *nvs_key,
-                                          const char *build_val)
+                                          const char *ns, const char *nvs_key)
 {
     char value[16] = {0};
-    bool found = false;
 
     nvs_handle_t nvs;
     if (nvs_open(ns, NVS_READONLY, &nvs) == ESP_OK) {
         uint16_t port = 0;
         if (nvs_get_u16(nvs, nvs_key, &port) == ESP_OK && port > 0) {
             snprintf(value, sizeof(value), "%u", (unsigned)port);
-            found = true;
         }
         nvs_close(nvs);
-    }
-
-    if (!found && build_val) {
-        strlcpy(value, build_val, sizeof(value));
     }
 
     cJSON_AddStringToObject(root, json_key, value);
@@ -216,21 +209,21 @@ static esp_err_t http_get_config(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    json_add_effective_config(root, "ssid", MIMI_NVS_WIFI, MIMI_NVS_KEY_SSID, MIMI_SECRET_WIFI_SSID);
-    json_add_effective_config(root, "password", MIMI_NVS_WIFI, MIMI_NVS_KEY_PASS, MIMI_SECRET_WIFI_PASS);
-    json_add_effective_config(root, "api_key", MIMI_NVS_LLM, MIMI_NVS_KEY_API_KEY, MIMI_SECRET_API_KEY);
+    json_add_effective_config(root, "ssid", MIMI_NVS_WIFI, MIMI_NVS_KEY_SSID, NULL);
+    json_add_effective_config(root, "password", MIMI_NVS_WIFI, MIMI_NVS_KEY_PASS, NULL);
+    json_add_effective_config(root, "api_key", MIMI_NVS_LLM, MIMI_NVS_KEY_API_KEY, NULL);
     cJSON_AddStringToObject(root, "model", llm_get_model());
-    json_add_effective_config(root, "provider", MIMI_NVS_LLM, MIMI_NVS_KEY_PROVIDER, MIMI_SECRET_MODEL_PROVIDER);
-    json_add_effective_config(root, "tg_token", MIMI_NVS_TG, MIMI_NVS_KEY_TG_TOKEN, MIMI_SECRET_TG_TOKEN);
+    json_add_effective_config(root, "provider", MIMI_NVS_LLM, MIMI_NVS_KEY_PROVIDER, MIMI_LLM_PROVIDER_DEFAULT);
+    json_add_effective_config(root, "tg_token", MIMI_NVS_TG, MIMI_NVS_KEY_TG_TOKEN, NULL);
 #if MIMI_FEISHU_ENABLE
-    json_add_effective_config(root, "feishu_app_id", MIMI_NVS_FEISHU, MIMI_NVS_KEY_FEISHU_APP_ID, MIMI_SECRET_FEISHU_APP_ID);
-    json_add_effective_config(root, "feishu_app_secret", MIMI_NVS_FEISHU, MIMI_NVS_KEY_FEISHU_APP_SECRET, MIMI_SECRET_FEISHU_APP_SECRET);
+    json_add_effective_config(root, "feishu_app_id", MIMI_NVS_FEISHU, MIMI_NVS_KEY_FEISHU_APP_ID, NULL);
+    json_add_effective_config(root, "feishu_app_secret", MIMI_NVS_FEISHU, MIMI_NVS_KEY_FEISHU_APP_SECRET, NULL);
 #endif
-    json_add_effective_config(root, "proxy_host", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_HOST, MIMI_SECRET_PROXY_HOST);
-    json_add_effective_config_u16(root, "proxy_port", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_PORT, MIMI_SECRET_PROXY_PORT);
-    json_add_effective_config(root, "proxy_type", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_TYPE, MIMI_SECRET_PROXY_TYPE);
-    json_add_effective_config(root, "search_key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_API_KEY, MIMI_SECRET_SEARCH_KEY);
-    json_add_effective_config(root, "tavily_key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_TAVILY_KEY, MIMI_SECRET_TAVILY_KEY);
+    json_add_effective_config(root, "proxy_host", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_HOST, NULL);
+    json_add_effective_config_u16(root, "proxy_port", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_PORT);
+    json_add_effective_config(root, "proxy_type", MIMI_NVS_PROXY, MIMI_NVS_KEY_PROXY_TYPE, NULL);
+    json_add_effective_config(root, "search_key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_API_KEY, NULL);
+    json_add_effective_config(root, "tavily_key", MIMI_NVS_SEARCH, MIMI_NVS_KEY_TAVILY_KEY, NULL);
 
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);

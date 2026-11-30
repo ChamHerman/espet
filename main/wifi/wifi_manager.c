@@ -190,16 +190,8 @@ esp_err_t wifi_manager_start(void)
         nvs_close(nvs);
     }
 
-    /* 2. Fall back to build-time secrets if no NVS credentials exist */
-    if (!found && MIMI_SECRET_WIFI_SSID[0] != '\0') {
-        strncpy((char *)wifi_cfg.sta.ssid, MIMI_SECRET_WIFI_SSID, sizeof(wifi_cfg.sta.ssid) - 1);
-        strncpy((char *)wifi_cfg.sta.password, MIMI_SECRET_WIFI_PASS, sizeof(wifi_cfg.sta.password) - 1);
-        found = true;
-        ESP_LOGI(TAG, "Loaded WiFi credentials from compile-time secrets");
-    }
-
     if (!found) {
-        ESP_LOGW(TAG, "No WiFi credentials. Use CLI: wifi_set <SSID> <PASS>");
+        ESP_LOGW(TAG, "No WiFi credentials. Use BLE provisioning or CLI: wifi_set <SSID> <PASS>");
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -333,7 +325,7 @@ void wifi_manager_scan_and_print(void)
 
 bool wifi_manager_has_credentials(void)
 {
-    /* Check NVS first (BLE/CLI provisioning) */
+    /* Check NVS (BLE/CLI provisioning) */
     nvs_handle_t nvs;
     if (nvs_open(MIMI_NVS_WIFI, NVS_READONLY, &nvs) == ESP_OK) {
         char ssid[33] = {0};
@@ -342,9 +334,6 @@ bool wifi_manager_has_credentials(void)
         nvs_close(nvs);
         if (err == ESP_OK && ssid[0] != '\0') return true;
     }
-
-    /* Fall back to build-time secrets */
-    if (MIMI_SECRET_WIFI_SSID[0] != '\0') return true;
 
     return false;
 }

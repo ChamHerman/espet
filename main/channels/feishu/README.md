@@ -14,25 +14,7 @@ This directory contains the Feishu bot integration for MimiClaw.
 
 ## Configuration
 
-### Option 1: Build-time Configuration
-
-1. Copy the secrets template:
-```bash
-cp main/mimi_secrets.h.example main/mimi_secrets.h
-```
-
-2. Edit `main/mimi_secrets.h`:
-```c
-#define MIMI_SECRET_FEISHU_APP_ID     "cli_xxxxxxxxxxxxxx"
-#define MIMI_SECRET_FEISHU_APP_SECRET "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-```
-
-3. Rebuild:
-```bash
-idf.py fullclean && idf.py build
-```
-
-### Option 2: Runtime Configuration (CLI)
+### Runtime Configuration (CLI)
 
 ```
 espet> set_feishu_creds cli_xxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

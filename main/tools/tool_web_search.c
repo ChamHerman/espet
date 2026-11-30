@@ -52,15 +52,7 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
 
 esp_err_t tool_web_search_init(void)
 {
-    /* Start with build-time defaults */
-    if (MIMI_SECRET_SEARCH_KEY[0] != '\0') {
-        strncpy(s_brave_key, MIMI_SECRET_SEARCH_KEY, sizeof(s_brave_key) - 1);
-    }
-    if (MIMI_SECRET_TAVILY_KEY[0] != '\0') {
-        strncpy(s_tavily_key, MIMI_SECRET_TAVILY_KEY, sizeof(s_tavily_key) - 1);
-    }
-
-    /* NVS overrides take highest priority (set via CLI) */
+    /* Load search API keys from NVS (configured via Serial CLI) */
     nvs_handle_t nvs;
     if (nvs_open(MIMI_NVS_SEARCH, NVS_READONLY, &nvs) == ESP_OK) {
         char tmp[128] = {0};
@@ -417,7 +409,7 @@ esp_err_t tool_web_search_execute(const char *input_json, char *output, size_t o
 {
     if (s_provider == SEARCH_PROVIDER_NONE) {
         snprintf(output, output_size,
-                 "Error: No search API key configured. Set MIMI_SECRET_TAVILY_KEY or MIMI_SECRET_SEARCH_KEY in mimi_secrets.h");
+                 "Error: No search API key configured. Set via Serial CLI: set_tavily_key <KEY> or set_search_key <KEY>");
         return ESP_ERR_INVALID_STATE;
     }
 
