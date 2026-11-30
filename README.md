@@ -145,7 +145,7 @@ espet/
 │   └── static/                    # Compiled SPA bundle, 3D avatar assets, /stt & /ble_prov.html
 ├── docs/                          # Hardware runbooks, architecture notes & integration guides
 ├── partitions.csv                 # 16 MB Flash partition table (OTA_0, OTA_1, 11.8 MB SPIFFS)
-└── AGENTS.MD                      # Canonical repository development guidelines
+└── AGENTS.md                      # Canonical repository development guidelines
 ```
 
 ---
@@ -215,19 +215,19 @@ idf.py -p <PORT> flash monitor
 - **UART Serial Console (`115200` baud on COM port)**:
 
 ```text
-mimi> wifi_set YourWiFiSSID YourWiFiPassword
-mimi> set_backend http://192.168.1.50:8000
-mimi> config_show
-mimi> wifi_status
+espet> wifi_set YourWiFiSSID YourWiFiPassword
+espet> set_backend http://192.168.1.50:8000
+espet> config_show
+espet> wifi_status
 ```
 
 ### 4. Hardware Smoke Tests
 
 ```text
-mimi> tool_exec gpio_write '{"pin":42,"state":1}'   # Turn ON white status LED
-mimi> tool_exec audio_play_tone "{}"                # Test speaker (440 Hz sine wave)
-mimi> tool_exec audio_record_test "{}"              # Test INMP441 microphone capture
-mimi> heap_info                                     # Inspect SRAM & PSRAM headroom
+espet> tool_exec gpio_write '{"pin":42,"state":1}'   # Turn ON white status LED
+espet> tool_exec audio_play_tone "{}"                # Test speaker (440 Hz sine wave)
+espet> tool_exec audio_record_test "{}"              # Test INMP441 microphone capture
+espet> heap_info                                     # Inspect SRAM & PSRAM headroom
 ```
 
 ---
@@ -236,7 +236,7 @@ mimi> heap_info                                     # Inspect SRAM & PSRAM headr
 
 | Document | Description |
 |---|---|
-| [`AGENTS.MD`](./AGENTS.MD) | Canonical repo rules, FreeRTOS task layout, conventions & pinout |
+| [`AGENTS.md`](./AGENTS.md) | Canonical repo rules, FreeRTOS task layout, conventions & pinout |
 | [`.agent/SYSTEM_OVERVIEW.md`](./.agent/SYSTEM_OVERVIEW.md) | Detailed subsystem architecture & chronological change log |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Firmware internals, SPIFFS memory layout & gateway protocol |
 | [`docs/telegram_hardware_testing.md`](./docs/telegram_hardware_testing.md) | Physical button, Telegram & hardware end-to-end verification runbook |
