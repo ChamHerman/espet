@@ -2,6 +2,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_event.h"
 #include "esp_system.h"
@@ -44,6 +45,9 @@ extern char s_last_chat_id[64]; // Tracked by telegram_bot for camera sends
 static camera_fb_t *s_snap_fb = NULL;
 static volatile bool s_snap_in_flight = false;
 
+#define SNAP_WORKER_STACK_SIZE 16384
+#define SNAP_QUEUE_LEN         2
+
 typedef struct {
     camera_fb_t *fb;
     uint32_t hold_ms;
@@ -51,12 +55,15 @@ typedef struct {
     double rms;
 } snap_job_t;
 
-static void snap_process_task(void *arg)
+static QueueHandle_t s_snap_queue = NULL;
+static TaskHandle_t  s_snap_task  = NULL;
+static StackType_t  *s_snap_stack = NULL;  /* PSRAM-allocated so internal SRAM exhaustion cannot block snaps */
+static StaticTask_t *s_snap_tcb   = NULL;  /* internal RAM */
+
+static void snap_process_job(snap_job_t *job)
 {
-    snap_job_t *job = (snap_job_t *)arg;
     if (!job) {
         s_snap_in_flight = false;
-        vTaskDelete(NULL);
         return;
     }
 
@@ -75,7 +82,6 @@ static void snap_process_task(void *arg)
         if (fb) tool_camera_return_picture(fb);
         s_snap_in_flight = false;
         display_status_idle();
-        vTaskDelete(NULL);
         return;
     }
 
@@ -128,7 +134,54 @@ static void snap_process_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(1500));
     display_status_idle();
     s_snap_in_flight = false;
-    vTaskDelete(NULL);
+}
+
+static void snap_worker_task(void *arg)
+{
+    (void)arg;
+    snap_job_t *job = NULL;
+    while (1) {
+        if (xQueueReceive(s_snap_queue, &job, portMAX_DELAY) == pdTRUE) {
+            snap_process_job(job);
+        }
+    }
+}
+
+static bool snap_worker_ensure_started(void)
+{
+    if (s_snap_task && s_snap_queue) {
+        return true;
+    }
+    if (!s_snap_queue) {
+        s_snap_queue = xQueueCreate(SNAP_QUEUE_LEN, sizeof(snap_job_t *));
+    }
+    if (!s_snap_queue) {
+        ESP_LOGE(TAG, "Failed to create snap queue");
+        return false;
+    }
+    if (!s_snap_task) {
+        if (!s_snap_stack) {
+            s_snap_stack = heap_caps_malloc(SNAP_WORKER_STACK_SIZE * sizeof(StackType_t), MALLOC_CAP_SPIRAM);
+        }
+        if (!s_snap_tcb) {
+            s_snap_tcb = heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        }
+        if (s_snap_stack && s_snap_tcb) {
+            s_snap_task = xTaskCreateStatic(snap_worker_task, "snap_proc",
+                                            SNAP_WORKER_STACK_SIZE, NULL, 5,
+                                            s_snap_stack, s_snap_tcb);
+        }
+        if (!s_snap_task) {
+            free(s_snap_stack); s_snap_stack = NULL;
+            free(s_snap_tcb);   s_snap_tcb = NULL;
+            xTaskCreate(snap_worker_task, "snap_proc", 8192, NULL, 5, &s_snap_task);
+        }
+    }
+    if (!s_snap_task) {
+        ESP_LOGE(TAG, "Failed to start snap_worker_task");
+        return false;
+    }
+    return true;
 }
 
 static void on_camera_button_down(void)
@@ -211,8 +264,8 @@ static void on_camera_button_up(uint32_t hold_duration_ms)
     s_snap_fb = NULL;
     s_snap_in_flight = true;
 
-    if (xTaskCreate(snap_process_task, "snap_proc", 16384, job, 5, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create snap_process_task");
+    if (!snap_worker_ensure_started() || xQueueSend(s_snap_queue, &job, 0) != pdTRUE) {
+        ESP_LOGE(TAG, "Failed to enqueue snap job (queue/worker unavailable)");
         tool_audio_manual_capture_release();
         tool_camera_return_picture(job->fb);
         free(job);
@@ -455,6 +508,7 @@ void app_main(void)
     ESP_ERROR_CHECK(llm_proxy_init());
     ESP_ERROR_CHECK(tool_registry_init());
     ESP_ERROR_CHECK(tool_camera_init());
+    snap_worker_ensure_started();
     ESP_ERROR_CHECK(button_handler_init(on_camera_button_down, on_camera_button_up));
     ESP_ERROR_CHECK(cron_service_init());
     ESP_ERROR_CHECK(heartbeat_init());
