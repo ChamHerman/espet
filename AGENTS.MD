@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-MimiClaw (ESPET) is an embodied personal AI assistant architecture divided across two synchronized components:
+**ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) is an embodied personal AI assistant built upon the MimiClaw/OpenClaw architecture as a Final Year Project (TAR UMT) by **Cham Herman** and **Jeff Wong**. It is divided across two synchronized components:
 
 1. **ESP32-S3 Firmware (`main/`)**: Pure C firmware running under FreeRTOS on ESP-IDF (v5.5+). It operates directly on an ESP32-S3 microcontroller (16 MB Flash, 8 MB Octal PSRAM) to manage local hardware peripherals (OLED display, I2S microphone/speaker, OV2640 camera, push buttons, status LED), local SPIFFS markdown memory, multi-channel communication (Telegram bot, Feishu/Lark, WebSocket, UART serial console), and an on-device ReAct agent loop (Core 1, up to 10 turns) communicating with Anthropic or OpenAI-compatible LLM endpoints.
 2. **FastAPI Companion Backend (`espet-backend/`)**: An asynchronous Python 3.11+ service operating on the local network (default port 8000). It serves as a Model Context Protocol (MCP) host, managing connections to external services (Google Docs, Gmail, Calendar, Drive), storing encrypted OAuth tokens in SQLite, handling parameter normalization for small LLMs, and providing bidirectional configuration synchronization.
