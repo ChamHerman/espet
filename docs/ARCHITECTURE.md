@@ -96,9 +96,7 @@ Telegram App (User)
 ```
 main/
 ├── mimi.c                  Entry point — app_main() orchestrates init + startup
-├── mimi_config.h           All compile-time constants + build-time secrets include
-├── mimi_secrets.h          Build-time credentials (gitignored, highest priority)
-├── mimi_secrets.h.example  Template for mimi_secrets.h
+├── mimi_config.h           All compile-time hardware/system constants & NVS keys
 │
 ├── bus/
 │   ├── message_bus.h       mimi_msg_t struct, queue API
@@ -225,20 +223,7 @@ Session files are JSONL (one JSON object per line):
 
 ## Configuration
 
-All configuration is done exclusively through `mimi_secrets.h` at build time. There is no runtime configuration — changing any setting requires `idf.py fullclean && idf.py build`.
-
-| Define                       | Description                             |
-|------------------------------|-----------------------------------------|
-| `MIMI_SECRET_WIFI_SSID`     | WiFi SSID                               |
-| `MIMI_SECRET_WIFI_PASS`     | WiFi password                           |
-| `MIMI_SECRET_TG_TOKEN`      | Telegram Bot API token                  |
-| `MIMI_SECRET_API_KEY`       | Anthropic API key                       |
-| `MIMI_SECRET_MODEL`         | Model ID (default: claude-opus-4-6)     |
-| `MIMI_SECRET_PROXY_HOST`    | HTTP proxy hostname/IP (optional)       |
-| `MIMI_SECRET_PROXY_PORT`    | HTTP proxy port (optional)              |
-| `MIMI_SECRET_SEARCH_KEY`    | Brave Search API key (optional)         |
-
-NVS is still initialized (required by ESP-IDF WiFi internals) but is not used for application configuration.
+Compile-time hardware and default system constants live in `main/mimi_config.h`. All runtime credentials (Wi-Fi SSID/password, LLM API keys, Telegram/Feishu tokens, web search keys, HTTP proxy, and backend LAN URL) are stored in **NVS flash** and configured via BLE GATT (`ble_prov.html`), SoftAP onboarding, the `espet>` Serial CLI (`config_show`, `wifi_set`, `set_backend`, `set_api_key`, etc.), or synced from `espet-backend`.
 
 ---
 
@@ -363,7 +348,7 @@ If WiFi credentials are missing or connection times out, the CLI remains availab
 
 ## Serial CLI Commands
 
-The CLI provides debug and maintenance commands only. All configuration is done via `mimi_secrets.h`.
+The `espet>` UART REPL provides runtime NVS configuration, diagnostics, and hardware test commands (`config_show`, `config_reset`, `wifi_set`, `set_backend`, `tool_exec`, etc.):
 
 | Command                        | Description                          |
 |--------------------------------|--------------------------------------|
@@ -389,7 +374,7 @@ The CLI provides debug and maintenance commands only. All configuration is done 
 | `channels/telegram.py`      | `telegram/telegram_bot.c`      | Raw HTTP, no python-telegram-bot |
 | `bus/events.py` + `queue.py`| `bus/message_bus.c`            | FreeRTOS queues vs asyncio   |
 | `providers/litellm_provider.py` | `llm/llm_proxy.c`         | Direct Anthropic API only    |
-| `config/schema.py`          | `mimi_config.h` + `mimi_secrets.h` | Build-time secrets only  |
+| `config/schema.py`          | `mimi_config.h` + NVS flash        | Hardware defaults + NVS  |
 | `cli/commands.py`           | `cli/serial_cli.c`             | esp_console REPL             |
 | `agent/tools/*`             | `tools/tool_registry.c` + `tool_web_search.c` | web_search via Brave API |
 | `agent/subagent.py`         | *(not yet implemented)*        | See TODO.md                  |

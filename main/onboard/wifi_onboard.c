@@ -34,7 +34,7 @@ static void json_add_effective_config(cJSON *root, const char *json_key,
     nvs_handle_t nvs;
     if (nvs_open(ns, NVS_READONLY, &nvs) == ESP_OK) {
         size_t len = sizeof(value);
-        if (nvs_get_str(nvs, nvs_key, value, &len) == ESP_OK) {
+        if (nvs_get_str(nvs, nvs_key, value, &len) == ESP_OK && value[0]) {
             found = true;
         }
         nvs_close(nvs);
