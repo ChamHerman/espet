@@ -27,7 +27,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 
 ---
 
-## 📖 Executive Summary
+## <img src="./docs/assets/icons/book-open.svg" alt="" width="20" height="20" align="absmiddle" /> Executive Summary
 
 **ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) transforms a palm-sized **ESP32-S3 (16 MB Flash, 8 MB Octal PSRAM)** hardware node into an expressive, proactive physical assistant. Built upon the foundational **MimiClaw / OpenClaw** microcontroller agent architecture for our **TAR UMT Final Year Project**, ESPET separates real-time embedded hardware execution from heavy AI/OAuth workloads across a strict edge-cloud boundary:
 
@@ -36,14 +36,14 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 
 ### Core Architectural Pillars
 
-1. **🎙️ Hands-Free Full-Duplex Voice & Generation-Scoped Barge-In**: Continuous offline **"Hi ESP"** (`ESP-SR` WakeNet) detection over full-duplex I2S0 with DC-blocking high-pass filtering, adaptive noise-floor VAD, preemptible background capture, and monotonic `turn_gen` tracking so new wake commands cleanly interrupt active speech without audio lockouts.
-2. **👁️ Embodied Vision & Expressive OLED Personality**: Hardware button capture + multimodal **SenseNova / OpenAI-compatible** vision queries, live **MJPEG / JPEG** LAN camera relay, optional **InsightFace** owner recognition, and autonomous **SSD1306** eye animations synchronized to listening, thinking, and speaking states.
-3. **🔌 Hybrid Cloud Link & Google Workspace MCP**: Routes Telegram polling, encrypted Google OAuth 2.0 tokens (`Gmail`, `Google Calendar`, `Google Drive`, `Google Docs`), small-LLM parameter normalization, and SQLite vector RAG through `espet-backend` while preserving local hardware GPIO/OLED/audio/camera tool dispatch on-device.
-4. **📡 Zero-Config Provisioning & Hardware Safety**: Provision Wi-Fi and backend URLs wirelessly over **BLE GATT** (`ble_prov.html`) or SoftAP/Serial CLI with loopback URL protection, **mDNS** (`_espet._tcp`) + `HOST_IP`/`BACKEND_IP` discovery, and strict **GPIO safety allowlisting** (`GPIO 41, 42`) protecting flash, USB, I2C, I2S, and camera buses.
+1. <img src="./docs/assets/icons/mic.svg" alt="" width="16" height="16" align="absmiddle" /> **Hands-Free Full-Duplex Voice & Generation-Scoped Barge-In**: Continuous offline **"Hi ESP"** (`ESP-SR` WakeNet) detection over full-duplex I2S0 with DC-blocking high-pass filtering, adaptive noise-floor VAD, preemptible background capture, and monotonic `turn_gen` tracking so new wake commands cleanly interrupt active speech without audio lockouts.
+2. <img src="./docs/assets/icons/camera.svg" alt="" width="16" height="16" align="absmiddle" /> **Embodied Vision & Expressive OLED Personality**: Hardware button capture + multimodal **SenseNova / OpenAI-compatible** vision queries, live **MJPEG / JPEG** LAN camera relay, optional **InsightFace** owner recognition, and autonomous **SSD1306** eye animations synchronized to listening, thinking, and speaking states.
+3. <img src="./docs/assets/icons/plug.svg" alt="" width="16" height="16" align="absmiddle" /> **Hybrid Cloud Link & Google Workspace MCP**: Routes Telegram polling, encrypted Google OAuth 2.0 tokens (`Gmail`, `Google Calendar`, `Google Drive`, `Google Docs`), small-LLM parameter normalization, and SQLite vector RAG through `espet-backend` while preserving local hardware GPIO/OLED/audio/camera tool dispatch on-device.
+4. <img src="./docs/assets/icons/shield.svg" alt="" width="16" height="16" align="absmiddle" /> **Zero-Config Provisioning & Hardware Safety**: Provision Wi-Fi and backend URLs wirelessly over **BLE GATT** (`ble_prov.html`) or SoftAP/Serial CLI with loopback URL protection, **mDNS** (`_espet._tcp`) + `HOST_IP`/`BACKEND_IP` discovery, and strict **GPIO safety allowlisting** (`GPIO 41, 42`) protecting flash, USB, I2C, I2S, and camera buses.
 
 ---
 
-## 🛠️ Technology Stack
+## <img src="./docs/assets/icons/wrench.svg" alt="" width="20" height="20" align="absmiddle" /> Technology Stack
 
 ### Embedded Firmware & Hardware (`main/`)
 | Layer | Technologies |
@@ -63,7 +63,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 
 ---
 
-## 🧩 Core System Modules & Features
+## <img src="./docs/assets/icons/layers.svg" alt="" width="20" height="20" align="absmiddle" /> Core System Modules & Features
 
 1. **Dual-Core ReAct Agent Engine (`main/agent/`)**
    Runs up to 10 ReAct reasoning iterations on Core 1 while Core 0 handles Wi-Fi, Telegram/Feishu channels, backend config sync (`GET /api/config`), and outbound message dispatch over FreeRTOS queues (`s_inbound_queue` / `s_outbound_queue`), isolating large JSON ASTs and LLM context buffers in 8 MB Octal PSRAM.
@@ -88,7 +88,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 
 ---
 
-## 🏛️ System Architecture
+## <img src="./docs/assets/icons/server.svg" alt="" width="20" height="20" align="absmiddle" /> System Architecture
 
 ```text
                     [ User Voice / Button / Telegram / Feishu / Web UI ]
@@ -150,7 +150,7 @@ espet/
 
 ---
 
-## 📌 Hardware Pinout Reference
+## <img src="./docs/assets/icons/cpu.svg" alt="" width="20" height="20" align="absmiddle" /> Hardware Pinout Reference
 
 Configured in [`main/mimi_config.h`](./main/mimi_config.h) and [`main/tools/gpio_policy.h`](./main/tools/gpio_policy.h) for **ESP32-S3-WROOM-1-N16R8**:
 
@@ -169,7 +169,7 @@ Configured in [`main/mimi_config.h`](./main/mimi_config.h) and [`main/tools/gpio
 
 ---
 
-## ⚡ Quick Start
+## <img src="./docs/assets/icons/terminal.svg" alt="" width="20" height="20" align="absmiddle" /> Quick Start
 
 ### Prerequisites
 - **Hardware**: `ESP32-S3-WROOM-1-N16R8` (16 MB Flash / 8 MB Octal PSRAM) wired per the pinout table above
@@ -232,7 +232,7 @@ espet> heap_info                                     # Inspect SRAM & PSRAM head
 
 ---
 
-## 📚 Documentation
+## <img src="./docs/assets/icons/file-text.svg" alt="" width="20" height="20" align="absmiddle" /> Documentation
 
 | Document | Description |
 |---|---|
@@ -245,7 +245,7 @@ espet> heap_info                                     # Inspect SRAM & PSRAM head
 
 ---
 
-## 👥 Project Team
+## <img src="./docs/assets/icons/users.svg" alt="" width="20" height="20" align="absmiddle" /> Project Team
 
 Developed as a **Final Year Project (TAR UMT — Tunku Abdul Rahman University of Management and Technology)** by:
 
@@ -256,7 +256,7 @@ Developed as a **Final Year Project (TAR UMT — Tunku Abdul Rahman University o
 
 ---
 
-## 🙏 Acknowledgments
+## <img src="./docs/assets/icons/award.svg" alt="" width="20" height="20" align="absmiddle" /> Acknowledgments
 
 ESPET is built upon and gratefully credits the open-source foundation of:
 - **[MimiClaw](https://github.com/memovai/mimiclaw)** — for pioneering the pure-C ESP32-S3 ReAct agent loop, FreeRTOS message bus, and SPIFFS markdown memory architecture that sparked this project.
@@ -265,6 +265,6 @@ ESPET is built upon and gratefully credits the open-source foundation of:
 
 ---
 
-## 📄 License
+## <img src="./docs/assets/icons/scale.svg" alt="" width="20" height="20" align="absmiddle" /> License
 
 Distributed under the **MIT License**. See [`LICENSE`](./LICENSE) for full details.
