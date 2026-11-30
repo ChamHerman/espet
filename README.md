@@ -1,325 +1,270 @@
-# MimiClaw: Pocket AI Assistant on a $5 Chip
+<div align="center">
 
-<p align="center">
-  <img src="assets/banner.png" alt="MimiClaw" width="500" />
-</p>
+<a href="./espet-backend/static/brand/espet_logo.jpg">
+  <img src="./espet-backend/static/brand/espet_logo.jpg" alt="ESPET Logo" width="110" height="110" />
+</a>
 
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <a href="https://deepwiki.com/memovai/mimiclaw"><img src="https://img.shields.io/badge/DeepWiki-mimiclaw-blue.svg" alt="DeepWiki"></a>
-  <a href="https://discord.gg/r8ZxSvB8Yr"><img src="https://img.shields.io/badge/Discord-mimiclaw-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
-  <a href="https://x.com/ssslvky"><img src="https://img.shields.io/badge/X-@ssslvky-black?logo=x" alt="X"></a>
-</p>
+<br />
 
-<p align="center">
-  <strong><a href="README.md">English</a> | <a href="README_CN.md">中文</a> | <a href="README_JA.md">日本語</a></strong>
-</p>
+<a href="https://git.io/typing-svg">
+  <img src="https://readme-typing-svg.herokuapp.com?font=Fira+Code&weight=700&size=28&duration=3000&pause=1000&color=38BDF8&center=true&vCenter=true&width=720&lines=ESPET+(ESPet)+%E2%80%94+Embodied+ESP32+Pet;Pronounced+%22Expert%22+%E2%80%A2+Edge+AI+Companion;ESP32-S3+Firmware+%2B+FastAPI+MCP+Host;Voice+%E2%80%A2+Vision+%E2%80%A2+OLED+Eyes+%E2%80%A2+Google+Workspace" alt="Typing SVG" />
+</a>
 
-**The world's first AI assistant(OpenClaw) on a $5 chip. No Linux. No Node.js. Just pure C**
+### **Embodied ESP32 Pet** *(pronounced **"Expert"**)* — A Physical Personal AI Assistant
 
-MimiClaw turns a tiny ESP32-S3 board into a personal AI assistant. Plug it into USB power, connect to WiFi, and talk to it through Telegram — it handles any task you throw at it and evolves over time with local memory — all on a chip the size of a thumb.
+An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS firmware on **ESP32-S3-N16R8**, paired with an asynchronous **FastAPI MCP Host**, local **Faster-Whisper / Edge-TTS** voice pipeline, **OV2640** vision intelligence, and a **React 19 + 3D Avatar** Control Center.
 
-## Meet MimiClaw
+<br />
 
-- **Tiny** — No Linux, no Node.js, no bloat — just pure C
-- **Handy** — Message it from Telegram, it handles the rest
-- **Loyal** — Learns from memory, remembers across reboots
-- **Energetic** — USB power, 0.5 W, runs 24/7
-- **Lovable** — One ESP32-S3 board, $5, nothing else
+[![Target](https://img.shields.io/badge/Target-ESP32--S3%20N16R8-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](./main/mimi_config.h)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-00979D?style=for-the-badge&logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/)
+[![Backend](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=for-the-badge&logo=fastapi&logoColor=white)](./espet-backend/main.py)
+[![Frontend](https://img.shields.io/badge/React-19%20%2B%20LobeUI-61DAFB?style=for-the-badge&logo=react&logoColor=black)](./espet-backend/src/App.tsx)
+[![MCP](https://img.shields.io/badge/MCP-Google%20Workspace-4285F4?style=for-the-badge&logo=google&logoColor=white)](./espet-backend/mcp)
+[![License](https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge)](./LICENSE)
 
-## How It Works
+</div>
 
-![](assets/mimiclaw.png)
+---
 
-You send a message on Telegram. The ESP32-S3 picks it up over WiFi, feeds it into an agent loop — the LLM thinks, calls tools, reads memory — and sends the reply back. Supports both **Anthropic (Claude)** and **OpenAI (GPT)** as providers, switchable at runtime. Everything runs on a single $5 chip with all your data stored locally on flash.
+## 📖 Executive Summary
 
-## Quick Start
+**ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) transforms a palm-sized **ESP32-S3 (16 MB Flash, 8 MB Octal PSRAM)** hardware node into an expressive, proactive physical assistant. Built upon the foundational **MimiClaw / OpenClaw** microcontroller agent architecture for our **TAR UMT Final Year Project**, ESPET separates real-time embedded hardware execution from heavy AI/OAuth workloads across a strict edge-cloud boundary:
 
-### What You Need
+- **Real-Time Embedded Edge**: Dual-core Xtensa LX7 FreeRTOS firmware drives an **SSD1306 OLED** animated face, full-duplex **I2S** microphone & amplifier, **OV2640 DVP camera**, tactile push-button trigger, local SPIFFS memory, and an on-device **ReAct tool-calling loop**.
+- **Asynchronous Companion Backend**: A local-network **FastAPI** server acts as an **MCP (Model Context Protocol)** host, OAuth credential vault, **Cloud Link** gateway (Telegram + server-side LLM relay), **Faster-Whisper STT / Edge-TTS** engine, and **sqlite-vec** semantic memory store.
 
-- An **ESP32-S3 dev board** with 16 MB flash and 8 MB PSRAM (e.g. Xiaozhi AI board, ~$10)
-- A **USB Type-C cable**
-- A **Telegram bot token** — talk to [@BotFather](https://t.me/BotFather) on Telegram to create one
-- An **Anthropic API key** — from [console.anthropic.com](https://console.anthropic.com), or an **OpenAI API key** — from [platform.openai.com](https://platform.openai.com)
+### Core Architectural Pillars
 
-### Install
+1. **🎙️ Hands-Free Full-Duplex Voice & Generation-Scoped Barge-In**: Continuous offline **"Hi ESP"** (`ESP-SR` WakeNet) detection over full-duplex I2S0 with DC-blocking high-pass filtering, adaptive noise-floor VAD, preemptible background capture, and monotonic `turn_gen` tracking so new wake commands cleanly interrupt active speech without audio lockouts.
+2. **👁️ Embodied Vision & Expressive OLED Personality**: Hardware button capture + multimodal **SenseNova / OpenAI-compatible** vision queries, live **MJPEG / JPEG** LAN camera relay, optional **InsightFace** owner recognition, and autonomous **SSD1306** eye animations synchronized to listening, thinking, and speaking states.
+3. **🔌 Hybrid Cloud Link & Google Workspace MCP**: Routes Telegram polling, encrypted Google OAuth 2.0 tokens (`Gmail`, `Google Calendar`, `Google Drive`, `Google Docs`), small-LLM parameter normalization, and SQLite vector RAG through `espet-backend` while preserving local hardware GPIO/OLED/audio/camera tool dispatch on-device.
+4. **📡 Zero-Config Provisioning & Hardware Safety**: Provision Wi-Fi and backend URLs wirelessly over **BLE GATT** (`ble_prov.html`) or SoftAP/Serial CLI with loopback URL protection, **mDNS** (`_espet._tcp`) + `HOST_IP`/`BACKEND_IP` discovery, and strict **GPIO safety allowlisting** (`GPIO 41, 42`) protecting flash, USB, I2C, I2S, and camera buses.
+
+---
+
+## 🛠️ Technology Stack
+
+### Embedded Firmware & Hardware (`main/`)
+| Layer | Technologies |
+|---|---|
+| **MCU & OS** | ![ESP32-S3](https://img.shields.io/badge/ESP32--S3--N16R8-16MB%20Flash%20%2F%208MB%20PSRAM-E7352C?style=flat-square&logo=espressif&logoColor=white) ![FreeRTOS](https://img.shields.io/badge/FreeRTOS-Dual%20Core%20SMP-007ACC?style=flat-square) ![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-00979D?style=flat-square) |
+| **Voice & Audio** | ![ESP-SR](https://img.shields.io/badge/ESP--SR-WakeNet%20%22Hi%20ESP%22-FF6F00?style=flat-square) ![I2S](https://img.shields.io/badge/I2S0-Full--Duplex%2016kHz-555555?style=flat-square) INMP441 MEMS Mic · MAX98357A Class-D Amp |
+| **Vision & Display** | ![OV2640](https://img.shields.io/badge/OV2640-DVP%20Camera-2E7D32?style=flat-square) ![SSD1306](https://img.shields.io/badge/SSD1306-128x64%20I2C%20OLED-000000?style=flat-square) |
+| **Connectivity & Storage** | Wi-Fi STA/SoftAP · NimBLE GATT · mDNS (`_espet._tcp`) · WebSocket · NVS Flash · SPIFFS (`SOUL.md`, `USER.md`, `MEMORY.md`, JSONL sessions) |
+
+### Companion Backend & Control Center (`espet-backend/`)
+| Layer | Technologies |
+|---|---|
+| **API & Runtime** | ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white) ![Uvicorn](https://img.shields.io/badge/Uvicorn-ASGI%20%2B%20WebSockets-499848?style=flat-square) `httpx` · `zeroconf` |
+| **AI, Voice & Memory** | `faster-whisper` (STT) · `edge-tts` (TTS) · `sqlite-vec` · `fastembed` · `aiosqlite` · Optional `insightface` + `onnxruntime` |
+| **MCP & Security** | ![MCP](https://img.shields.io/badge/MCP%20SDK-2.0%2B-111111?style=flat-square) Google OAuth 2.0 (`cryptography` encrypted SQLite token store) · Device Bearer Auth |
+| **Web Dashboard** | ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black) ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat-square&logo=typescript&logoColor=white) ![Ant Design](https://img.shields.io/badge/Ant%20Design-6.x-0170FE?style=flat-square&logo=antdesign&logoColor=white) `@lobehub/ui` · `motion` · `three.js` · `esbuild` |
+
+---
+
+## 🧩 Core System Modules & Features
+
+1. **Dual-Core ReAct Agent Engine (`main/agent/`)**
+   Runs up to 10 ReAct reasoning iterations on Core 1 while Core 0 handles Wi-Fi, Telegram/Feishu channels, backend config sync (`GET /api/config`), and outbound message dispatch over FreeRTOS queues (`s_inbound_queue` / `s_outbound_queue`), isolating large JSON ASTs and LLM context buffers in 8 MB Octal PSRAM.
+
+2. **Full-Duplex Voice Pipeline & Voice Debug Bench (`main/voice/`, `main/tools/tool_audio.c`, `/stt`)**
+   Unifies `INMP441` RX and `MAX98357A` TX onto full-duplex 16 kHz I2S0 with reference-counted speaker session locking, TX silence drain, preemptible background WakeNet/VAD capture, adaptive noise-floor tracking, and generation-scoped (`turn_gen`) barge-in. Includes an interactive `/stt` **Voice & Speaker Debug Bench** for isolated capture diagnostics, TTS-to-STT loopback, and automated acoustic regression checks.
+
+3. **Multimodal Camera Vision & Expressive OLED (`main/tools/tool_camera.c`, `main/display/`)**
+   Supports short-click snapshot capture and hold-to-ask multimodal voice+vision queries (`POST /api/camera/vision-query`), live camera polling from the dashboard, optional local **Owner Face** enrollment/detection (`owner_face_service.py`), and smooth SSD1306 eye animations + keyword summarization.
+
+4. **MCP Host & Small-LLM Parameter Normalizer (`espet-backend/mcp/`, `api/mcp_normalizer.py`)**
+   Maintains persistent connections to Google Workspace MCP servers (`Gmail`, `Calendar`, `Drive`, `Docs`), auto-discovers tools for the ESP32 on boot (`GET /api/tools`), and automatically repairs common small-LLM argument schema mismatches (`snake_case` → `camelCase`, field aliases) before execution.
+
+5. **Cloud Link Hybrid Gateway & Semantic Vector Memory (`main/channels/cloud_link/`, `services/rag_service.py`)**
+   Maintains a persistent `/ws/device` WebSocket connection to offload Telegram bot polling, server-side LLM relay, remote TTS triggers (`POST /api/cloud/tts-say`), and **sqlite-vec** + **fastembed** semantic long-term memory retrieval across conversations.
+
+6. **React 19 + 3D Avatar Control Center (`espet-backend/src/`)**
+   Single-page Glass UI featuring **Home**, **Cloud**, **Chat**, **Camera**, **Assistant** (`SOUL.md`, `USER.md`, `MEMORY.md`, semantic memory, skills, cron), and **System** (device, Google OAuth, logs) views alongside a live **Three.js** 3D avatar viewer (`toy.bundle.js`).
+
+7. **BLE Provisioning, mDNS Discovery & Runtime NVS Configuration (`main/onboard/`, `main/sync/`, `main/cli/`)**
+   Replaces static compile-time secrets with pure runtime **NVS** configuration via **Web Bluetooth** (`ble_prov.html`), SoftAP captive portal, or UART Serial REPL (`wifi_set`, `set_backend`, `set_api_key`, `config_show`), automatically ignoring loopback URLs (`127.0.0.1` / `localhost`) during LAN discovery.
+
+---
+
+## 🏛️ System Architecture
+
+```text
+                    [ User Voice / Button / Telegram / Feishu / Web UI ]
+                                            │
+                                            ▼
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                           ESP32-S3 FIRMWARE (FreeRTOS Dual-Core)                       │
+│                                                                                        │
+│   Core 0 (Networking & I/O)                     Core 1 (Compute & Real-Time Audio)     │
+│   ├─ Wi-Fi / BLE GATT / mDNS Discovery          ├─ I2S0 Audio Capture (INMP441)        │
+│   ├─ Cloud Link (/ws/device) & Gateway (:18789) ├─ ESP-SR WakeNet ("Hi ESP") & VAD     │
+│   ├─ Telegram / Feishu / Serial REPL CLI        └─ ReAct Agent Loop (agent_loop_task)  │
+│   ├─ Config Sync & Outbound Dispatcher               ├─ Context: SOUL/USER/MEMORY/SKILLS│
+│   └─ FreeRTOS Message Bus ◄──────────────────────────┴─ Tool Registry (Local & MCP)    │
+└──────────────────────────┬──────────────────────────────────┬──────────────────────────┘
+                           │ Local C Tools                    │ HTTP / WebSocket (LAN)
+                           ▼                                  ▼
+         ┌──────────────────────────────────┐   ┌────────────────────────────────────────┐
+         │      ESP32-S3 PERIPHERALS        │   │      FASTAPI COMPANION BACKEND (:8000) │
+         │  • SSD1306 I2C OLED Display      │   │  • MCP Host (Gmail, Calendar, Drive)   │
+         │  • MAX98357A Speaker / INMP441   │   │  • Faster-Whisper STT & Edge-TTS       │
+         │  • OV2640 Camera (DVP)           │   │  • Vision LLM Relay & Face Detection   │
+         │  • GPIO 41 Button · GPIO 42 LED  │   │  • sqlite-vec + fastembed RAG Memory   │
+         └──────────────────────────────────┘   │  • React 19 + 3D Avatar Dashboard UI    │
+                                                └────────────────────────────────────────┘
+```
+
+### Repository Structure
+
+```text
+espet/
+├── main/                          # Pure C ESP-IDF v5.5+ firmware (ESP32-S3)
+│   ├── mimi.c                     # Boot sequence, NVS/SPIFFS init, button & task wiring
+│   ├── mimi_config.h              # Pinout constants, FreeRTOS stacks/priorities, defaults
+│   ├── agent/                     # ReAct execution loop & system context builder
+│   ├── voice/                     # "Hi ESP" WakeNet + adaptive VAD + STT/TTS client
+│   ├── tools/                     # GPIO policy, OLED, full-duplex I2S audio, OV2640 camera, web
+│   ├── display/                   # SSD1306 expressive eye animations & status driver
+│   ├── channels/                  # Cloud Link (/ws/device), Telegram, Feishu adapters
+│   ├── onboard/                   # BLE GATT & SoftAP Wi-Fi/backend provisioning
+│   ├── sync/                      # mDNS + NVS backend discovery & periodic config sync
+│   └── cli/                       # Interactive UART Serial REPL console (115200 baud)
+├── spiffs_data/                   # Default persona, user profile, memory & markdown skills
+│   ├── config/                    # SOUL.md, USER.md
+│   ├── memory/                    # MEMORY.md
+│   └── skills/                    # daily-briefing.md, gpio-control.md, weather.md, ...
+├── espet-backend/                 # Async Python 3.11+ FastAPI companion backend
+│   ├── main.py                    # App entrypoint, mDNS advertisement & MCP lifespan
+│   ├── api/                       # /api/mcp, /api/voice, /api/camera, /api/cloud, /api/memory
+│   ├── auth/                      # Device bearer auth & encrypted SQLite Google OAuth store
+│   ├── mcp/                       # Multi-server MCP client & tool registry
+│   ├── services/                  # RAG, OLED summarizer, Telegram gateway, owner face detection
+│   ├── src/                       # Dashboard SPA (React 19 + Ant Design 6 + @lobehub/ui)
+│   └── static/                    # Compiled SPA bundle, 3D avatar assets, /stt & /ble_prov.html
+├── docs/                          # Hardware runbooks, architecture notes & integration guides
+├── partitions.csv                 # 16 MB Flash partition table (OTA_0, OTA_1, 11.8 MB SPIFFS)
+└── AGENTS.MD                      # Canonical repository development guidelines
+```
+
+---
+
+## 📌 Hardware Pinout Reference
+
+Configured in [`main/mimi_config.h`](./main/mimi_config.h) and [`main/tools/gpio_policy.h`](./main/tools/gpio_policy.h) for **ESP32-S3-WROOM-1-N16R8**:
+
+| Peripheral | Component | GPIO Pin(s) | Protocol / Policy Notes |
+|---|---|---|---|
+| **OLED Display** | SSD1306 (128x64) | **GPIO 1 (SDA), GPIO 2 (SCL)** | I2C0 (400 kHz, internal pull-up; protected) |
+| **Camera Sensor** | OV2640 DVP | **GPIO 4–13, 15–18** | DVP parallel bus & SCCB (protected) |
+| **Audio I2S Clock** | INMP441 / MAX98357A | **GPIO 38 (BCLK), GPIO 39 (WS)** | Shared full-duplex I2S0 master clocks (protected) |
+| **Audio Data** | INMP441 / MAX98357A | **GPIO 40 (Mic IN), GPIO 21 (Spk OUT)** | Full-duplex 16 kHz I2S0 audio (protected) |
+| **Tactile Button** | Green Push Button | **GPIO 41** | Input pull-up; short click = snapshot, hold = voice query |
+| **Status LED** | Discrete White LED | **GPIO 42** | Digital output (`1` = ON, `0` = OFF; LLM-controllable) |
+| **UART Console** | CP2102 / CH340 Bridge | **GPIO 43 (TX), GPIO 44 (RX)** | Interactive Serial REPL (`115200` baud; protected) |
+| **Native USB** | USB Serial / JTAG | **GPIO 19 (D-), GPIO 20 (D+)** | High-speed `idf.py flash` (protected) |
+
+> **Hardware Safety**: LLM-callable GPIO tools (`gpio_write`, `gpio_read`, `gpio_read_all`) are strictly constrained to allowlisted safe pins (`41, 42`), preventing accidental interference with Octal PSRAM/Flash (`GPIO 33–37`), audio clocks, OLED I2C, or camera lines.
+
+---
+
+## ⚡ Quick Start
+
+### Prerequisites
+- **Hardware**: `ESP32-S3-WROOM-1-N16R8` (16 MB Flash / 8 MB Octal PSRAM) wired per the pinout table above
+- **Firmware Toolchain**: [ESP-IDF v5.5+](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/) (`>=5.5.0, <5.6.0`)
+- **Backend Runtime**: Python `3.11+` (Node.js `18+` optional if rebuilding frontend assets under `espet-backend/src/`)
+
+### 1. Start the Companion Backend
 
 ```bash
-# You need ESP-IDF v5.5+ installed first:
-# https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/get-started/
+cd espet-backend
 
-git clone https://github.com/memovai/mimiclaw.git
-cd mimiclaw
+# Create virtual environment and install Python dependencies
+python -m venv venv
+# Windows: venv\Scripts\activate
+source venv/bin/activate
+pip install -r requirements.txt
 
+# Configure environment variables (DEVICE_API_KEY, LLM keys, Google OAuth, Telegram)
+cp .env.example .env
+
+# Run the FastAPI server on LAN (port 8000) with mDNS advertisement
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+Open the Web Control Center at `http://localhost:8000` (or `http://<YOUR_LAN_IP>:8000`).
+
+### 2. Build & Flash Firmware (ESP32-S3)
+
+CMake automatically detects your workstation LAN IP (`HOST_IP` / `BACKEND_IP`) during configuration, and all credentials are stored dynamically in **NVS**—no compile-time secret header setup required.
+
+```bash
+# Activate ESP-IDF v5.5+ environment first
 idf.py set-target esp32s3
-```
-
-<details>
-<summary>Ubuntu Install</summary>
-
-Recommended baseline:
-
-- Ubuntu 22.04/24.04
-- Python >= 3.10
-- CMake >= 3.16
-- Ninja >= 1.10
-- Git >= 2.34
-- flex >= 2.6
-- bison >= 3.8
-- gperf >= 3.1
-- dfu-util >= 0.11
-- `libusb-1.0-0`, `libffi-dev`, `libssl-dev`
-
-Install and build on Ubuntu:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y git wget flex bison gperf python3 python3-pip python3-venv \
-  cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0
-
-./scripts/setup_idf_ubuntu.sh
-./scripts/build_ubuntu.sh
-```
-
-</details>
-
-<details>
-<summary>macOS Install</summary>
-
-Recommended baseline:
-
-- macOS 12/13/14
-- Xcode Command Line Tools
-- Homebrew
-- Python >= 3.10
-- CMake >= 3.16
-- Ninja >= 1.10
-- Git >= 2.34
-- flex >= 2.6
-- bison >= 3.8
-- gperf >= 3.1
-- dfu-util >= 0.11
-- `libusb`, `libffi`, `openssl`
-
-Install and build on macOS:
-
-```bash
-xcode-select --install
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-
-./scripts/setup_idf_macos.sh
-./scripts/build_macos.sh
-```
-
-</details>
-
-### Configure
-
-MimiClaw uses a **two-layer config** system: build-time defaults in `mimi_secrets.h`, with runtime overrides via the serial CLI. CLI values are stored in NVS flash and take priority over build-time values.
-
-```bash
-cp main/mimi_secrets.h.example main/mimi_secrets.h
-```
-
-Edit `main/mimi_secrets.h`:
-
-```c
-#define MIMI_SECRET_WIFI_SSID       "YourWiFiName"
-#define MIMI_SECRET_WIFI_PASS       "YourWiFiPassword"
-#define MIMI_SECRET_TG_TOKEN        "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
-#define MIMI_SECRET_API_KEY         "sk-ant-api03-xxxxx"
-#define MIMI_SECRET_MODEL_PROVIDER  "anthropic"     // "anthropic" or "openai"
-#define MIMI_SECRET_SEARCH_KEY      ""              // optional: Brave Search API key
-#define MIMI_SECRET_TAVILY_KEY      ""              // optional: Tavily API key (preferred)
-#define MIMI_SECRET_PROXY_HOST      ""              // optional: e.g. "10.0.0.1"
-#define MIMI_SECRET_PROXY_PORT      ""              // optional: e.g. "7897"
-```
-
-Then build and flash:
-
-```bash
-# Clean build (required after any mimi_secrets.h change)
 idf.py fullclean && idf.py build
 
-# Find your serial port
-ls /dev/cu.usb*          # macOS
-ls /dev/ttyACM*          # Linux
-
-# Flash and monitor (replace PORT with your port)
-# USB adapter: likely /dev/cu.usbmodem11401 (macOS) or /dev/ttyACM0 (Linux)
-idf.py -p PORT flash monitor
+# Flash over Native USB JTAG / UART port
+idf.py -p <PORT> flash monitor
 ```
 
-> **Important: Plug into the correct USB port!** Most ESP32-S3 boards have two USB-C ports. You must use the one labeled **USB** (native USB Serial/JTAG), **not** the one labeled **COM** (external UART bridge). Plugging into the wrong port will cause flash/monitor failures.
->
-> <details>
-> <summary>Show reference photo</summary>
->
-> <img src="assets/esp32s3-usb-port.jpg" alt="Plug into the USB port, not COM" width="480" />
->
-> </details>
+### 3. Wireless Provisioning (BLE) or Serial CLI Setup
 
-### CLI Commands (via UART/COM port)
+- **Wireless BLE Provisioning**: While unprovisioned (or after holding/resetting Wi-Fi credentials), open `http://localhost:8000/static/ble_prov.html` in Chrome/Edge over Web Bluetooth to pair with ESPET and save your Wi-Fi SSID/password + backend LAN URL (`http://<LAN_IP>:8000`) directly into NVS.
+- **UART Serial Console (`115200` baud on COM port)**:
 
-Connect via serial to configure or debug. **Config commands** let you change settings without recompiling — just plug in a USB cable anywhere.
-
-**Runtime config** (saved to NVS, overrides build-time defaults):
-
-```
-mimi> wifi_set MySSID MyPassword   # change WiFi network
-mimi> set_tg_token 123456:ABC...   # change Telegram bot token
-mimi> set_api_key sk-ant-api03-... # change API key (Anthropic or OpenAI)
-mimi> set_model_provider openai    # switch provider (anthropic|openai)
-mimi> set_model gpt-4o             # change LLM model
-mimi> set_proxy 127.0.0.1 7897  # set HTTP proxy
-mimi> clear_proxy                  # remove proxy
-mimi> set_search_key BSA...        # set Brave Search API key
-mimi> set_tavily_key tvly-...      # set Tavily API key (preferred)
-mimi> config_show                  # show all config (masked)
-mimi> config_reset                 # clear NVS, revert to build-time defaults
+```text
+mimi> wifi_set YourWiFiSSID YourWiFiPassword
+mimi> set_backend http://192.168.1.50:8000
+mimi> config_show
+mimi> wifi_status
 ```
 
-**Debug & maintenance:**
+### 4. Hardware Smoke Tests
 
-```
-mimi> wifi_status              # am I connected?
-mimi> memory_read              # see what the bot remembers
-mimi> memory_write "content"   # write to MEMORY.md
-mimi> heap_info                # how much RAM is free?
-mimi> session_list             # list all chat sessions
-mimi> session_clear 12345      # wipe a conversation
-mimi> heartbeat_trigger           # manually trigger a heartbeat check
-mimi> cron_start                  # start cron scheduler now
-mimi> restart                     # reboot
+```text
+mimi> tool_exec gpio_write '{"pin":42,"state":1}'   # Turn ON white status LED
+mimi> tool_exec audio_play_tone "{}"                # Test speaker (440 Hz sine wave)
+mimi> tool_exec audio_record_test "{}"              # Test INMP441 microphone capture
+mimi> heap_info                                     # Inspect SRAM & PSRAM headroom
 ```
 
-### USB (JTAG) vs UART: Which Port for What
+---
 
-Most ESP32-S3 dev boards expose **two USB-C ports**:
+## 📚 Documentation
 
-| Port | Use for |
-|------|---------|
-| **USB** (JTAG) | `idf.py flash`, JTAG debugging |
-| **COM** (UART) | **REPL CLI**, serial console |
+| Document | Description |
+|---|---|
+| [`AGENTS.MD`](./AGENTS.MD) | Canonical repo rules, FreeRTOS task layout, conventions & pinout |
+| [`.agent/SYSTEM_OVERVIEW.md`](./.agent/SYSTEM_OVERVIEW.md) | Detailed subsystem architecture & chronological change log |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Firmware internals, SPIFFS memory layout & gateway protocol |
+| [`docs/telegram_hardware_testing.md`](./docs/telegram_hardware_testing.md) | Physical button, Telegram & hardware end-to-end verification runbook |
+| [`docs/WIFI_ONBOARDING_AP.md`](./docs/WIFI_ONBOARDING_AP.md) | SoftAP onboarding portal & NVS configuration priority guide |
+| [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Branching, commit conventions & contribution guidelines |
 
-> **REPL requires the UART (COM) port.** The USB (JTAG) port does not support interactive REPL input.
+---
 
-<details>
-<summary>Port details & recommended workflow</summary>
+## 👥 Project Team
 
-| Port | Label | Protocol |
-|------|-------|----------|
-| **USB** | USB / JTAG | Native USB Serial/JTAG |
-| **COM** | UART / COM | External UART bridge (CP2102/CH340) |
+Developed as a **Final Year Project (TAR UMT — Tunku Abdul Rahman University of Management and Technology)** by:
 
-The ESP-IDF console/REPL is configured to use UART by default (`CONFIG_ESP_CONSOLE_UART_DEFAULT=y`).
+| Contributor | Role & Focus | GitHub |
+|---|---|---|
+| **Cham Herman** | Firmware Voice Pipeline, Full-Duplex Audio, Companion FastAPI Backend, Cloud Link, BLE/mDNS Discovery & System Architecture | [@ChamHerman](https://github.com/ChamHerman) |
+| **Jeff Wong** | OV2640 Vision Pipeline, OLED Expressive Animations, Hardware Integration, React 19 + 3D Control Center & Debug Tooling | Contributor |
 
-**If you have both ports connected simultaneously:**
+---
 
-- USB (JTAG) handles flash/download and provides secondary serial output
-- UART (COM) provides the primary interactive console for the REPL
-- macOS: both appear as `/dev/cu.usbmodem*` or `/dev/cu.usbserial-*` — run `ls /dev/cu.usb*` to identify
-- Linux: USB (JTAG) → `/dev/ttyACM0`, UART → `/dev/ttyUSB0`
+## 🙏 Acknowledgments
 
-**Recommended workflow:**
+ESPET is built upon and gratefully credits the open-source foundation of:
+- **[MimiClaw](https://github.com/memovai/mimiclaw)** — for pioneering the pure-C ESP32-S3 ReAct agent loop, FreeRTOS message bus, and SPIFFS markdown memory architecture that sparked this project.
+- **[OpenClaw](https://openclaw.ai)** — for inspiring the local-first autonomous assistant & tool-calling philosophy.
+- **[Espressif ESP-IDF & ESP-SR](https://github.com/espressif/esp-idf)**, **[FastAPI](https://fastapi.tiangolo.com/)**, **[Model Context Protocol](https://modelcontextprotocol.io/)**, and **[LobeHub UI](https://github.com/lobehub/lobe-ui)** for the underlying embedded and web tooling.
 
-```bash
-# Flash via USB (JTAG) port
-idf.py -p /dev/cu.usbmodem11401 flash
+---
 
-# Open REPL via UART (COM) port
-idf.py -p /dev/cu.usbserial-110 monitor
-# or use any serial terminal: screen, minicom, PuTTY at 115200 baud
-```
+## 📄 License
 
-</details>
-
-## Memory
-
-MimiClaw stores everything as plain text files you can read and edit:
-
-| File | What it is |
-|------|------------|
-| `SOUL.md` | The bot's personality — edit this to change how it behaves |
-| `USER.md` | Info about you — name, preferences, language |
-| `MEMORY.md` | Long-term memory — things the bot should always remember |
-| `HEARTBEAT.md` | Task list the bot checks periodically and acts on autonomously |
-| `cron.json` | Scheduled jobs — recurring or one-shot tasks created by the AI |
-| `2026-02-05.md` | Daily notes — what happened today |
-| `tg_12345.jsonl` | Chat history — your conversation with the bot |
-
-## Tools
-
-MimiClaw supports tool calling for both Anthropic and OpenAI — the LLM can call tools during a conversation and loop until the task is done (ReAct pattern).
-
-| Tool | Description |
-|------|-------------|
-| `web_search` | Search the web via Tavily (preferred) or Brave for current information |
-| `get_current_time` | Fetch current date/time via HTTP and set the system clock |
-| `cron_add` | Schedule a recurring or one-shot task (the LLM creates cron jobs on its own) |
-| `cron_list` | List all scheduled cron jobs |
-| `cron_remove` | Remove a cron job by ID |
-
-To enable web search, set a [Tavily API key](https://app.tavily.com/home) via `MIMI_SECRET_TAVILY_KEY` (preferred), or a [Brave Search API key](https://brave.com/search/api/) via `MIMI_SECRET_SEARCH_KEY` in `mimi_secrets.h`.
-
-## Cron Tasks
-
-MimiClaw has a built-in cron scheduler that lets the AI schedule its own tasks. The LLM can create recurring jobs ("every N seconds") or one-shot jobs ("at unix timestamp") via the `cron_add` tool. When a job fires, its message is injected into the agent loop — so the AI wakes up, processes the task, and responds.
-
-Jobs are persisted to SPIFFS (`cron.json`) and survive reboots. Example use cases: daily summaries, periodic reminders, scheduled check-ins.
-
-## Heartbeat
-
-The heartbeat service periodically reads `HEARTBEAT.md` from SPIFFS and checks for actionable tasks. If uncompleted items are found (anything that isn't an empty line, a header, or a checked `- [x]` box), it sends a prompt to the agent loop so the AI can act on them autonomously.
-
-This turns MimiClaw into a proactive assistant — write tasks to `HEARTBEAT.md` and the bot will pick them up on the next heartbeat cycle (default: every 30 minutes).
-
-## Also Included
-
-- **WebSocket gateway** on port 18789 — connect from your LAN with any WebSocket client
-- **OTA updates** — flash new firmware over WiFi, no USB needed
-- **Dual-core** — network I/O and AI processing run on separate CPU cores
-- **HTTP proxy** — CONNECT tunnel support for restricted networks
-- **Multi-provider** — supports both Anthropic (Claude) and OpenAI (GPT), switchable at runtime
-- **Cron scheduler** — the AI can schedule its own recurring and one-shot tasks, persisted across reboots
-- **Heartbeat** — periodically checks a task file and prompts the AI to act autonomously
-- **Tool use** — ReAct agent loop with tool calling for both providers
-
-## For Developers
-
-Technical details live in the `docs/` folder:
-
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — system design, module map, task layout, memory budget, protocols, flash partitions
-- **[docs/TODO.md](docs/TODO.md)** — feature gap tracker and roadmap
-- **[docs/WIFI_ONBOARDING_AP.md](docs/WIFI_ONBOARDING_AP.md)** — how the local `MimiClaw-XXXX` onboarding/admin AP flow works
-- **[docs/tool-setup/](docs/tool-setup/README.md)** — configuration guides for external service integrations (Tavily, etc.)
-
-## Contributing
-
-Please read **[CONTRIBUTING.md](CONTRIBUTING.md)** before opening issues or pull requests.
-
-## Contributors
-
-Thanks to everyone who has contributed to MimiClaw.
-
-<a href="https://github.com/memovai/mimiclaw/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=memovai/mimiclaw" alt="MimiClaw contributors" />
-</a>
-
-## License
-
-MIT
-
-## Acknowledgments
-
-Inspired by [OpenClaw](https://github.com/openclaw/openclaw) and [Nanobot](https://github.com/HKUDS/nanobot). MimiClaw reimplements the core AI agent architecture for embedded hardware — no Linux, no server, just a $5 chip.
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=memovai%2Fmimiclaw&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=memovai/mimiclaw&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=memovai/mimiclaw&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=memovai/mimiclaw&type=date&legend=top-left" />
- </picture>
-</a>
+Distributed under the **MIT License**. See [`LICENSE`](./LICENSE) for full details.
