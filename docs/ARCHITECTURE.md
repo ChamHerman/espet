@@ -223,7 +223,7 @@ Session files are JSONL (one JSON object per line):
 
 ## Configuration
 
-Compile-time hardware and default system constants live in `main/mimi_config.h`. All runtime credentials (Wi-Fi SSID/password, LLM API keys, Telegram/Feishu tokens, web search keys, HTTP proxy, and backend LAN URL) are stored in **NVS flash** and configured via BLE GATT (`ble_prov.html`), SoftAP onboarding, the `espet>` Serial CLI (`config_show`, `wifi_set`, `set_backend`, `set_api_key`, etc.), or synced from `espet-backend`.
+Compile-time hardware and default system constants live in `main/mimi_config.h`. All runtime credentials (Wi-Fi SSID/password, LLM API keys, Telegram/Feishu tokens, web search keys, HTTP proxy, and backend LAN URL) are stored in **NVS flash** and configured via BLE GATT provisioning (`ble_prov.html`), the `espet>` Serial CLI (`config_show`, `wifi_set`, `wifi_prov`, `set_backend`, `set_api_key`, etc.), or synced from `espet-backend`.
 
 ---
 

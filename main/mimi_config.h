@@ -171,13 +171,6 @@
 #define MIMI_NVS_KEY_PROXY_PORT "port"
 #define MIMI_NVS_KEY_PROXY_TYPE "proxy_type"
 
-/* WiFi Onboarding (Captive Portal) */
-#define MIMI_ONBOARD_AP_PREFIX "ESPET-"
-#define MIMI_ONBOARD_AP_PASS "" /* open network */
-#define MIMI_ONBOARD_HTTP_PORT 80
-#define MIMI_ONBOARD_DNS_STACK (4 * 1024)
-#define MIMI_ONBOARD_MAX_SCAN 20
-
 /* WiFi Onboarding (BLE Provisioning) */
 #define MIMI_BLE_PROV_PREFIX "PROV_ESPET_"
 #define MIMI_BLE_PROV_RESTART_DELAY_MS 2000

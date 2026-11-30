@@ -39,7 +39,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 1. <img src="./docs/assets/icons/mic.svg" alt="" width="16" height="16" align="absmiddle" /> **Hands-Free Full-Duplex Voice & Generation-Scoped Barge-In**: Continuous offline **"Hi ESP"** (`ESP-SR` WakeNet) detection over full-duplex I2S0 with DC-blocking high-pass filtering, adaptive noise-floor VAD, preemptible background capture, and monotonic `turn_gen` tracking so new wake commands cleanly interrupt active speech without audio lockouts.
 2. <img src="./docs/assets/icons/camera.svg" alt="" width="16" height="16" align="absmiddle" /> **Embodied Vision & Expressive OLED Personality**: Hardware button capture + multimodal **SenseNova / OpenAI-compatible** vision queries, live **MJPEG / JPEG** LAN camera relay, optional **InsightFace** owner recognition, and autonomous **SSD1306** eye animations synchronized to listening, thinking, and speaking states.
 3. <img src="./docs/assets/icons/plug.svg" alt="" width="16" height="16" align="absmiddle" /> **Hybrid Cloud Link & Google Workspace MCP**: Routes Telegram polling, encrypted Google OAuth 2.0 tokens (`Gmail`, `Google Calendar`, `Google Drive`, `Google Docs`), small-LLM parameter normalization, and SQLite vector RAG through `espet-backend` while preserving local hardware GPIO/OLED/audio/camera tool dispatch on-device.
-4. <img src="./docs/assets/icons/shield.svg" alt="" width="16" height="16" align="absmiddle" /> **Zero-Config Provisioning & Hardware Safety**: Provision Wi-Fi and backend URLs wirelessly over **BLE GATT** (`ble_prov.html`) or SoftAP/Serial CLI with loopback URL protection, **mDNS** (`_espet._tcp`) + `HOST_IP`/`BACKEND_IP` discovery, and strict **GPIO safety allowlisting** (`GPIO 41, 42`) protecting flash, USB, I2C, I2S, and camera buses.
+4. <img src="./docs/assets/icons/shield.svg" alt="" width="16" height="16" align="absmiddle" /> **Zero-Config Provisioning & Hardware Safety**: Provision Wi-Fi and backend URLs wirelessly over **BLE GATT** (`ble_prov.html`) or Serial CLI with loopback URL protection, **mDNS** (`_espet._tcp`) + `HOST_IP`/`BACKEND_IP` discovery, and strict **GPIO safety allowlisting** (`GPIO 41, 42`) protecting flash, USB, I2C, I2S, and camera buses.
 
 ---
 
@@ -51,7 +51,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 | **MCU & OS** | ![ESP32-S3](https://img.shields.io/badge/ESP32--S3--N16R8-16MB%20Flash%20%2F%208MB%20PSRAM-E7352C?style=flat-square&logo=espressif&logoColor=white) ![FreeRTOS](https://img.shields.io/badge/FreeRTOS-Dual%20Core%20SMP-007ACC?style=flat-square) ![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-00979D?style=flat-square) |
 | **Voice & Audio** | ![ESP-SR](https://img.shields.io/badge/ESP--SR-WakeNet%20%22Hi%20ESP%22-FF6F00?style=flat-square) ![I2S](https://img.shields.io/badge/I2S0-Full--Duplex%2016kHz-555555?style=flat-square) INMP441 MEMS Mic · MAX98357A Class-D Amp |
 | **Vision & Display** | ![OV2640](https://img.shields.io/badge/OV2640-DVP%20Camera-2E7D32?style=flat-square) ![SSD1306](https://img.shields.io/badge/SSD1306-128x64%20I2C%20OLED-000000?style=flat-square) |
-| **Connectivity & Storage** | Wi-Fi STA/SoftAP · NimBLE GATT · mDNS (`_espet._tcp`) · WebSocket · NVS Flash · SPIFFS (`SOUL.md`, `USER.md`, `MEMORY.md`, JSONL sessions) |
+| **Connectivity & Storage** | Wi-Fi STA · NimBLE GATT · mDNS (`_espet._tcp`) · WebSocket · NVS Flash · SPIFFS (`SOUL.md`, `USER.md`, `MEMORY.md`, JSONL sessions) |
 
 ### Companion Backend & Control Center (`espet-backend/`)
 | Layer | Technologies |
@@ -84,7 +84,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
    Single-page Glass UI featuring **Home**, **Cloud**, **Chat**, **Camera**, **Assistant** (`SOUL.md`, `USER.md`, `MEMORY.md`, semantic memory, skills, cron), and **System** (device, Google OAuth, logs) views alongside a live **Three.js** 3D avatar viewer (`toy.bundle.js`).
 
 7. **BLE Provisioning, mDNS Discovery & Runtime NVS Configuration (`main/onboard/`, `main/sync/`, `main/cli/`)**
-   Replaces static compile-time secrets with pure runtime **NVS** configuration via **Web Bluetooth** (`ble_prov.html`), SoftAP captive portal, or UART Serial REPL (`wifi_set`, `set_backend`, `set_api_key`, `config_show`), automatically ignoring loopback URLs (`127.0.0.1` / `localhost`) during LAN discovery.
+   Replaces static compile-time secrets with pure runtime **NVS** configuration via **Web Bluetooth** (`ble_prov.html`) or UART Serial REPL (`wifi_set`, `wifi_prov`, `set_backend`, `set_api_key`, `config_show`), automatically ignoring loopback URLs (`127.0.0.1` / `localhost`) during LAN discovery.
 
 ---
 
@@ -128,7 +128,7 @@ espet/
 │   ├── tools/                     # GPIO policy, OLED, full-duplex I2S audio, OV2640 camera, web
 │   ├── display/                   # SSD1306 expressive eye animations & status driver
 │   ├── channels/                  # Cloud Link (/ws/device), Telegram, Feishu adapters
-│   ├── onboard/                   # BLE GATT & SoftAP Wi-Fi/backend provisioning
+│   ├── onboard/                   # BLE GATT Wi-Fi & backend provisioning (`wifi_onboard_ble.c`)
 │   ├── sync/                      # mDNS + NVS backend discovery & periodic config sync
 │   └── cli/                       # Interactive UART Serial REPL console (115200 baud)
 ├── spiffs_data/                   # Default persona, user profile, memory & markdown skills
@@ -240,7 +240,7 @@ espet> heap_info                                     # Inspect SRAM & PSRAM head
 | [`.agent/SYSTEM_OVERVIEW.md`](./.agent/SYSTEM_OVERVIEW.md) | Detailed subsystem architecture & chronological change log |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Firmware internals, SPIFFS memory layout & gateway protocol |
 | [`docs/telegram_hardware_testing.md`](./docs/telegram_hardware_testing.md) | Physical button, Telegram & hardware end-to-end verification runbook |
-| [`docs/WIFI_ONBOARDING_AP.md`](./docs/WIFI_ONBOARDING_AP.md) | SoftAP onboarding portal & NVS configuration priority guide |
+| [`docs/WIFI_BLE_PROVISIONING.md`](./docs/WIFI_BLE_PROVISIONING.md) | BLE Wi-Fi & backend provisioning guide (`PROV_ESPET_XXXX`, `ble_prov.html`) |
 | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Branching, commit conventions & contribution guidelines |
 
 ---

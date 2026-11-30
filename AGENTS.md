@@ -74,12 +74,12 @@ The ESP32-S3 dual Xtensa LX7 cores strictly separate networking from agent compu
 │   ├── heartbeat/          # Autonomous task runner checking HEARTBEAT.md (heartbeat.c)
 │   ├── llm/                # Unified Anthropic & OpenAI API client (llm_proxy.c)
 │   ├── memory/             # Markdown memory store and JSONL chat session manager
-│   ├── onboard/            # SoftAP captive portal for initial provisioning (wifi_onboard.c)
+│   ├── onboard/            # BLE GATT Wi-Fi & backend provisioning (wifi_onboard_ble.c)
 │   ├── ota/                # Over-The-Air firmware updater (ota_manager.c)
 │   ├── skills/             # Runtime SPIFFS skill parser (skill_loader.c)
 │   ├── sync/               # Backend configuration synchronization client (config_sync.c)
 │   ├── tools/              # Hardware/OS C tools (gpio, oled, audio, camera, files, web)
-│   └── wifi/               # Station & AP Wi-Fi manager (wifi_manager.c)
+│   └── wifi/               # Station Wi-Fi manager (wifi_manager.c)
 ├── spiffs_data/            # Source tree bundled into the 11.8 MB SPIFFS flash partition
 │   ├── config/             # SOUL.md (personality) and USER.md (user profile)
 │   ├── memory/             # MEMORY.md (long-term memory)
@@ -238,7 +238,7 @@ idf.py build
 ## Important Files
 
 ### Entry Points
-- `main/mimi.c`: Firmware boot sequence, subsystem initialization, button interrupt configuration, Wi-Fi onboarding fallback, and task dispatcher startup.
+- `main/mimi.c`: Firmware boot sequence, subsystem initialization, button interrupt configuration, BLE Wi-Fi provisioning fallback, and task dispatcher startup.
 - `espet-backend/main.py`: FastAPI server startup, CORS setup, router mounting, and MCP lifespan manager.
 
 ### Configuration & Schemas
