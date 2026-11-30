@@ -1,4 +1,4 @@
-import{H as g,K as h,S as f,a as y}from"./chunk-EG5E3Y3L.js";import{d as c}from"./chunk-NM6J3ND7.js";var n=c(y(),1);var a=c(g(),1),k=h(({css:o})=>({rail:o`
+import{H as g,K as h,S as f,a as y}from"./chunk-P4DM7QBG.js";import{d as c}from"./chunk-NM6J3ND7.js";var n=c(y(),1);var a=c(g(),1),k=h(({css:o})=>({rail:o`
     position: fixed;
     right: 14px;
     top: 50%;

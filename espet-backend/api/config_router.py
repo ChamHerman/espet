@@ -145,24 +145,6 @@ async def put_device(
     return {"ok": True, "versions": cfg["versions"], "device": cfg["device"]}
 
 
-# ── Avatar (dashboard-only, not synced to the device) ─────────────
-
-@router.get("/ui/avatar", summary="Agent avatar dress-up state")
-async def get_avatar(_key: str = Depends(verify_device_key)):
-    return store.get_avatar()
-
-
-@router.put("/ui/avatar", summary="Update agent avatar")
-async def put_avatar(body: dict = Body(...), _key: str = Depends(verify_device_key)):
-    cfg, error = store.update_avatar(
-        mode=body.get("mode", "auto"),
-        opts=body.get("opts", {}),
-    )
-    if error:
-        raise HTTPException(422, error)
-    return {"ok": True, "versions": cfg["versions"], "avatar": cfg["avatar"]}
-
-
 # ── Cron jobs ─────────────────────────────────────────────────────
 
 @router.get("/ui/jobs", summary="List web-managed cron jobs")

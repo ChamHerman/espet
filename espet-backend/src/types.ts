@@ -6,7 +6,6 @@ export interface Versions {
   memory: number;
   device: number;
   jobs: number;
-  avatar: number;
   skills: number;
 }
 
@@ -49,12 +48,6 @@ export interface ConfigBundle {
   device: DeviceSettings;
   jobs: Job[];
   skills?: Skill[];
-}
-
-export interface AvatarState {
-  mode: "auto" | "custom";
-  opts: Record<string, string | number | boolean>;
-  versions?: Versions;
 }
 
 export interface ServerStatus {

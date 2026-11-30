@@ -4,7 +4,7 @@
 
 **ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) is an embodied personal AI assistant built upon the MimiClaw/OpenClaw architecture as a Final Year Project (TAR UMT) by **Cham Herman** and **Jeff Wong**. It is divided across two synchronized components:
 
-1. **ESP32-S3 Firmware (`main/`)**: Pure C firmware running under FreeRTOS on ESP-IDF (v5.5+). It operates directly on an ESP32-S3 microcontroller (16 MB Flash, 8 MB Octal PSRAM) to manage local hardware peripherals (OLED display, I2S microphone/speaker, OV2640 camera, push buttons, status LED), local SPIFFS markdown memory, multi-channel communication (Telegram bot, Feishu/Lark, WebSocket, UART serial console), and an on-device ReAct agent loop (Core 1, up to 10 turns) communicating with Anthropic or OpenAI-compatible LLM endpoints.
+1. **ESP32-S3 Firmware (`main/`)**: Pure C firmware running under FreeRTOS on ESP-IDF (`v5.5.4`). It operates directly on an ESP32-S3 microcontroller (16 MB Flash, 8 MB Octal PSRAM) to manage local hardware peripherals (OLED display, I2S microphone/speaker, OV2640 camera, push buttons, status LED), local SPIFFS markdown memory, multi-channel communication (Telegram bot, Feishu/Lark, WebSocket, UART serial console), and an on-device ReAct agent loop (Core 1, up to 10 turns) communicating with Anthropic or OpenAI-compatible LLM endpoints.
 2. **FastAPI Companion Backend (`espet-backend/`)**: An asynchronous Python 3.11+ service operating on the local network (default port 8000). It serves as a Model Context Protocol (MCP) host, managing connections to external services (Google Docs, Gmail, Calendar, Drive), storing encrypted OAuth tokens in SQLite, handling parameter normalization for small LLMs, and providing bidirectional configuration synchronization.
 
 **Core Architectural Invariant**: The ESP32 never runs Python, node runtimes, or complex OAuth handshakes; the Python backend never directly touches hardware GPIO, I2C, or I2S buses.
@@ -91,8 +91,8 @@ The ESP32-S3 dual Xtensa LX7 cores strictly separate networking from agent compu
 │   ├── config/             # Remote MCP server registry (mcp_servers.json)
 │   ├── mcp/                # Multi-server MCP client and tool registry
 │   ├── src/                # Dashboard SPA source (React 19 + @lobehub/ui, TSX)
-│   ├── static/             # Built dashboard (static/vendor/app) + 3D avatar assets
-│   └── tools/              # esbuild build scripts (toy-entry.js, build-app.mjs)
+│   ├── static/             # Built dashboard (static/vendor/app)
+│   └── tools/              # esbuild build script (build-app.mjs)
 ├── scripts/                # Platform setup and build helpers (setup_idf_*.sh, build_*.sh)
 ├── skills/deploy/scripts/  # Deployment orchestration (deploy.sh) and pre-flight check (validate.sh)
 ├── docs/                   # Technical documentation, hardware test runbooks, integration guides
@@ -160,23 +160,21 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 # Or run directly: python main.py
 ```
 
-### 3. Frontend Build (dashboard SPA + 3D avatar assets)
+### 3. Frontend Build (Dashboard SPA)
 The dashboard is a **React 19 + antd 6 + `@lobehub/ui`** SPA (source in
 `espet-backend/src/`, TypeScript). esbuild bundles it to `static/vendor/app/`
-(ESM + code-splitting) and the 3D viewer to `static/vendor/toy.bundle.js`; both
-are **checked into git** (firmware CI never runs Node). Rebuild after editing
-`src/**` or `tools/toy-entry.js`:
+(ESM + code-splitting) and is **checked into git** (firmware CI never runs Node).
+Rebuild after editing `src/**`:
 ```bash
 cd espet-backend
 npm install --legacy-peer-deps   # lobe-charts peer-wants @lobehub/ui ^4; 5.x is fine
 npm run build:app                # src/ → static/vendor/app/ (stamps cache-bust ?v in index.html)
-npm run build:vendor             # tools/toy-entry.js → static/vendor/toy.bundle.js
 ```
 The SPA consumes the existing `/api/*`, `/health`, `/auth/*` endpoints — no
 backend change is needed to run it. `ui_router.py` still serves `static/index.html`.
 
 ### 4. CI Build Verification
-GitHub Actions (`.github/workflows/build.yml`) validates compilation on every push using container `espressif/idf:v5.5.2`:
+GitHub Actions (`.github/workflows/build.yml`) validates compilation on every push using container `espressif/idf:v5.5.4`:
 ```bash
 . "$IDF_PATH/export.sh"
 idf.py set-target esp32s3
@@ -260,10 +258,10 @@ idf.py build
 
 ## Runtime & Tooling Preferences
 
-- **Firmware Toolchain**: ESP-IDF `v5.5.x` (`>=5.5.0,<5.6.0`, tested with v5.5.2). Target chip is strictly `esp32s3`.
+- **Firmware Toolchain**: ESP-IDF `v5.5.4`. Target chip is strictly `esp32s3`.
 - **Target Microcontroller**: `ESP32-S3-WROOM-1-N16R8` (16 MB Flash, 8 MB Octal PSRAM).
 - **Backend Runtime**: Python `3.11+` using standard `venv` and `pip`.
-- **Node.js / Bun**: Not required for daily development. Node/esbuild is only used optionally to compile 3D frontend assets via `package.json`.
+- **Node.js / Bun**: Not required for daily development. Node/esbuild is only used optionally to compile React SPA frontend assets via `package.json`.
 - **CMake Dependency Registration**: When adding a new `.c` file under `main/`, you **must** register it in the `SRCS` list of `main/CMakeLists.txt`. Forgetting this produces unresolved linker errors.
 
 ---

@@ -12,12 +12,12 @@
 
 ### **Embodied ESP32 Pet** *(pronounced **"Expert"**)* — A Physical Personal AI Assistant
 
-An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS firmware on **ESP32-S3-N16R8**, paired with an asynchronous **FastAPI MCP Host**, local **Faster-Whisper / Edge-TTS** voice pipeline, **OV2640** vision intelligence, and a **React 19 + 3D Avatar** Control Center.
+An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS firmware on **ESP32-S3-N16R8**, paired with an asynchronous **FastAPI MCP Host**, local **Faster-Whisper / Edge-TTS** voice pipeline, **OV2640** vision intelligence, and a **React 19 Control Center**.
 
 <br />
 
 [![Target](https://img.shields.io/badge/Target-ESP32--S3%20N16R8-E7352C?style=for-the-badge&logo=espressif&logoColor=white)](./main/mimi_config.h)
-[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-00979D?style=for-the-badge&logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5.4-00979D?style=for-the-badge&logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/)
 [![Backend](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=for-the-badge&logo=fastapi&logoColor=white)](./espet-backend/main.py)
 [![Frontend](https://img.shields.io/badge/React-19%20%2B%20LobeUI-61DAFB?style=for-the-badge&logo=react&logoColor=black)](./espet-backend/src/App.tsx)
 [![MCP](https://img.shields.io/badge/MCP-Google%20Workspace-4285F4?style=for-the-badge&logo=google&logoColor=white)](./espet-backend/mcp)
@@ -29,7 +29,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 
 ## <img src="./docs/assets/icons/book-open.svg" alt="" width="20" height="20" align="absmiddle" /> Executive Summary
 
-**ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) transforms a palm-sized **ESP32-S3 (16 MB Flash, 8 MB Octal PSRAM)** hardware node into an expressive, proactive physical assistant. Built upon the foundational **MimiClaw / OpenClaw** microcontroller agent architecture for our **TAR UMT Final Year Project**, ESPET separates real-time embedded hardware execution from heavy AI/OAuth workloads across a strict edge-cloud boundary:
+**ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) transforms a palm-sized **ESP32-S3 (16 MB Flash, 8 MB Octal PSRAM)** hardware node into an expressive, proactive physical assistant. Built upon the foundational **MimiClaw / OpenClaw** microcontroller agent architecture, ESPET separates real-time embedded hardware execution from heavy AI/OAuth workloads across a strict edge-cloud boundary:
 
 - **Real-Time Embedded Edge**: Dual-core Xtensa LX7 FreeRTOS firmware drives an **SSD1306 OLED** animated face, full-duplex **I2S** microphone & amplifier, **OV2640 DVP camera**, tactile push-button trigger, local SPIFFS memory, and an on-device **ReAct tool-calling loop**.
 - **Asynchronous Companion Backend**: A local-network **FastAPI** server acts as an **MCP (Model Context Protocol)** host, OAuth credential vault, **Cloud Link** gateway (Telegram + server-side LLM relay), **Faster-Whisper STT / Edge-TTS** engine, and **sqlite-vec** semantic memory store.
@@ -48,7 +48,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 ### Embedded Firmware & Hardware (`main/`)
 | Layer | Technologies |
 |---|---|
-| **MCU & OS** | ![ESP32-S3](https://img.shields.io/badge/ESP32--S3--N16R8-16MB%20Flash%20%2F%208MB%20PSRAM-E7352C?style=flat-square&logo=espressif&logoColor=white) ![FreeRTOS](https://img.shields.io/badge/FreeRTOS-Dual%20Core%20SMP-007ACC?style=flat-square) ![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5%2B-00979D?style=flat-square) |
+| **MCU & OS** | ![ESP32-S3](https://img.shields.io/badge/ESP32--S3--N16R8-16MB%20Flash%20%2F%208MB%20PSRAM-E7352C?style=flat-square&logo=espressif&logoColor=white) ![FreeRTOS](https://img.shields.io/badge/FreeRTOS-Dual%20Core%20SMP-007ACC?style=flat-square) ![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5.4-00979D?style=flat-square) |
 | **Voice & Audio** | ![ESP-SR](https://img.shields.io/badge/ESP--SR-WakeNet%20%22Hi%20ESP%22-FF6F00?style=flat-square) ![I2S](https://img.shields.io/badge/I2S0-Full--Duplex%2016kHz-555555?style=flat-square) INMP441 MEMS Mic · MAX98357A Class-D Amp |
 | **Vision & Display** | ![OV2640](https://img.shields.io/badge/OV2640-DVP%20Camera-2E7D32?style=flat-square) ![SSD1306](https://img.shields.io/badge/SSD1306-128x64%20I2C%20OLED-000000?style=flat-square) |
 | **Connectivity & Storage** | Wi-Fi STA · NimBLE GATT · mDNS (`_espet._tcp`) · WebSocket · NVS Flash · SPIFFS (`SOUL.md`, `USER.md`, `MEMORY.md`, JSONL sessions) |
@@ -59,7 +59,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 | **API & Runtime** | ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white) ![Uvicorn](https://img.shields.io/badge/Uvicorn-ASGI%20%2B%20WebSockets-499848?style=flat-square) `httpx` · `zeroconf` |
 | **AI, Voice & Memory** | `faster-whisper` (STT) · `edge-tts` (TTS) · `sqlite-vec` · `fastembed` · `aiosqlite` · Optional `insightface` + `onnxruntime` |
 | **MCP & Security** | ![MCP](https://img.shields.io/badge/MCP%20SDK-2.0%2B-111111?style=flat-square) Google OAuth 2.0 (`cryptography` encrypted SQLite token store) · Device Bearer Auth |
-| **Web Dashboard** | ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black) ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat-square&logo=typescript&logoColor=white) ![Ant Design](https://img.shields.io/badge/Ant%20Design-6.x-0170FE?style=flat-square&logo=antdesign&logoColor=white) `@lobehub/ui` · `motion` · `three.js` · `esbuild` |
+| **Web Dashboard** | ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black) ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat-square&logo=typescript&logoColor=white) ![Ant Design](https://img.shields.io/badge/Ant%20Design-6.x-0170FE?style=flat-square&logo=antdesign&logoColor=white) `@lobehub/ui` · `motion` · `esbuild` |
 
 ---
 
@@ -80,8 +80,8 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 5. **Cloud Link Hybrid Gateway & Semantic Vector Memory (`main/channels/cloud_link/`, `services/rag_service.py`)**
    Maintains a persistent `/ws/device` WebSocket connection to offload Telegram bot polling, server-side LLM relay, remote TTS triggers (`POST /api/cloud/tts-say`), and **sqlite-vec** + **fastembed** semantic long-term memory retrieval across conversations.
 
-6. **React 19 + 3D Avatar Control Center (`espet-backend/src/`)**
-   Single-page Glass UI featuring **Home**, **Cloud**, **Chat**, **Camera**, **Assistant** (`SOUL.md`, `USER.md`, `MEMORY.md`, semantic memory, skills, cron), and **System** (device, Google OAuth, logs) views alongside a live **Three.js** 3D avatar viewer (`toy.bundle.js`).
+6. **React 19 Control Center (`espet-backend/src/`)**
+   Single-page Glass UI featuring **Home**, **Cloud**, **Chat**, **Camera**, **Assistant** (`SOUL.md`, `USER.md`, `MEMORY.md`, semantic memory, skills, cron), and **System** (device, Google OAuth, logs) views.
 
 7. **BLE Provisioning, mDNS Discovery & Runtime NVS Configuration (`main/onboard/`, `main/sync/`, `main/cli/`)**
    Replaces static compile-time secrets with pure runtime **NVS** configuration via **Web Bluetooth** (`ble_prov.html`) or UART Serial REPL (`wifi_set`, `wifi_prov`, `set_backend`, `set_api_key`, `config_show`), automatically ignoring loopback URLs (`127.0.0.1` / `localhost`) during LAN discovery.
@@ -112,7 +112,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
          │  • MAX98357A Speaker / INMP441   │   │  • Faster-Whisper STT & Edge-TTS       │
          │  • OV2640 Camera (DVP)           │   │  • Vision LLM Relay & Face Detection   │
          │  • GPIO 41 Button · GPIO 42 LED  │   │  • sqlite-vec + fastembed RAG Memory   │
-         └──────────────────────────────────┘   │  • React 19 + 3D Avatar Dashboard UI    │
+         └──────────────────────────────────┘   │  • React 19 Control Center UI          │
                                                 └────────────────────────────────────────┘
 ```
 
@@ -120,7 +120,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 
 ```text
 espet/
-├── main/                          # Pure C ESP-IDF v5.5+ firmware (ESP32-S3)
+├── main/                          # Pure C ESP-IDF v5.5.4 firmware (ESP32-S3)
 │   ├── mimi.c                     # Boot sequence, NVS/SPIFFS init, button & task wiring
 │   ├── mimi_config.h              # Pinout constants, FreeRTOS stacks/priorities, defaults
 │   ├── agent/                     # ReAct execution loop & system context builder
@@ -142,7 +142,7 @@ espet/
 │   ├── mcp/                       # Multi-server MCP client & tool registry
 │   ├── services/                  # RAG, OLED summarizer, Telegram gateway, owner face detection
 │   ├── src/                       # Dashboard SPA (React 19 + Ant Design 6 + @lobehub/ui)
-│   └── static/                    # Compiled SPA bundle, 3D avatar assets, /stt & /ble_prov.html
+│   └── static/                    # Compiled SPA bundle, /stt & /ble_prov.html
 ├── docs/                          # Hardware runbooks, architecture notes & integration guides
 ├── partitions.csv                 # 16 MB Flash partition table (OTA_0, OTA_1, 11.8 MB SPIFFS)
 └── AGENTS.md                      # Canonical repository development guidelines
@@ -173,7 +173,7 @@ Configured in [`main/mimi_config.h`](./main/mimi_config.h) and [`main/tools/gpio
 
 ### Prerequisites
 - **Hardware**: `ESP32-S3-WROOM-1-N16R8` (16 MB Flash / 8 MB Octal PSRAM) wired per the pinout table above
-- **Firmware Toolchain**: [ESP-IDF v5.5+](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/) (`>=5.5.0, <5.6.0`)
+- **Firmware Toolchain**: [ESP-IDF v5.5.4](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/get-started/) (`v5.5.4`)
 - **Backend Runtime**: Python `3.11+` (Node.js `18+` optional if rebuilding frontend assets under `espet-backend/src/`)
 
 ### 1. Start the Companion Backend
@@ -201,7 +201,7 @@ Open the Web Control Center at `http://localhost:8000` (or `http://<YOUR_LAN_IP>
 CMake automatically detects your workstation LAN IP (`HOST_IP` / `BACKEND_IP`) during configuration, and all credentials are stored dynamically in **NVS**—no compile-time secret header setup required.
 
 ```bash
-# Activate ESP-IDF v5.5+ environment first
+# Activate ESP-IDF v5.5.4 environment first
 idf.py set-target esp32s3
 idf.py fullclean && idf.py build
 
@@ -241,18 +241,15 @@ espet> heap_info                                     # Inspect SRAM & PSRAM head
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Firmware internals, SPIFFS memory layout & gateway protocol |
 | [`docs/telegram_hardware_testing.md`](./docs/telegram_hardware_testing.md) | Physical button, Telegram & hardware end-to-end verification runbook |
 | [`docs/WIFI_BLE_PROVISIONING.md`](./docs/WIFI_BLE_PROVISIONING.md) | BLE Wi-Fi & backend provisioning guide (`PROV_ESPET_XXXX`, `ble_prov.html`) |
-| [`CONTRIBUTING.md`](./CONTRIBUTING.md) | Branching, commit conventions & contribution guidelines |
 
 ---
 
 ## <img src="./docs/assets/icons/users.svg" alt="" width="20" height="20" align="absmiddle" /> Project Team
 
-Developed as a **Final Year Project (TAR UMT — Tunku Abdul Rahman University of Management and Technology)** by:
-
-| Contributor | Role & Focus | GitHub |
-|---|---|---|
-| **Cham Herman** | Firmware Voice Pipeline, Full-Duplex Audio, Companion FastAPI Backend, Cloud Link, BLE/mDNS Discovery & System Architecture | [@ChamHerman](https://github.com/ChamHerman) |
-| **Jeff Wong** | OV2640 Vision Pipeline, OLED Expressive Animations, Hardware Integration, React 19 + 3D Control Center & Debug Tooling | Contributor |
+| Contributor | GitHub |
+|---|---|
+| **Cham Herman** | [@ChamHerman](https://github.com/ChamHerman) |
+| **Jeff Wong** | [@jeffwgg](https://github.com/jeffwgg) |
 
 ---
 

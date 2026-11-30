@@ -2,7 +2,7 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IDF_VERSION="${IDF_VERSION:-v5.5.2}"
+IDF_VERSION="${IDF_VERSION:-v5.5.4}"
 ESP_ROOT="${ESP_ROOT:-$HOME/.espressif}"
 DEFAULT_IDF_DIR="$ESP_ROOT/esp-idf-$IDF_VERSION"
 IDF_DIR="${IDF_DIR:-${IDF_PATH:-$DEFAULT_IDF_DIR}}"
