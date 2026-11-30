@@ -476,12 +476,17 @@ async def vision_query(
     # 2. Capture & Ask Branch: Photo + User Voice Question
     # -------------------------------------------------------------
     user_caption = f"👤 You asked:\n\"{clean_query}\""
+    photo_task: asyncio.Task | None = None
     if gw and chat_id and chat_id != "dashboard":
-        try:
-            await gw.send_photo(chat_id, image_bytes, caption=user_caption)
-            logger.info("Sent user question photo to Telegram chat %s: %s", chat_id, clean_query)
-        except Exception as e:
-            logger.warning("Failed to send question photo to Telegram: %r", e)
+        async def _send_question_photo() -> None:
+            try:
+                await gw.send_photo(chat_id, image_bytes, caption=user_caption)
+                logger.info("Sent user question photo to Telegram chat %s: %s", chat_id, clean_query)
+            except Exception as e:
+                logger.warning("Failed to send question photo to Telegram: %r", e)
+
+        # Upload photo concurrently with Vision LLM inference.
+        photo_task = asyncio.create_task(_send_question_photo())
 
     # Call Vision LLM
     cfg = gateway_settings.llm_config()
@@ -581,20 +586,27 @@ async def vision_query(
         oled_l1 = _clean_oled_line(clean_query or "Vision Query")
         oled_l2 = _clean_oled_line(ai_reply)
 
-    # Send AI reply to Telegram (Clean standard text format: '🤖 ESPET: ...')
-    if gw and chat_id and chat_id != "dashboard":
-        try:
-            await gw.send_text(chat_id, f"🤖 ESPET: {ai_reply}")
-            logger.info("Sent AI reply to Telegram chat %s: %.60s", chat_id, ai_reply)
-        except Exception as e:
-            logger.warning("Failed to send AI reply to Telegram: %r", e)
+    # Wait for question photo upload (already running in parallel) before posting reply,
+    # then send Telegram text & Web Chat broadcast concurrently.
+    if photo_task is not None:
+        await photo_task
 
-    # Also broadcast to Web Chat if connected
-    try:
-        from api.cloud_router import _broadcast_to_web_chat
-        await _broadcast_to_web_chat(chat_id or "dashboard", f"🤖 ESPET: {ai_reply}")
-    except Exception as e:
-        logger.debug("Web chat broadcast skipped: %r", e)
+    async def _send_tg_reply() -> None:
+        if gw and chat_id and chat_id != "dashboard":
+            try:
+                await gw.send_text(chat_id, f"🤖 ESPET: {ai_reply}")
+                logger.info("Sent AI reply to Telegram chat %s: %.60s", chat_id, ai_reply)
+            except Exception as e:
+                logger.warning("Failed to send AI reply to Telegram: %r", e)
+
+    async def _send_web_reply() -> None:
+        try:
+            from api.cloud_router import _broadcast_to_web_chat
+            await _broadcast_to_web_chat(chat_id or "dashboard", f"🤖 ESPET: {ai_reply}")
+        except Exception as e:
+            logger.debug("Web chat broadcast skipped: %r", e)
+
+    await asyncio.gather(_send_tg_reply(), _send_web_reply())
 
     return {
         "ok": True,
