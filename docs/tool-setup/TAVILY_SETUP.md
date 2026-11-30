@@ -39,35 +39,9 @@ Your API key will look like: `tvly-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`
 
 ## Configuring MimiClaw
 
-There are two ways to configure the Tavily API key:
+Configure the Tavily API key via Serial CLI (stored in NVS flash, no rebuild needed):
 
-### Option 1: Build-time Configuration (Recommended for First Setup)
-
-1. Copy the secrets template if you haven't already:
-
-```bash
-cp main/mimi_secrets.h.example main/mimi_secrets.h
-```
-
-2. Edit `main/mimi_secrets.h` and set your Tavily key:
-
-```c
-#define MIMI_SECRET_TAVILY_KEY      "tvly-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-```
-
-3. Rebuild the firmware:
-
-```bash
-idf.py fullclean && idf.py build
-```
-
-4. Flash to your ESP32-S3:
-
-```bash
-idf.py -p PORT flash monitor
-```
-
-### Option 2: Runtime Configuration via Serial CLI
+### Runtime Configuration via Serial CLI
 
 Connect to the UART (COM) port and run:
 
@@ -75,7 +49,7 @@ Connect to the UART (COM) port and run:
 mimi> set_tavily_key tvly-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-This saves the key to NVS flash and takes effect immediately — no rebuild needed. Runtime values override build-time defaults.
+This saves the key to NVS flash and takes effect immediately.
 
 ### Verify Configuration
 
@@ -92,8 +66,8 @@ You should see `tavily_key: tvly-****` (masked) in the output.
 When the AI agent needs to search the web, it calls the `web_search` tool. MimiClaw selects the search provider with this priority:
 
 ```
-1. Tavily (if MIMI_SECRET_TAVILY_KEY is set)  <-- preferred
-2. Brave Search (if MIMI_SECRET_SEARCH_KEY is set)
+1. Tavily (if NVS tavily_key is set)         <-- preferred
+2. Brave Search (if NVS search_key is set)
 3. No search available (tool returns error)
 ```
 
@@ -195,7 +169,7 @@ For an ESP32-based agent, you will never hit these limits in practice.
 
 The agent returns this when neither Tavily nor Brave Search keys are set.
 
-**Fix:** Set a Tavily API key via `set_tavily_key` CLI command or in `mimi_secrets.h`.
+**Fix:** Set a Tavily API key via `set_tavily_key` CLI command.
 
 ### Search returns empty results
 

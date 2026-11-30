@@ -117,12 +117,8 @@ automatically forever.
 ### Flash the firmware
 
 ```bash
-# 1. Copy the secrets template and fill in your WiFi + backend IP
-cp main/mimi_secrets.h.example main/mimi_secrets.h
-#     → BACKEND_IP = the LAN IP of the machine running the backend
-#     → MIMI_SECRET_WIFI_SSID / PASS
-
-# 2. Build & flash
+# 1. Build & flash (BACKEND_IP / HOST_IP auto-detected by main/CMakeLists.txt;
+#    Wi-Fi & API config handled via BLE provisioning, mDNS, and Serial CLI NVS)
 idf.py build flash monitor
 ```
 
@@ -683,7 +679,6 @@ espet/
 ├── main/                      firmware (ESP-IDF component)
 │   ├── mimi.c                 boot + service wiring
 │   ├── mimi_config.h          all compile-time constants & pin map
-│   ├── mimi_secrets.h         wifi/keys (gitignored; see .example)
 │   ├── agent/                 agent_loop, context_builder
 │   ├── llm/                   llm_proxy (provider abstraction, streaming)
 │   ├── tools/                 local tools + tool_registry (local/remote dispatch)
@@ -1404,3 +1399,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-11-27 — Fixed ESP32-S3 I2S0 full-duplex clock/GPIO-matrix split silencing MAX98357A speaker and aligned genuine 16 kHz RX capture: diagnosed in ESP-IDF v5.5.4 `i2s_std.c` that passing asymmetric `tx_cfg` (`I2S_STD_SLOT_BOTH`, `dout=21`) and `rx_cfg` (`I2S_STD_SLOT_LEFT`, `din=40`) failed the `memcmp` full-duplex check, leaving both channels as independent simplex Masters (`sig_loopback=0`) and causing `s_rx_handle` init to overwrite GPIO 38/39 (`BCLK`/`WS`) away from TX; unified `tool_audio_init()` (`main/tools/tool_audio.c`) onto a single `memset`-zeroed `i2s_std_config_t` (`I2S_STD_SLOT_BOTH`, `left_align=true`, `dout=21`, `din=40`) so TX runs as Master and RX runs as synchronized full-duplex Slave on shared `BCLK`/`WS`; updated `voice_hw_rate_8k` default to `False` in `espet-backend/config.py` and simplified `check_and_fix_pitch` in `espet-backend/api/voice_router.py` so genuine 16 kHz RX audio is not falsely stretched (files: main/tools/tool_audio.c, espet-backend/config.py, espet-backend/api/voice_router.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-27 — Fixed speaker lockout by background VAD, Wi-Fi transient disconnect BLE trap, and loopback backend URL provisioning: (1) Separated manual/timed recording (`s_manual_owner || s_timed_capture`) from preemptible background wake-word VAD capture in `main/tools/tool_audio.{c,h}` (`audio_preempt_vad_if_needed()`, `tool_audio_was_capture_preempted()`, wrapped `audio_play_tone` in a speaker session) and exited VAD capture loops cleanly on preemption in `main/voice/voice_client.c`, preventing `play_tone: busy (recording=1)` from blocking `audio_play_tone`, `audio_spktest`, and WAV playback during active VAD. (2) Updated `main/wifi/wifi_manager.c` and `main/mimi_config.h` (`MIMI_WIFI_MAX_RETRY=7`, `MIMI_WIFI_RUNTIME_RETRY_MAX_MS=30000`, `pmf_cfg.capable=true`) so transient runtime Wi-Fi drops keep retrying with backoff instead of rebooting into blocking BLE provisioning. (3) Added `backend_discovery_is_loopback_url()` in `main/sync/backend_discovery.{c,h}` (auto-ignoring/clearing `localhost`/`127.x`/`::1`/`0.0.0.0` in NVS on boot), rejected loopback URLs in `main/onboard/wifi_onboard_ble.c` and Web Bluetooth pages (`espet-backend/static/ble_prov.html`, `docs/ble_prov.html`), and added `set_backend <url|clear>` plus `backend_cfg` display/reset in `main/cli/serial_cli.c` (files: main/tools/tool_audio.h, main/tools/tool_audio.c, main/voice/voice_client.c, main/wifi/wifi_manager.c, main/mimi_config.h, main/sync/backend_discovery.h, main/sync/backend_discovery.c, main/onboard/wifi_onboard_ble.c, main/cli/serial_cli.c, espet-backend/static/ble_prov.html, docs/ble_prov.html, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-30 — Consolidated repository agent rules into single root `AGENTS.md` (#11): deleted obsolete `.agent/AGENTS.MD` and `.agent/AGENTS V2.MD`, and merged ESPET ("Expert" — Embodied ESP32 Pet) and TAR UMT FYP contributor context into `AGENTS.md` (files: AGENTS.md, .agent/AGENTS.MD, .agent/AGENTS V2.MD, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Removed obsolete `mimi_secrets.h` compile-time secrets & `MIMI_SECRET_*` fallbacks (#13): deleted `main/mimi_secrets.h` and `main/mimi_secrets.h.example`, stripped `MIMI_SECRET_*` macro definitions and build-time fallback/override branches across `mimi_config.h`, `wifi_manager.c`, `llm_proxy.{h,c}` (also loading NVS `MIMI_NVS_KEY_MODEL` on init), `http_proxy.c`, `tool_web_search.c`, `telegram_bot.c`, `feishu_bot.c`, `wifi_onboard.c`, and `serial_cli.c` while preserving CMake `HOST_IP`/`BACKEND_IP` discovery, and updated `.gitignore`, `CONTRIBUTING.md`, `AGENTS.MD`, `skills/deploy/`, and active docs (files: main/mimi_secrets.h.example, main/mimi_config.h, main/wifi/wifi_manager.c, main/llm/llm_proxy.h, main/llm/llm_proxy.c, main/proxy/http_proxy.c, main/tools/tool_web_search.c, main/channels/telegram/telegram_bot.c, main/channels/feishu/feishu_bot.c, main/onboard/wifi_onboard.c, main/cli/serial_cli.c, .gitignore, AGENTS.MD, CONTRIBUTING.md, .agents/skills/espet-build-flash/SKILL.md, skills/deploy/SKILL.md, skills/deploy/scripts/deploy.sh, skills/deploy/scripts/validate.sh, docs/WIFI_ONBOARDING_AP.md, docs/im-integration/README.md, docs/im-integration/FEISHU_SETUP.md, docs/tool-setup/README.md, docs/tool-setup/TAVILY_SETUP.md, main/channels/feishu/README.md, .agent/SYSTEM_OVERVIEW.md).

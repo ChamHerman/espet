@@ -124,7 +124,7 @@ idf.py build
 # 3. Clean incremental build artifacts
 idf.py clean
 
-# 4. Mandatory full clean (required after editing mimi_secrets.h, partitions.csv, or sdkconfig.defaults)
+# 4. Mandatory full clean (required after editing partitions.csv or sdkconfig.defaults)
 idf.py fullclean && idf.py build
 
 # 5. Flash and open serial monitor
@@ -243,7 +243,6 @@ idf.py build
 
 ### Configuration & Schemas
 - `main/mimi_config.h`: Central hardware pin assignments, task priorities/stack sizes, memory limits, and default endpoints.
-- `main/mimi_secrets.h.example`: Template for compile-time credentials (Wi-Fi, Telegram bot token, API keys, proxy).
 - `partitions.csv`: 16 MB flash layout defining `nvs` (24 KB), `otadata` (8 KB), dual app slots (`ota_0` 2 MB, `ota_1` 2 MB), and `spiffs` (11.8 MB).
 - `sdkconfig.defaults.esp32s3`: Hardware defaults: 16 MB QIO flash, 240 MHz CPU, 8 MB Octal PSRAM, UART console.
 - `espet-backend/.env.example`: Template for backend server host/port, device API key, Google OAuth secrets, and MCP URLs.
