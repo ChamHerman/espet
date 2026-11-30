@@ -1,4 +1,5 @@
 #include "session_mgr.h"
+#include "bus/message_bus.h"
 #include "mimi_config.h"
 
 #include <stdio.h>
@@ -7,18 +8,62 @@
 #include <dirent.h>
 #include <time.h>
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "cJSON.h"
 
 static const char *TAG = "session";
+static SemaphoreHandle_t s_session_mutex = NULL;
+
+static void session_lock(void)
+{
+    if (s_session_mutex) {
+        xSemaphoreTake(s_session_mutex, portMAX_DELAY);
+    }
+}
+
+static void session_unlock(void)
+{
+    if (s_session_mutex) {
+        xSemaphoreGive(s_session_mutex);
+    }
+}
+
+const char *session_resolve_id(const char *channel, const char *chat_id)
+{
+    if (channel && (
+        strcmp(channel, MIMI_CHAN_TELEGRAM) == 0 ||
+        strcmp(channel, MIMI_CHAN_CLOUD) == 0 ||
+        strcmp(channel, MIMI_CHAN_WEBSOCKET) == 0 ||
+        strcmp(channel, MIMI_CHAN_CLI) == 0)) {
+        return MIMI_UNIFIED_SESSION_ID;
+    }
+
+    if (channel && strcmp(channel, MIMI_CHAN_SYSTEM) == 0 && chat_id && (
+        strcmp(chat_id, "voice") == 0 ||
+        strcmp(chat_id, "camera") == 0)) {
+        return MIMI_UNIFIED_SESSION_ID;
+    }
+
+    if (chat_id && chat_id[0] != '\0') {
+        return chat_id;
+    }
+    return MIMI_UNIFIED_SESSION_ID;
+}
 
 static void session_path(const char *chat_id, char *buf, size_t size)
 {
-    snprintf(buf, size, "%s/tg_%s.jsonl", MIMI_SPIFFS_SESSION_DIR, chat_id);
+    const char *id = (chat_id && chat_id[0]) ? chat_id : MIMI_UNIFIED_SESSION_ID;
+    snprintf(buf, size, "%s/tg_%s.jsonl", MIMI_SPIFFS_SESSION_DIR, id);
 }
 
 esp_err_t session_mgr_init(void)
 {
-    ESP_LOGI(TAG, "Session manager initialized at %s", MIMI_SPIFFS_SESSION_DIR);
+    if (!s_session_mutex) {
+        s_session_mutex = xSemaphoreCreateMutex();
+    }
+    ESP_LOGI(TAG, "Session manager initialized at %s (unified=%s)",
+             MIMI_SPIFFS_SESSION_DIR, MIMI_UNIFIED_SESSION_ID);
     return ESP_OK;
 }
 
@@ -27,26 +72,30 @@ esp_err_t session_append(const char *chat_id, const char *role, const char *cont
     char path[64];
     session_path(chat_id, path, sizeof(path));
 
-    FILE *f = fopen(path, "a");
-    if (!f) {
-        ESP_LOGE(TAG, "Cannot open session file %s", path);
-        return ESP_FAIL;
-    }
-
     cJSON *obj = cJSON_CreateObject();
-    cJSON_AddStringToObject(obj, "role", role);
-    cJSON_AddStringToObject(obj, "content", content);
+    if (!obj) return ESP_ERR_NO_MEM;
+    cJSON_AddStringToObject(obj, "role", role ? role : "user");
+    cJSON_AddStringToObject(obj, "content", content ? content : "");
     cJSON_AddNumberToObject(obj, "ts", (double)time(NULL));
 
     char *line = cJSON_PrintUnformatted(obj);
     cJSON_Delete(obj);
+    if (!line) return ESP_ERR_NO_MEM;
 
-    if (line) {
-        fprintf(f, "%s\n", line);
+    session_lock();
+    FILE *f = fopen(path, "a");
+    if (!f) {
+        session_unlock();
         free(line);
+        ESP_LOGE(TAG, "Cannot open session file %s", path);
+        return ESP_FAIL;
     }
 
+    fprintf(f, "%s\n", line);
     fclose(f);
+    session_unlock();
+
+    free(line);
     return ESP_OK;
 }
 
@@ -55,14 +104,19 @@ esp_err_t session_get_history_json(const char *chat_id, char *buf, size_t size, 
     char path[64];
     session_path(chat_id, path, sizeof(path));
 
+    session_lock();
     FILE *f = fopen(path, "r");
     if (!f) {
+        session_unlock();
         /* No history yet */
         snprintf(buf, size, "[]");
         return ESP_OK;
     }
 
     /* Read all lines into a ring buffer of cJSON objects */
+    if (max_msgs <= 0 || max_msgs > MIMI_SESSION_MAX_MSGS) {
+        max_msgs = MIMI_SESSION_MAX_MSGS;
+    }
     cJSON *messages[MIMI_SESSION_MAX_MSGS];
     int count = 0;
     int write_idx = 0;
@@ -86,6 +140,7 @@ esp_err_t session_get_history_json(const char *chat_id, char *buf, size_t size, 
         if (count < max_msgs) count++;
     }
     fclose(f);
+    session_unlock();
 
     /* Build JSON array with only role + content */
     cJSON *arr = cJSON_CreateArray();
@@ -130,8 +185,12 @@ esp_err_t session_clear(const char *chat_id)
     char path[64];
     session_path(chat_id, path, sizeof(path));
 
-    if (remove(path) == 0) {
-        ESP_LOGI(TAG, "Session %s cleared", chat_id);
+    session_lock();
+    int rc = remove(path);
+    session_unlock();
+
+    if (rc == 0) {
+        ESP_LOGI(TAG, "Session %s cleared", chat_id ? chat_id : MIMI_UNIFIED_SESSION_ID);
         return ESP_OK;
     }
     return ESP_ERR_NOT_FOUND;

@@ -530,6 +530,98 @@ async def _photo_logged(gateway, chat_id: str, image: bytes, caption: str) -> No
 # provider, returning the raw provider response to the device.
 # ---------------------------------------------------------------------------
 
+_ORIGIN_PREFIX_RE = re.compile(r"^\[via [^\]]+\]:\s*", re.IGNORECASE)
+_TOOLS_FOOTER_RE = re.compile(r"\n\[Tools executed:.*$", re.DOTALL)
+_PRONOUN_OR_FOLLOWUP = frozenset({
+    "he", "she", "it", "they", "that", "this", "his", "her", "him", "them", "there", "then",
+})
+_CORRECTION_OR_ACTION_MARKERS = frozenset({
+    "not", "instead", "meant", "mean", "actually", "fix", "correct", "wrong",
+    "change", "update", "typo", "rename", "cancel", "undo", "reminder", "remind",
+})
+_CLUE_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "have", "what", "when",
+    "where", "your", "you", "will", "into", "just", "now", "about", "there",
+    "ping", "when", "time", "tomorrow", "today", "got", "okay", "sure", "yes",
+})
+
+
+def _strip_origin_prefix(text: str) -> str:
+    return _ORIGIN_PREFIX_RE.sub("", text or "", count=1).strip()
+
+
+def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool]:
+    """Extract clean user_query, reformulated RAG search_query, and repair flag."""
+    raw_query = ""
+    last_user_idx = -1
+    for idx in range(len(messages) - 1, -1, -1):
+        msg = messages[idx]
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            c = msg.get("content")
+            if isinstance(c, str):
+                raw_query = c.strip()
+            elif isinstance(c, list):
+                parts = [p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"]
+                raw_query = " ".join(parts).strip()
+            if raw_query:
+                last_user_idx = idx
+                break
+
+    user_query = _strip_origin_prefix(raw_query)
+    if not user_query:
+        return "", "", False
+
+    words_list = re.findall(r"\b\w+\b", user_query.lower())
+    words = set(words_list)
+    is_correction = bool(words & _CORRECTION_OR_ACTION_MARKERS) or user_query.lower().startswith(("no,", "no ", "nope"))
+    needs_reformulation = is_correction or bool(words & _PRONOUN_OR_FOLLOWUP) or len(words) <= 4
+
+    search_query = user_query
+    if needs_reformulation and last_user_idx > 0:
+        context_clues: list[str] = []
+        seen_clues: set[str] = set()
+        for prev_msg in reversed(messages[:last_user_idx]):
+            if not isinstance(prev_msg, dict):
+                continue
+            prev_raw = prev_msg.get("content")
+            if not isinstance(prev_raw, str) or not prev_raw.strip():
+                continue
+            prev_clean = _TOOLS_FOOTER_RE.sub("", _strip_origin_prefix(prev_raw)).strip()
+            # Prefer capitalized names/entities first, then content words (covers lowercase STT like "dot the wang")
+            cap_clues = [w for w in re.findall(r"\b[A-Z][a-zA-Z0-9_]+\b", prev_clean) if len(w) > 2]
+            lower_clues = [
+                w for w in re.findall(r"\b[a-zA-Z0-9_]{3,}\b", prev_clean.lower())
+                if w not in _CLUE_STOPWORDS
+            ]
+            for c in cap_clues + lower_clues:
+                clow = c.lower()
+                if clow not in seen_clues and clow not in words:
+                    seen_clues.add(clow)
+                    context_clues.append(c)
+                    if len(context_clues) >= 5:
+                        break
+            if len(context_clues) >= 5:
+                break
+        if context_clues:
+            search_query = f"{' '.join(context_clues)} {user_query}"
+
+    return user_query, search_query, is_correction
+
+
+def _run_rag_and_action_lookup(device_id: str, search_query: str, include_recent_actions: bool) -> tuple[dict, list[dict]]:
+    rag_res = rag_service.search(
+        query=search_query,
+        device_id=device_id,
+        top_k=settings.rag_top_k,
+        threshold=settings.rag_threshold,
+        exclude_types=["action"],
+    )
+    recent_actions: list[dict] = []
+    if include_recent_actions:
+        recent_actions = rag_service.list_recent_actions(device_id=device_id, limit=3)
+    return rag_res, recent_actions
+
+
 async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01") -> None:
     cfg = gateway_settings.llm_config()
 
@@ -554,53 +646,25 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         await _reply(False, 0, json.dumps({"error": f"bad llm body: {e}"}))
         return
 
+    user_query = ""
     if isinstance(body, dict):
         body.setdefault("stream", False)
         if cfg["model"]:
             body["model"] = cfg["model"]   # server-side model override
 
-        # --- RAG Injection ---
+        # --- RAG & Repair Action Context Injection ---
         messages = body.get("messages")
         if isinstance(messages, list) and messages:
-            user_query = ""
-            for msg in reversed(messages):
-                if isinstance(msg, dict) and msg.get("role") == "user":
-                    c = msg.get("content")
-                    if isinstance(c, str):
-                        user_query = c.strip()
-                    elif isinstance(c, list):
-                        parts = [p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"]
-                        user_query = " ".join(parts).strip()
-                    if user_query:
-                        break
-
+            user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
             if user_query:
-                # Fast heuristic context reformulation: resolve pronouns or short follow-ups from prior turn
-                search_query = user_query
-                pronouns = {"he", "she", "it", "they", "that", "this", "his", "her", "him", "them", "there", "then"}
-                words = set(re.findall(r"\b\w+\b", user_query.lower()))
-                if words & pronouns or len(words) <= 3:
-                    context_clues = []
-                    for prev_msg in reversed(messages[:-1]):
-                        if isinstance(prev_msg, dict):
-                            prev_text = prev_msg.get("content") or ""
-                            if isinstance(prev_text, str) and prev_text.strip():
-                                clues = [w for w in re.findall(r"\b[A-Z][a-z0-9_]+\b", prev_text) if len(w) > 2]
-                                context_clues.extend(clues[:3])
-                                if len(context_clues) >= 3:
-                                    break
-                    if context_clues:
-                        search_query = f"{' '.join(context_clues[:3])} {user_query}"
-
                 try:
-                    rag_res = await asyncio.to_thread(
-                        rag_service.search,
-                        query=search_query,
-                        device_id=device_id,
-                        top_k=settings.rag_top_k,
-                        threshold=settings.rag_threshold,
-                        exclude_types=["action"],
+                    rag_res, recent_actions = await asyncio.to_thread(
+                        _run_rag_and_action_lookup,
+                        device_id,
+                        search_query,
+                        include_actions,
                     )
+                    sections: list[str] = []
                     if rag_res.get("results"):
                         lines = [
                             "## Established User Context (Priority: Follow Strictly)",
@@ -608,8 +672,20 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                         ]
                         for item in rag_res["results"]:
                             lines.append(f"- [{item['source_type']}]: {item['content']}")
-                        injected_block = "\n".join(lines)
+                        sections.append("\n".join(lines))
 
+                    if recent_actions:
+                        alines = [
+                            "## Recent Executed Actions (Repair Reference)",
+                            "Recent tool invocations on this device (use if correcting a prior action):",
+                        ]
+                        for act in recent_actions:
+                            args_preview = str(act.get("arguments_json") or "")[:140]
+                            alines.append(f"- {act.get('tool_name', '')}({args_preview}) @ {act.get('created_at', '')}")
+                        sections.append("\n".join(alines))
+
+                    if sections:
+                        injected_block = "\n\n".join(sections)
                         if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system":
                             orig_content = messages[0].get("content") or ""
                             messages[0]["content"] = f"{orig_content}\n\n{injected_block}".strip()
@@ -617,8 +693,9 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                             messages.insert(0, {"role": "system", "content": injected_block})
 
                         logger.info(
-                            "rag: Injected %d memory chunk(s) for device %s (%.2f ms, query='%s')",
-                            len(rag_res["results"]),
+                            "rag: Injected %d memory chunk(s) + %d action(s) for device %s (%.2f ms, query='%s')",
+                            len(rag_res.get("results") or []),
+                            len(recent_actions),
                             device_id,
                             rag_res.get("latency_ms", 0.0),
                             search_query[:40],

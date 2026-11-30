@@ -3,10 +3,22 @@
 #include "esp_err.h"
 #include <stddef.h>
 
+/* Canonical unified session key shared across interactive owner channels
+ * (Telegram, Voice, Camera+Voice, Backend Web Chat, WebSocket, Serial CLI). */
+#define MIMI_UNIFIED_SESSION_ID "main"
+
 /**
  * Initialize session manager.
  */
 esp_err_t session_mgr_init(void);
+
+/**
+ * Resolve the canonical session identifier for a (channel, chat_id) pair.
+ * Interactive user surfaces map to MIMI_UNIFIED_SESSION_ID ("main") so
+ * cross-channel context (e.g. Voice -> Telegram follow-ups) is continuous.
+ * Background channels ("cron", "heartbeat") remain isolated.
+ */
+const char *session_resolve_id(const char *channel, const char *chat_id);
 
 /**
  * Append a message to a session file (JSONL format).

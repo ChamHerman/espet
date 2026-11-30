@@ -114,11 +114,19 @@ typedef struct {
 
 /**
  * @brief Full STT call returning wake word detection and command text.
+ * Uses passive wake mode ("wake") with neutral prompt to prevent self-wake loops.
  */
 bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_result_t *out_res);
 
 /**
- * @brief Transcribe raw 16kHz mono PCM via backend STT (/api/voice/transcribe).
+ * @brief Full STT call specifying X-STT-Mode ("wake" or "command").
+ * "command" allows backend to include cached entity/name hints (excluding wake words).
+ */
+bool voice_client_transcribe_with_mode(const int16_t *pcm, size_t samples,
+                                       const char *stt_mode, voice_stt_result_t *out_res);
+
+/**
+ * @brief Transcribe raw 16kHz mono PCM via backend STT (/api/voice/transcribe) in command mode.
  * Returns heap-allocated string (caller frees), or NULL on failure.
  */
 char *voice_client_transcribe(const int16_t *pcm, size_t samples);
