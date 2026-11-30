@@ -29,7 +29,6 @@ env/
 
 # Node (front-end vendor deps and built output)
 node_modules/
-static/vendor/app/
 
 # IDE
 .vscode/
