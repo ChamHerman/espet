@@ -472,7 +472,22 @@ static void agent_loop_task(void *arg) {
         display_status_set_text_timed(oled_l1, oled_l2, 8000);
       }
 
-      /* Save to session (only user text + clean assistant text) */
+      /* Push response to outbound immediately so speaker + chat run in parallel
+       * with SPIFFS session flash writes below. */
+      mimi_msg_t out = {0};
+      strncpy(out.channel, msg.channel, sizeof(out.channel) - 1);
+      strncpy(out.chat_id, msg.chat_id, sizeof(out.chat_id) - 1);
+      out.turn_gen = msg.turn_gen;
+      out.content = strdup(final_text); /* transfer copy ownership to outbound */
+      ESP_LOGI(TAG, "Queue final response to %s:%s (%d bytes)", out.channel,
+               out.chat_id, (int)strlen(final_text));
+      if (!out.content || message_bus_push_outbound(&out) != ESP_OK) {
+        ESP_LOGW(TAG, "Outbound queue full, drop final response");
+        free(out.content);
+        voice_client_turn_finished(msg.turn_gen);
+      }
+
+      /* Save to session (user text + clean assistant text) concurrently with outbound */
       esp_err_t save_user = session_append(msg.chat_id, "user", msg.content);
       esp_err_t save_asst =
           session_append(msg.chat_id, "assistant", final_text);
@@ -483,22 +498,8 @@ static void agent_loop_task(void *arg) {
       } else {
         ESP_LOGI(TAG, "Session saved for chat %s", msg.chat_id);
       }
-
-      /* Push response to outbound */
-      mimi_msg_t out = {0};
-      strncpy(out.channel, msg.channel, sizeof(out.channel) - 1);
-      strncpy(out.chat_id, msg.chat_id, sizeof(out.chat_id) - 1);
-      out.turn_gen = msg.turn_gen;
-      out.content = final_text; /* transfer ownership */
-      ESP_LOGI(TAG, "Queue final response to %s:%s (%d bytes)", out.channel,
-               out.chat_id, (int)strlen(final_text));
-      if (message_bus_push_outbound(&out) != ESP_OK) {
-        ESP_LOGW(TAG, "Outbound queue full, drop final response");
-        free(final_text);
-        voice_client_turn_finished(msg.turn_gen);
-      } else {
-        final_text = NULL;
-      }
+      free(final_text);
+      final_text = NULL;
     } else {
       /* Error or empty response fallback */
       free(final_text);

@@ -70,6 +70,16 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
                                           const char *line2, uint32_t turn_gen);
 
 /**
+ * @brief Non-blocking enqueue of a TTS reply onto the background speaker worker.
+ *
+ * Returns immediately (<1 ms) so outbound chat/Telegram dispatch never waits on
+ * HTTP TTS synthesis or WAV playback. On true return, the speaker worker owns
+ * calling voice_client_turn_finished(turn_gen).
+ */
+bool voice_client_speak_async_turn(const char *text, const char *line1,
+                                   const char *line2, uint32_t turn_gen);
+
+/**
  * @brief Register or retrieve a monotonic turn generation for an inbound turn.
  *
  * If turn_gen == 0, allocates a new generation (>0) and marks it active.

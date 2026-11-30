@@ -290,6 +290,40 @@ static bool should_speak_reply(const char *content)
 }
 
 
+static void dispatch_voice_turn_async(const char *content, uint32_t turn_gen, bool force_speak)
+{
+    bool speak = force_speak ? (content && content[0] != '\0') : should_speak_reply(content);
+    if (speak) {
+        if (!voice_client_speak_async_turn(content, NULL, NULL, turn_gen)) {
+            voice_client_turn_finished(turn_gen);
+        }
+    } else {
+        voice_client_turn_finished(turn_gen);
+    }
+}
+
+typedef esp_err_t (*outbound_send_fn_t)(const char *chat_id, const char *text);
+
+static esp_err_t send_with_retries(const char *chan_label, outbound_send_fn_t fn,
+                                   const char *chat_id, const char *text)
+{
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 1; attempt <= TG_SEND_RETRIES; attempt++) {
+        err = fn(chat_id, text);
+        if (err == ESP_OK) {
+            return ESP_OK;
+        }
+        if (attempt < TG_SEND_RETRIES) {
+            ESP_LOGW(TAG, "%s send failed (attempt %d/%d) — retrying in %d s",
+                     chan_label, attempt, TG_SEND_RETRIES, TG_SEND_RETRY_MS / 1000);
+            vTaskDelay(pdMS_TO_TICKS(TG_SEND_RETRY_MS));
+        }
+    }
+    ESP_LOGE(TAG, "%s send failed for %s after %d attempts: %s",
+             chan_label, chat_id, TG_SEND_RETRIES, esp_err_to_name(err));
+    return err;
+}
+
 static void outbound_dispatch_task(void *arg)
 {
     ESP_LOGI(TAG, "Outbound dispatch started");
@@ -309,75 +343,22 @@ static void outbound_dispatch_task(void *arg)
         ESP_LOGI(TAG, "Dispatching response to %s:%s", msg.channel, msg.chat_id);
 
         if (strcmp(msg.channel, MIMI_CHAN_TELEGRAM) == 0) {
+            /* Start speaker asynchronously first so TTS fetch/playback runs in parallel with Telegram HTTP */
+            dispatch_voice_turn_async(msg.content, msg.turn_gen, false);
             if (msg.chat_id[0] == '\0') {
                 ESP_LOGW(TAG, "Skipping Telegram send: chat_id is empty");
-                voice_client_turn_finished(msg.turn_gen);
-            } else {
-                esp_err_t send_err = ESP_FAIL;
-                for (int attempt = 1; attempt <= TG_SEND_RETRIES; attempt++) {
-                    send_err = telegram_send_message(msg.chat_id, msg.content);
-                    if (send_err == ESP_OK) {
-                        break;
-                    }
-                    if (attempt < TG_SEND_RETRIES) {
-                        ESP_LOGW(TAG, "Telegram send failed (attempt %d/%d) — "
-                                      "retrying in %d s", attempt,
-                                 TG_SEND_RETRIES, TG_SEND_RETRY_MS / 1000);
-                        vTaskDelay(pdMS_TO_TICKS(TG_SEND_RETRY_MS));
-                    }
-                }
-                if (send_err != ESP_OK) {
-                    ESP_LOGE(TAG, "Telegram send failed for %s after %d attempts: %s",
-                             msg.chat_id, TG_SEND_RETRIES,
-                             esp_err_to_name(send_err));
-                    voice_client_turn_finished(msg.turn_gen);
-                } else {
-                    ESP_LOGI(TAG, "Telegram send success for %s (%d bytes)", msg.chat_id, (int)strlen(msg.content));
-                    /* Final agent replies are spoken too (user request):
-                     * every text answer also comes out of the speaker. */
-                    if (should_speak_reply(msg.content)) {
-                        voice_client_speak_turn(msg.content, msg.turn_gen);
-                    } else {
-                        voice_client_turn_finished(msg.turn_gen);
-                    }
-                }
+            } else if (send_with_retries("Telegram", telegram_send_message, msg.chat_id, msg.content) == ESP_OK) {
+                ESP_LOGI(TAG, "Telegram send success for %s (%d bytes)", msg.chat_id, (int)strlen(msg.content));
             }
 #if MIMI_CLOUD_LINK_ENABLE
         } else if (strcmp(msg.channel, MIMI_CHAN_CLOUD) == 0) {
-            /* Hybrid mode: replies to cloud-routed Telegram messages go back
-             * through the gateway. Same retry discipline as Telegram sends. */
+            /* Enqueue TTS first (<1ms) then push Cloud Link WS text immediately so both run in parallel */
+            dispatch_voice_turn_async(msg.content, msg.turn_gen, false);
             if (msg.chat_id[0] == '\0') {
                 ESP_LOGW(TAG, "Skipping cloud send: chat_id is empty");
-                voice_client_turn_finished(msg.turn_gen);
-            } else {
-                esp_err_t send_err = ESP_FAIL;
-                for (int attempt = 1; attempt <= TG_SEND_RETRIES; attempt++) {
-                    send_err = cloud_link_send_text(msg.chat_id, msg.content);
-                    if (send_err == ESP_OK) {
-                        break;
-                    }
-                    if (attempt < TG_SEND_RETRIES) {
-                        ESP_LOGW(TAG, "Cloud send failed (attempt %d/%d) — "
-                                      "retrying in %d s", attempt,
-                                 TG_SEND_RETRIES, TG_SEND_RETRY_MS / 1000);
-                        vTaskDelay(pdMS_TO_TICKS(TG_SEND_RETRY_MS));
-                    }
-                }
-                if (send_err != ESP_OK) {
-                    ESP_LOGE(TAG, "Cloud send failed for %s after %d attempts: %s",
-                             msg.chat_id, TG_SEND_RETRIES,
-                             esp_err_to_name(send_err));
-                    voice_client_turn_finished(msg.turn_gen);
-                } else {
-                    ESP_LOGI(TAG, "Cloud send success for %s (%d bytes)",
-                             msg.chat_id, (int)strlen(msg.content));
-                    /* Final agent replies are spoken too (user request) */
-                    if (should_speak_reply(msg.content)) {
-                        voice_client_speak_turn(msg.content, msg.turn_gen);
-                    } else {
-                        voice_client_turn_finished(msg.turn_gen);
-                    }
-                }
+            } else if (send_with_retries("Cloud", cloud_link_send_text, msg.chat_id, msg.content) == ESP_OK) {
+                ESP_LOGI(TAG, "Cloud send success for %s (%d bytes)",
+                         msg.chat_id, (int)strlen(msg.content));
             }
         }
 #endif
@@ -400,15 +381,10 @@ static void outbound_dispatch_task(void *arg)
             voice_client_turn_finished(msg.turn_gen);
         } else if (strcmp(msg.channel, MIMI_CHAN_SYSTEM) == 0) {
             ESP_LOGI(TAG, "System message [%s]: %.128s", msg.chat_id, msg.content);
-            /* Voice pipeline output: bridge to Telegram chat so user sees output
-             * while speaker is unavailable/untested, and speak through MAX98357A speaker. */
+            /* Voice pipeline output: launch TTS worker asynchronously (<1ms) and immediately
+             * send the reply to Telegram/Chat in parallel instead of waiting for WAV playback. */
             if (strcmp(msg.chat_id, "voice") == 0) {
-                /* Audio-First: speak through MAX98357A speaker immediately without waiting for Telegram HTTP roundtrip */
-                if (msg.content) {
-                    voice_client_speak_turn(msg.content, msg.turn_gen);
-                } else {
-                    voice_client_turn_finished(msg.turn_gen);
-                }
+                dispatch_voice_turn_async(msg.content, msg.turn_gen, true);
                 if (msg.turn_gen == 0 || !voice_client_is_turn_aborted(msg.turn_gen)) {
                     size_t prefix_len = strlen("🤖 ESPET: ");
                     size_t content_len = msg.content ? strlen(msg.content) : 0;
