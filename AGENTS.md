@@ -2,9 +2,9 @@
 
 ## Project Overview
 
-MimiClaw (ESPET) is an embodied personal AI assistant architecture divided across two synchronized components:
+**ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) is an embodied personal AI assistant built upon the MimiClaw/OpenClaw architecture as a Final Year Project (TAR UMT) by **Cham Herman** and **Jeff Wong**. It is divided across two synchronized components:
 
-1. **ESP32-S3 Firmware (`main/`)**: Pure C firmware running under FreeRTOS on ESP-IDF (v5.5+). It operates directly on an ESP32-S3 microcontroller (16 MB Flash, 8 MB Octal PSRAM) to manage local hardware peripherals (OLED display, I2S microphone/speaker, OV2640 camera, push buttons, status LED), local SPIFFS markdown memory, multi-channel communication (Telegram bot, Feishu/Lark, WebSocket, UART serial console), and an on-device ReAct agent loop (Core 1, up to 10 turns) communicating with Anthropic or OpenAI-compatible LLM endpoints.
+1. **ESP32-S3 Firmware (`main/`)**: Pure C firmware running under FreeRTOS on ESP-IDF (`v5.5.4`). It operates directly on an ESP32-S3 microcontroller (16 MB Flash, 8 MB Octal PSRAM) to manage local hardware peripherals (OLED display, I2S microphone/speaker, OV2640 camera, push buttons, status LED), local SPIFFS markdown memory, multi-channel communication (Telegram bot, Feishu/Lark, WebSocket, UART serial console), and an on-device ReAct agent loop (Core 1, up to 10 turns) communicating with Anthropic or OpenAI-compatible LLM endpoints.
 2. **FastAPI Companion Backend (`espet-backend/`)**: An asynchronous Python 3.11+ service operating on the local network (default port 8000). It serves as a Model Context Protocol (MCP) host, managing connections to external services (Google Docs, Gmail, Calendar, Drive), storing encrypted OAuth tokens in SQLite, handling parameter normalization for small LLMs, and providing bidirectional configuration synchronization.
 
 **Core Architectural Invariant**: The ESP32 never runs Python, node runtimes, or complex OAuth handshakes; the Python backend never directly touches hardware GPIO, I2C, or I2S buses.
@@ -50,7 +50,8 @@ The ESP32-S3 dual Xtensa LX7 cores strictly separate networking from agent compu
 | `feishu_ws` | `feishu_ws_task` | 5 | 12 KB | **Core 0** | WebSocket/webhook client receiving Feishu event subscriptions |
 | `cfg_sync` | `sync_task_main` | 4 | 12 KB | **Core 0** | Periodic background pull from backend (`GET /api/config`) |
 | `serial_cli`| `serial_cli_task` | 3 | 4 KB | **Core 0** | Interactive console REPL via UART COM port |
-| `button_task`| `button_task` | 10 | 16 KB | Unpinned | Debounces push buttons and processes clicks/holds |
+| `button_task`| `button_task` | 10 | 6 KB | Unpinned | Debounces push buttons and processes clicks/holds |
+| `snap_proc`  | `snap_worker_task` | 5 | 16 KB (PSRAM) | Unpinned | Persistent worker processing camera snaps & voice queries |
 | `cron` | `cron_task_main` | 5 | 4 KB | Unpinned | Background 60-second timer checking job triggers |
 | `oled_anim` | `oled_anim_task` | 5 | 4 KB | Unpinned | Autonomous idle face animation on SSD1306 display |
 
@@ -74,12 +75,12 @@ The ESP32-S3 dual Xtensa LX7 cores strictly separate networking from agent compu
 │   ├── heartbeat/          # Autonomous task runner checking HEARTBEAT.md (heartbeat.c)
 │   ├── llm/                # Unified Anthropic & OpenAI API client (llm_proxy.c)
 │   ├── memory/             # Markdown memory store and JSONL chat session manager
-│   ├── onboard/            # SoftAP captive portal for initial provisioning (wifi_onboard.c)
+│   ├── onboard/            # BLE GATT Wi-Fi & backend provisioning (wifi_onboard_ble.c)
 │   ├── ota/                # Over-The-Air firmware updater (ota_manager.c)
 │   ├── skills/             # Runtime SPIFFS skill parser (skill_loader.c)
 │   ├── sync/               # Backend configuration synchronization client (config_sync.c)
 │   ├── tools/              # Hardware/OS C tools (gpio, oled, audio, camera, files, web)
-│   └── wifi/               # Station & AP Wi-Fi manager (wifi_manager.c)
+│   └── wifi/               # Station Wi-Fi manager (wifi_manager.c)
 ├── spiffs_data/            # Source tree bundled into the 11.8 MB SPIFFS flash partition
 │   ├── config/             # SOUL.md (personality) and USER.md (user profile)
 │   ├── memory/             # MEMORY.md (long-term memory)
@@ -90,8 +91,8 @@ The ESP32-S3 dual Xtensa LX7 cores strictly separate networking from agent compu
 │   ├── config/             # Remote MCP server registry (mcp_servers.json)
 │   ├── mcp/                # Multi-server MCP client and tool registry
 │   ├── src/                # Dashboard SPA source (React 19 + @lobehub/ui, TSX)
-│   ├── static/             # Built dashboard (static/vendor/app) + 3D avatar assets
-│   └── tools/              # esbuild build scripts (toy-entry.js, build-app.mjs)
+│   ├── static/             # Built dashboard (static/vendor/app)
+│   └── tools/              # esbuild build script (build-app.mjs)
 ├── scripts/                # Platform setup and build helpers (setup_idf_*.sh, build_*.sh)
 ├── skills/deploy/scripts/  # Deployment orchestration (deploy.sh) and pre-flight check (validate.sh)
 ├── docs/                   # Technical documentation, hardware test runbooks, integration guides
@@ -124,7 +125,7 @@ idf.py build
 # 3. Clean incremental build artifacts
 idf.py clean
 
-# 4. Mandatory full clean (required after editing mimi_secrets.h, partitions.csv, or sdkconfig.defaults)
+# 4. Mandatory full clean (required after editing partitions.csv or sdkconfig.defaults)
 idf.py fullclean && idf.py build
 
 # 5. Flash and open serial monitor
@@ -159,23 +160,21 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 # Or run directly: python main.py
 ```
 
-### 3. Frontend Build (dashboard SPA + 3D avatar assets)
+### 3. Frontend Build (Dashboard SPA)
 The dashboard is a **React 19 + antd 6 + `@lobehub/ui`** SPA (source in
 `espet-backend/src/`, TypeScript). esbuild bundles it to `static/vendor/app/`
-(ESM + code-splitting) and the 3D viewer to `static/vendor/toy.bundle.js`; both
-are **checked into git** (firmware CI never runs Node). Rebuild after editing
-`src/**` or `tools/toy-entry.js`:
+(ESM + code-splitting) and is **checked into git** (firmware CI never runs Node).
+Rebuild after editing `src/**`:
 ```bash
 cd espet-backend
 npm install --legacy-peer-deps   # lobe-charts peer-wants @lobehub/ui ^4; 5.x is fine
 npm run build:app                # src/ → static/vendor/app/ (stamps cache-bust ?v in index.html)
-npm run build:vendor             # tools/toy-entry.js → static/vendor/toy.bundle.js
 ```
 The SPA consumes the existing `/api/*`, `/health`, `/auth/*` endpoints — no
 backend change is needed to run it. `ui_router.py` still serves `static/index.html`.
 
 ### 4. CI Build Verification
-GitHub Actions (`.github/workflows/build.yml`) validates compilation on every push using container `espressif/idf:v5.5.2`:
+GitHub Actions (`.github/workflows/build.yml`) validates compilation on every push using container `espressif/idf:v5.5.4`:
 ```bash
 . "$IDF_PATH/export.sh"
 idf.py set-target esp32s3
@@ -238,12 +237,11 @@ idf.py build
 ## Important Files
 
 ### Entry Points
-- `main/mimi.c`: Firmware boot sequence, subsystem initialization, button interrupt configuration, Wi-Fi onboarding fallback, and task dispatcher startup.
+- `main/mimi.c`: Firmware boot sequence, subsystem initialization, button interrupt configuration, BLE Wi-Fi provisioning fallback, and task dispatcher startup.
 - `espet-backend/main.py`: FastAPI server startup, CORS setup, router mounting, and MCP lifespan manager.
 
 ### Configuration & Schemas
 - `main/mimi_config.h`: Central hardware pin assignments, task priorities/stack sizes, memory limits, and default endpoints.
-- `main/mimi_secrets.h.example`: Template for compile-time credentials (Wi-Fi, Telegram bot token, API keys, proxy).
 - `partitions.csv`: 16 MB flash layout defining `nvs` (24 KB), `otadata` (8 KB), dual app slots (`ota_0` 2 MB, `ota_1` 2 MB), and `spiffs` (11.8 MB).
 - `sdkconfig.defaults.esp32s3`: Hardware defaults: 16 MB QIO flash, 240 MHz CPU, 8 MB Octal PSRAM, UART console.
 - `espet-backend/.env.example`: Template for backend server host/port, device API key, Google OAuth secrets, and MCP URLs.
@@ -260,10 +258,10 @@ idf.py build
 
 ## Runtime & Tooling Preferences
 
-- **Firmware Toolchain**: ESP-IDF `v5.5.x` (`>=5.5.0,<5.6.0`, tested with v5.5.2). Target chip is strictly `esp32s3`.
+- **Firmware Toolchain**: ESP-IDF `v5.5.4`. Target chip is strictly `esp32s3`.
 - **Target Microcontroller**: `ESP32-S3-WROOM-1-N16R8` (16 MB Flash, 8 MB Octal PSRAM).
 - **Backend Runtime**: Python `3.11+` using standard `venv` and `pip`.
-- **Node.js / Bun**: Not required for daily development. Node/esbuild is only used optionally to compile 3D frontend assets via `package.json`.
+- **Node.js / Bun**: Not required for daily development. Node/esbuild is only used optionally to compile React SPA frontend assets via `package.json`.
 - **CMake Dependency Registration**: When adding a new `.c` file under `main/`, you **must** register it in the `SRCS` list of `main/CMakeLists.txt`. Forgetting this produces unresolved linker errors.
 
 ---

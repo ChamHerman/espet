@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     sqlite_db_path: str = "db/espet.db"
     rag_top_k: int = 3
     rag_threshold: float = 0.28
+    allow_agent_memory_delete: bool = False
 
     # --- Live camera streaming ---
     camera_cv_enabled: bool = True

@@ -30,8 +30,8 @@ static const char *TAG = "feishu";
 #define FEISHU_WS_CONFIG_URL    "https://open.feishu.cn/callback/ws/endpoint"
 
 /* ── Credentials & token state ─────────────────────────────── */
-static char s_app_id[64] = MIMI_SECRET_FEISHU_APP_ID;
-static char s_app_secret[128] = MIMI_SECRET_FEISHU_APP_SECRET;
+static char s_app_id[64] = {0};
+static char s_app_secret[128] = {0};
 static char s_tenant_token[512] = {0};
 static int64_t s_token_expire_time = 0;
 

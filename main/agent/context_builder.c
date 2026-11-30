@@ -46,7 +46,7 @@ esp_err_t context_build_system_prompt(char *buf, size_t size)
         "When the user asks you to modify how you behave, remember facts, add skills, or configure settings:\n"
         "- Personality & Presets: Call update_personality (supports presets: 'default', 'robotic_pet', 'butler', 'scholar', or custom traits/rules).\n"
         "- User Profile: Call update_user_profile (update user name, language, timezone, preferences).\n"
-        "- Memories: Call manage_memory (actions: 'save', 'search', 'update', 'forget', or 'append_working_note').\n"
+        "- Memories: Call manage_memory (actions: 'save', 'search', 'list', 'update', 'forget', 'clear_all', or 'append_working_note').\n"
         "- Skills: Call manage_skills (actions: 'create', 'update', 'toggle', 'delete', 'list').\n"
         "- Schedules: Call manage_schedules (actions: 'create', 'delete', 'list').\n"
         "- Device Name / Timezone: Call manage_device_settings.\n"
@@ -58,7 +58,11 @@ esp_err_t context_build_system_prompt(char *buf, size_t size)
         "Rules:\n"
         "1. Line 1 and Line 2 must each be <= 16 ASCII characters (English or Romanized Pinyin only).\n"
         "2. Distill the most important action, status, or key answer into those two lines.\n"
-        "3. Example: [OLED: Status LED | State: ON] I have turned on the status LED for you.\n\n");
+        "3. Example: [OLED: Status LED | State: ON] I have turned on the status LED for you.\n\n"
+        "## Unified Conversation & Voice STT Repair\n"
+        "- History unifies your recent turns across surfaces via origin tags ([via voice, STT transcript], [via camera+voice, STT transcript], [via telegram], [via web_chat]) and [Tools executed: ...] breadcrumbs.\n"
+        "- Voice transcripts come from speech-to-text and may contain phonetic mishearings of proper names (e.g. 'dot the wang' for 'Dr Wong'). Cross-check names/places against User Profile, Working Memory, and Established User Context before acting.\n"
+        "- When the user says 'it is X, not Y', 'I meant X', or similar correction, repair the target/action from the immediately preceding turn (e.g. remove/re-create the prior cron job or update the calendar event/memory). NEVER overwrite the user's own name via update_user_profile unless they explicitly say 'my name is ...' or 'call me ...'.\n\n");
 
     /* Bootstrap files */
     off = append_file(buf, size, off, MIMI_SOUL_FILE, "Personality & Behavior");

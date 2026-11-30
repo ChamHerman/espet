@@ -4,10 +4,9 @@
 #
 # This script handles the full build-flash cycle:
 # 1. Checks prerequisites
-# 2. Ensures mimi_secrets.h exists
-# 3. Builds the firmware
-# 4. Auto-detects or uses specified serial port
-# 5. Flashes and opens monitor
+# 2. Builds the firmware
+# 3. Auto-detects or uses specified serial port
+# 4. Flashes and opens monitor
 
 set -euo pipefail
 
@@ -34,19 +33,6 @@ fi
 
 IDF_VER=$(idf.py --version 2>&1 | head -1)
 info "ESP-IDF: $IDF_VER"
-
-# Check secrets
-if [ ! -f main/mimi_secrets.h ]; then
-    warn "main/mimi_secrets.h not found — creating from example"
-    cp main/mimi_secrets.h.example main/mimi_secrets.h
-    warn "Edit main/mimi_secrets.h with your credentials, then re-run this script"
-    exit 1
-fi
-
-# Check if secrets are configured (WiFi SSID not empty)
-if grep -q 'MIMI_SECRET_WIFI_SSID.*""' main/mimi_secrets.h; then
-    error "WiFi SSID is empty in main/mimi_secrets.h — edit it first"
-fi
 
 # Build
 info "Building firmware (fullclean)..."

@@ -283,7 +283,39 @@ async def execute_list_events(arguments: dict) -> dict:
 CUSTOM_TOOLS["create_event"]["executor"] = execute_create_event
 CUSTOM_TOOLS["list_events"]["executor"] = execute_list_events
 
+from services.gateway_settings import gateway_settings
 from services.rag_service import rag_service
+
+_WIPE_QUERY_PHRASES = {
+    "all",
+    "all memories",
+    "all memory",
+    "all long-term memories",
+    "all long term memories",
+    "all rag memories",
+    "all memories in rag db",
+    "all the memories",
+    "all the memories in rag db",
+    "everything",
+    "clear all",
+    "delete all",
+}
+
+
+def _agent_delete_disabled_error() -> dict:
+    return {
+        "error": (
+            "Agent-initiated deletion of long-term RAG memories is currently disabled on the backend server. "
+            "To delete records, enable 'Allow Agent to Delete Memories' in the Web Dashboard (Assistant -> Memory) "
+            "or use the dashboard's Delete Selected / Delete All controls."
+        )
+    }
+
+
+def _is_truthy_confirm(val: object) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("true", "yes", "1")
 
 async def execute_memory_save(arguments: dict) -> dict:
     content = (
@@ -396,16 +428,75 @@ async def execute_memory_update(arguments: dict) -> dict:
         return {"error": f"Failed to update memory: {e}"}
 
 
+async def execute_memory_list(arguments: dict) -> dict:
+    device_id = str(arguments.get("device_id") or registry.get_latest_device_id() or "espet_s3_01").strip()
+    category = arguments.get("category")
+    search = arguments.get("query") or arguments.get("search")
+    try:
+        limit = max(1, min(int(arguments.get("limit", 25)), 100))
+    except (ValueError, TypeError):
+        limit = 25
+
+    try:
+        total = rag_service.count_memories(device_id=device_id, source_type=category, search=search)
+        items = rag_service.list_memories(device_id=device_id, source_type=category, search=search, limit=limit)
+        if not items:
+            return {"result": f"No long-term memories found in the RAG database (total={total}).", "total": total}
+        lines = [f"Long-term RAG memories ({len(items)} shown of {total} total):"]
+        for m in items:
+            lines.append(f"- [ID #{m.get('id')}] [{m.get('source_type', 'fact')}] {m.get('content')}")
+        return {"result": "\n".join(lines), "total": total, "count": len(items)}
+    except Exception as e:
+        return {"error": f"Failed to list memories: {e}"}
+
+
+async def execute_memory_clear_all(arguments: dict) -> dict:
+    if not gateway_settings.allow_agent_memory_delete():
+        return _agent_delete_disabled_error()
+
+    device_id = str(arguments.get("device_id") or registry.get_latest_device_id() or "espet_s3_01").strip()
+    category = arguments.get("category")
+    filter_cat = str(category).strip().lower() if category else None
+    if filter_cat == "all":
+        filter_cat = None
+
+    try:
+        total = rag_service.count_memories(device_id=device_id, source_type=filter_cat)
+        if total == 0:
+            return {"result": "Long-term RAG memory database is already empty (0 records) — nothing to delete.", "deleted_count": 0}
+
+        if not _is_truthy_confirm(arguments.get("confirm")):
+            return {
+                "status": "confirmation_required",
+                "total": total,
+                "message": (
+                    f"Confirmation required: there are currently {total} long-term RAG memory record(s) stored. "
+                    "Ask the user to explicitly confirm deleting all of them, then call again with confirm=true."
+                ),
+            }
+
+        deleted = rag_service.delete_all_memories(device_id=device_id, category=filter_cat)
+        return {
+            "result": f"Successfully deleted all {deleted} long-term memory record(s) from the RAG database.",
+            "deleted_count": deleted,
+        }
+    except Exception as e:
+        return {"error": f"Failed to clear memories: {e}"}
+
+
 async def execute_memory_forget(arguments: dict) -> dict:
-    device_id = str(arguments.get("device_id") or "espet_s3_01").strip()
+    if not gateway_settings.allow_agent_memory_delete():
+        return _agent_delete_disabled_error()
+
+    device_id = str(arguments.get("device_id") or registry.get_latest_device_id() or "espet_s3_01").strip()
     memory_id = arguments.get("memory_id") or arguments.get("id")
     if memory_id:
         try:
             mid = int(memory_id)
-            ok = rag_service.delete_memory(chunk_id=mid)
-            if ok:
+            deleted = rag_service.delete_memories_by_ids(device_id=device_id, chunk_ids=[mid])
+            if deleted > 0:
                 return {"result": f"Successfully deleted memory with ID {mid}."}
-            return {"error": f"Memory item with ID {mid} not found."}
+            return {"error": f"Memory item with ID {mid} not found for this device."}
         except Exception as e:
             return {"error": f"Failed to delete memory by ID: {e}"}
 
@@ -417,18 +508,33 @@ async def execute_memory_forget(arguments: dict) -> dict:
         or ""
     )
     query = str(query).strip()
+    if arguments.get("clear_all") or query.lower() in _WIPE_QUERY_PHRASES:
+        return await execute_memory_clear_all(arguments)
+
     if not query:
-        return {"error": "Parameter 'query' or 'memory_id' is required to forget memory."}
+        return {"error": "Parameter 'query', 'memory_id', or action='clear_all' is required to forget memory."}
 
     try:
+        total = rag_service.count_memories(device_id=device_id)
+        if total == 0:
+            return {"result": "The long-term RAG memory database is empty (0 records) — nothing to delete."}
+
         search_res = rag_service.search(query=query, device_id=device_id, top_k=1, threshold=0.30)
         matches = search_res.get("results", [])
         if not matches:
-            return {"result": f"No matching memory found to forget for query '{query}'."}
+            # Substring fallback so literal keyword queries also resolve reliably
+            matches = rag_service.list_memories(device_id=device_id, search=query, limit=1)
+        if not matches:
+            return {
+                "result": (
+                    f"No matching memory found for '{query}' (there are {total} record(s) in the RAG database; "
+                    "use memory_list / manage_memory(action='list') to inspect exact records or IDs)."
+                )
+            }
         top_match = matches[0]
         mid = top_match["id"]
         content = top_match["content"]
-        rag_service.delete_memory(chunk_id=mid)
+        rag_service.delete_memories_by_ids(device_id=device_id, chunk_ids=[mid])
         return {"result": f"Successfully forgot memory (ID: {mid}): '{content}'"}
     except Exception as e:
         return {"error": f"Failed to forget memory: {e}"}
@@ -508,9 +614,35 @@ CUSTOM_TOOLS["memory_update"] = {
     "executor": execute_memory_update
 }
 
+CUSTOM_TOOLS["memory_list"] = {
+    "description": (
+        "List long-term memories stored in ESPET's RAG vector database (returns exact IDs, categories, and text)."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "category": {
+                "type": "string",
+                "enum": ["fact", "preference", "event", "action", "note"],
+                "description": "Optional category filter"
+            },
+            "query": {
+                "type": "string",
+                "description": "Optional substring filter"
+            },
+            "limit": {
+                "type": "integer",
+                "description": "Maximum number of memories to return (default: 25)"
+            }
+        }
+    },
+    "server": "custom-backend",
+    "executor": execute_memory_list
+}
+
 CUSTOM_TOOLS["memory_forget"] = {
     "description": (
-        "Delete or remove a specific long-term memory or preference from ESPET's database when requested by the user."
+        "Delete a specific long-term memory by ID/query, or clear all memories (requires backend deletion toggle enabled and confirm=true for wipe)."
     ),
     "input_schema": {
         "type": "object",
@@ -518,9 +650,20 @@ CUSTOM_TOOLS["memory_forget"] = {
             "query": {
                 "type": "string",
                 "description": "The topic, fact, or keyword of the memory to forget/delete"
+            },
+            "memory_id": {
+                "type": "integer",
+                "description": "Exact memory record ID to delete"
+            },
+            "clear_all": {
+                "type": "boolean",
+                "description": "Set true to wipe all RAG memories (must also pass confirm=true after user confirmation)"
+            },
+            "confirm": {
+                "type": "boolean",
+                "description": "Required true after user confirms deleting all memories"
             }
-        },
-        "required": ["query"]
+        }
     },
     "server": "custom-backend",
     "executor": execute_memory_forget
@@ -1014,14 +1157,35 @@ async def execute_manage_memory(arguments: dict) -> dict:
         top_k = arguments.get("top_k", 3)
         return await execute_memory_search({"query": query, "top_k": top_k, "device_id": did})
 
+    if action == "list":
+        return await execute_memory_list({
+            "category": arguments.get("category"),
+            "query": query,
+            "limit": arguments.get("top_k", 25),
+            "device_id": did,
+        })
+
     if action == "update":
         new_content = arguments.get("new_content") or content
         return await execute_memory_update({"target": query, "new_content": new_content, "category": category, "device_id": did})
 
-    if action in ("forget", "delete"):
-        return await execute_memory_forget({"query": query, "device_id": did})
+    if action in ("clear_all", "clear", "delete_all"):
+        return await execute_memory_clear_all({
+            "category": arguments.get("category"),
+            "confirm": arguments.get("confirm", False),
+            "device_id": did,
+        })
 
-    return {"error": f"Unknown memory action '{action}'. Valid actions: save, search, update, forget, append_working_note"}
+    if action in ("forget", "delete"):
+        return await execute_memory_forget({
+            "query": query,
+            "memory_id": arguments.get("memory_id") or arguments.get("id"),
+            "clear_all": arguments.get("clear_all", False),
+            "confirm": arguments.get("confirm", False),
+            "device_id": did,
+        })
+
+    return {"error": f"Unknown memory action '{action}'. Valid actions: save, search, list, update, forget, clear_all, append_working_note"}
 
 async def execute_manage_skills(arguments: dict) -> dict:
     action = (arguments.get("action") or "list").strip().lower()
@@ -1255,8 +1419,9 @@ CUSTOM_TOOLS["update_user_profile"] = {
 CUSTOM_TOOLS["manage_memory"] = {
     "description": (
         "Manage user memories and working notes. "
-        "Actions: 'save' (save a new long-term memory fact/habit), 'search' (search past memories), "
-        "'update' (correct an existing memory), 'forget' (delete a memory), "
+        "Actions: 'save' (save a new long-term memory fact/habit), 'search' (semantic search), "
+        "'list' (list stored long-term memories with IDs), 'update' (correct an existing memory), "
+        "'forget' (delete one memory by query or memory_id), 'clear_all' (delete all RAG memories; requires confirm=true after user confirms), "
         "'append_working_note' (add a note to on-device MEMORY.md scratchpad)."
     ),
     "input_schema": {
@@ -1264,7 +1429,7 @@ CUSTOM_TOOLS["manage_memory"] = {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["save", "search", "update", "forget", "append_working_note"],
+                "enum": ["save", "search", "list", "update", "forget", "clear_all", "append_working_note"],
                 "description": "Action to perform on memory"
             },
             "content": {
@@ -1278,11 +1443,19 @@ CUSTOM_TOOLS["manage_memory"] = {
             },
             "query": {
                 "type": "string",
-                "description": "Search query or target memory topic for 'search', 'update', or 'forget'"
+                "description": "Search query or target memory topic for 'search', 'list', 'update', or 'forget'"
+            },
+            "memory_id": {
+                "type": "integer",
+                "description": "Exact record ID for 'forget' or 'update'"
             },
             "new_content": {
                 "type": "string",
                 "description": "Replacement content when action is 'update'"
+            },
+            "confirm": {
+                "type": "boolean",
+                "description": "Required true after user explicitly confirms action='clear_all'"
             }
         },
         "required": ["action"]

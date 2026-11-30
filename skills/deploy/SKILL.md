@@ -14,11 +14,11 @@ End-to-end guide for deploying MimiClaw to an ESP32-S3 dev board.
 - USB Type-C data cable (not charge-only)
 
 ### Software
-- **ESP-IDF v5.5+** installed and working
+- **ESP-IDF v5.5.4** installed and working
   ```bash
-  # Install: https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/get-started/
+  # Install: https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/get-started/
   # Verify:
-  idf.py --version   # should show >= 5.5
+  idf.py --version   # should show v5.5.4
   ```
 
 ### Credentials (get these first)
@@ -36,38 +36,11 @@ cd mimiclaw
 idf.py set-target esp32s3
 ```
 
-## Step 2: Configure Secrets
-
-```bash
-cp main/mimi_secrets.h.example main/mimi_secrets.h
-```
-
-Edit `main/mimi_secrets.h` — fill in ALL required fields:
-
-```c
-#define MIMI_SECRET_WIFI_SSID       "YourWiFiName"        // REQUIRED
-#define MIMI_SECRET_WIFI_PASS       "YourWiFiPassword"     // REQUIRED
-#define MIMI_SECRET_TG_TOKEN        "123456:ABC-DEF..."    // REQUIRED
-#define MIMI_SECRET_API_KEY         "sk-ant-api03-..."     // REQUIRED
-#define MIMI_SECRET_MODEL           ""                     // optional, defaults to claude-opus-4-5
-#define MIMI_SECRET_SEARCH_KEY      ""                     // optional: Brave Search API key
-#define MIMI_SECRET_PROXY_HOST      ""                     // optional: e.g. "192.168.1.83"
-#define MIMI_SECRET_PROXY_PORT      ""                     // optional: e.g. "7897"
-```
-
-**Proxy setup (China users):**
-If you need a proxy to reach Telegram/Anthropic APIs, set both `PROXY_HOST` and `PROXY_PORT`. The proxy machine must:
-- Be on the same LAN as the ESP32
-- Support HTTP CONNECT method (Clash, V2Ray, etc.)
-- Have "Allow LAN connections" enabled
-
-## Step 3: Build
+## Step 2: Build
 
 ```bash
 idf.py fullclean && idf.py build
 ```
-
-**IMPORTANT:** Always `fullclean` after changing `mimi_secrets.h` — the secrets are compiled into the binary.
 
 Expected output: `Project build complete. To flash, run: idf.py flash`
 
@@ -75,7 +48,6 @@ Expected output: `Project build complete. To flash, run: idf.py flash`
 
 | Error | Fix |
 |-------|-----|
-| `mimi_secrets.h: No such file` | Run `cp main/mimi_secrets.h.example main/mimi_secrets.h` |
 | `esp_websocket_client not found` | Run `idf.py fullclean` then `idf.py build` (managed component auto-downloads) |
 | `Toolchain not found` | Re-run ESP-IDF `install.sh` and `source export.sh` |
 | Build runs out of memory | Close other apps, ESP-IDF build needs ~2GB RAM |
@@ -176,8 +148,8 @@ After initial USB flash, future updates can be done over WiFi:
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| No WiFi connection | Wrong SSID/password | Check `mimi_secrets.h`, `idf.py fullclean && build && flash` |
-| "No bot token" | Empty TG token | Set via `mimi_secrets.h` or CLI `set_tg_token` |
+| No WiFi connection | Wrong SSID/password | Re-provision via BLE or CLI `wifi_set <SSID> <PASS>` |
+| "No bot token" | Empty TG token | Set via backend Cloud Link or CLI `set_tg_token` |
 | Bot doesn't respond | API key invalid | Check key at console.anthropic.com, set via CLI |
 | "Markdown send failed" | Normal with Markdown mode | Non-critical, falls back to plain text |
 | Proxy timeout | Proxy not reachable | Ensure same LAN, proxy allows LAN connections |

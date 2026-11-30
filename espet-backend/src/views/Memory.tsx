@@ -8,10 +8,12 @@
 import {
   Alert,
   Button,
+  Checkbox,
   Input,
   Modal,
   Select,
   Space,
+  Switch,
   Tag,
   Tooltip,
 } from "antd";
@@ -25,6 +27,9 @@ import { Badge, Card, useLayout } from "../ui";
 import type { MemoryItem, MemoryQueryResult } from "../types";
 
 export const EMPTY_MEMORY = `# Working Memory\n\n(empty - ESPET writes active task context and working notes here)\n`;
+
+const DEFAULT_CONFIRM_ALL_PHRASE = "I confirm to delete all my long-term memories.";
+const DEFAULT_CONFIRM_SELECTED_PHRASE = "I confirm to delete selected long-term memories.";
 
 const CATEGORIES = [
   { value: "all", label: "All Categories" },
@@ -79,6 +84,16 @@ export function MemoryView() {
   const [modalOpen, setModalOpen] = useState(false);
   const [itemDraft, setItemDraft] = useState<ItemDraft>({ content: "", category: "fact" });
   const [savingItem, setSavingItem] = useState(false);
+
+  // Agent deletion policy + bulk selection / typed confirmation state
+  const [allowAgentDelete, setAllowAgentDelete] = useState(false);
+  const [togglingAgentDelete, setTogglingAgentDelete] = useState(false);
+  const [confirmAllPhrase, setConfirmAllPhrase] = useState(DEFAULT_CONFIRM_ALL_PHRASE);
+  const [confirmSelectedPhrase, setConfirmSelectedPhrase] = useState(DEFAULT_CONFIRM_SELECTED_PHRASE);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkModalMode, setBulkModalMode] = useState<"selected" | "all" | null>(null);
+  const [confirmInput, setConfirmInput] = useState("");
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   if (!config) return null;
 
@@ -144,8 +159,11 @@ export function MemoryView() {
         category: activeCategory === "all" ? undefined : activeCategory,
         device_id: selectedDeviceId,
       });
-      setMemories(res.items || []);
+      const nextItems = res.items || [];
+      setMemories(nextItems);
       setTotalCount(res.total || 0);
+      const validIds = new Set(nextItems.map((m) => m.id));
+      setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -154,9 +172,96 @@ export function MemoryView() {
   };
 
   useEffect(() => {
+    setSelectedIds([]);
     reloadMemories();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCategory, selectedDeviceId, config?.versions?.memory]);
+
+  useEffect(() => {
+    client
+      .getMemorySettings()
+      .then((res) => {
+        setAllowAgentDelete(Boolean(res.allow_agent_memory_delete));
+        if (res.confirm_delete_all_phrase) setConfirmAllPhrase(res.confirm_delete_all_phrase);
+        if (res.confirm_delete_selected_phrase) setConfirmSelectedPhrase(res.confirm_delete_selected_phrase);
+      })
+      .catch(() => {
+        /* non-fatal: keep default false */
+      });
+  }, []);
+
+  const toggleAgentDelete = async (checked: boolean) => {
+    setTogglingAgentDelete(true);
+    try {
+      const res = await client.updateMemorySettings(checked);
+      setAllowAgentDelete(Boolean(res.allow_agent_memory_delete));
+      toast(
+        res.allow_agent_memory_delete
+          ? "Agent-initiated RAG memory deletion enabled"
+          : "Agent-initiated RAG memory deletion disabled",
+        res.allow_agent_memory_delete ? "info" : "success"
+      );
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setTogglingAgentDelete(false);
+    }
+  };
+
+  const toggleSelectId = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const visibleIds = memories.map((m) => m.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+  const someVisibleSelected = !allVisibleSelected && visibleIds.some((id) => selectedIds.includes(id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(visibleIds);
+    }
+  };
+
+  const openBulkDeleteModal = (mode: "selected" | "all") => {
+    setConfirmInput("");
+    setBulkModalMode(mode);
+  };
+
+  const requiredPhrase = bulkModalMode === "all" ? confirmAllPhrase : confirmSelectedPhrase;
+  const isConfirmMatch = bulkModalMode !== null && confirmInput.trim() === requiredPhrase;
+
+  const executeBulkDelete = async () => {
+    if (!bulkModalMode || !isConfirmMatch) return;
+    setBulkDeleting(true);
+    try {
+      if (bulkModalMode === "all") {
+        const res = await client.deleteAllMemories({
+          device_id: selectedDeviceId,
+          category: activeCategory === "all" ? undefined : activeCategory,
+          confirmation: confirmInput.trim(),
+        });
+        toast(`Deleted ${res.deleted_count} long-term memory record(s).`, "success");
+      } else {
+        const res = await client.deleteMemoryBatch({
+          device_id: selectedDeviceId,
+          ids: selectedIds,
+          confirmation: confirmInput.trim(),
+        });
+        toast(`Deleted ${res.deleted_count} selected memory record(s).`, "success");
+      }
+      setBulkModalMode(null);
+      setConfirmInput("");
+      setSelectedIds([]);
+      await reloadMemories();
+      if (searchResults) handleTestSearch();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
 
   const handleTestSearch = async () => {
     const q = testQuery.trim();
@@ -422,6 +527,44 @@ export function MemoryView() {
           The agent automatically writes here via MCP tools and retrieves relevant facts before every LLM response.
         </p>
 
+        {/* Agent Deletion Policy Setting */}
+        <div
+          style={{
+            background: "rgba(255, 255, 255, 0.03)",
+            border: "1px solid rgba(255, 255, 255, 0.08)",
+            borderRadius: 12,
+            padding: "10px 14px",
+            marginBottom: 14,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Icon name="shield" size={16} style={{ color: allowAgentDelete ? "#e6cf94" : "#8fd9ae" }} />
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: "#f5f5f5" }}>
+                Allow Agent to Delete Memories
+              </div>
+              <div style={{ fontSize: 12, color: "#a3a3a3" }}>
+                When off (default), ESPET cannot delete SQLite-Vec RAG memories from Telegram or Voice chats.
+              </div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 12, color: allowAgentDelete ? "#e6cf94" : "#737373" }}>
+              {allowAgentDelete ? "Allowed" : "Protected"}
+            </span>
+            <Switch
+              checked={allowAgentDelete}
+              loading={togglingAgentDelete}
+              onChange={toggleAgentDelete}
+            />
+          </div>
+        </div>
+
         {/* Semantic Vector Tester */}
         <div
           style={{
@@ -504,18 +647,58 @@ export function MemoryView() {
           )}
         </div>
 
-        {/* Category Filter Tabs */}
-        <div style={{ marginBottom: 14, display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {CATEGORIES.map((c) => (
-            <Button
-              key={c.value}
-              size="small"
-              type={activeCategory === c.value ? "primary" : "default"}
-              onClick={() => setActiveCategory(c.value)}
+        {/* Category Filter Tabs & Bulk Delete Bar */}
+        <div
+          style={{
+            marginBottom: 14,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {CATEGORIES.map((c) => (
+              <Button
+                key={c.value}
+                size="small"
+                type={activeCategory === c.value ? "primary" : "default"}
+                onClick={() => setActiveCategory(c.value)}
+              >
+                {c.label}
+              </Button>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <Checkbox
+              checked={allVisibleSelected}
+              indeterminate={someVisibleSelected}
+              disabled={memories.length === 0}
+              onChange={toggleSelectAllVisible}
             >
-              {c.label}
+              <span style={{ fontSize: 12, color: "#d4d4d4" }}>Select all</span>
+            </Checkbox>
+            <Button
+              danger
+              size="small"
+              disabled={selectedIds.length === 0}
+              icon={<Icon name="trash" size={14} />}
+              onClick={() => openBulkDeleteModal("selected")}
+            >
+              Delete Selected ({selectedIds.length})
             </Button>
-          ))}
+            <Button
+              danger
+              size="small"
+              disabled={totalCount === 0}
+              icon={<Icon name="trash" size={14} />}
+              onClick={() => openBulkDeleteModal("all")}
+            >
+              {activeCategory === "all" ? "Delete All" : `Delete All (${activeCategory})`}
+            </Button>
+          </div>
         </div>
 
         {/* Memory Item List */}
@@ -525,6 +708,10 @@ export function MemoryView() {
           ) : memories.length > 0 ? (
             memories.map((m) => (
               <div className={styles.rowItem} key={m.id}>
+                <Checkbox
+                  checked={selectedIds.includes(m.id)}
+                  onChange={() => toggleSelectId(m.id)}
+                />
                 <Tag color={getCategoryColor(m.source_type)} style={{ margin: 0 }}>
                   {m.source_type}
                 </Tag>
@@ -621,6 +808,87 @@ export function MemoryView() {
               value={itemDraft.content}
               placeholder="e.g. Supervisor Dr. Wong consultation is every Thursday at 2:00 PM in Block B."
               onChange={(e) => setItemDraft((d) => ({ ...d, content: e.target.value }))}
+            />
+          </div>
+        </div>
+      </Modal>
+      {/* ── Typed-Phrase Bulk Delete Confirmation Modal ── */}
+      <Modal
+        title={
+          bulkModalMode === "all"
+            ? activeCategory === "all"
+              ? "Delete All Long-Term Memories"
+              : `Delete All "${activeCategory}" Memories`
+            : `Delete ${selectedIds.length} Selected Memory Record(s)`
+        }
+        open={bulkModalMode !== null}
+        onCancel={() => {
+          if (!bulkDeleting) {
+            setBulkModalMode(null);
+            setConfirmInput("");
+          }
+        }}
+        footer={[
+          <Button
+            key="cancel"
+            disabled={bulkDeleting}
+            onClick={() => {
+              setBulkModalMode(null);
+              setConfirmInput("");
+            }}
+          >
+            Cancel
+          </Button>,
+          <Button
+            key="confirm"
+            type="primary"
+            danger
+            loading={bulkDeleting}
+            disabled={!isConfirmMatch}
+            onClick={executeBulkDelete}
+          >
+            Confirm Permanent Deletion
+          </Button>,
+        ]}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 8 }}>
+          <Alert
+            type="error"
+            showIcon
+            message="Irreversible Vector Database Deletion"
+            description={
+              bulkModalMode === "all"
+                ? `This will permanently delete ${totalCount} long-term RAG memory record(s)${activeCategory !== "all" ? ` in category "${activeCategory}"` : ""} and their 384-dim embeddings for device ${selectedDeviceId}. On-device Working Memory (MEMORY.md) is preserved.`
+                : `This will permanently delete ${selectedIds.length} selected long-term RAG memory record(s) for device ${selectedDeviceId}. On-device Working Memory (MEMORY.md) is preserved.`
+            }
+          />
+          <div>
+            <div style={{ fontSize: 13, color: "#d4d4d4", marginBottom: 6 }}>
+              To confirm, type the exact sentence below:
+            </div>
+            <div
+              className="espet-mono"
+              style={{
+                background: "rgba(255, 255, 255, 0.04)",
+                border: "1px solid rgba(255, 255, 255, 0.1)",
+                borderRadius: 10,
+                padding: "8px 12px",
+                fontSize: 12,
+                color: "#f5f5f5",
+                userSelect: "all",
+                marginBottom: 10,
+              }}
+            >
+              {requiredPhrase}
+            </div>
+            <Input
+              value={confirmInput}
+              placeholder="Type confirmation sentence here..."
+              onChange={(e) => setConfirmInput(e.target.value)}
+              onPressEnter={() => {
+                if (isConfirmMatch && !bulkDeleting) executeBulkDelete();
+              }}
+              autoFocus
             />
           </div>
         </div>

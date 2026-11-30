@@ -139,6 +139,59 @@ class RAGService:
             logger.info("Deleted memory chunk %d", chunk_id)
         return deleted
 
+    def delete_memories_by_ids(self, device_id: str, chunk_ids: list[int]) -> int:
+        """Delete a selected set of memory chunks scoped to device_id."""
+        clean_ids = sorted({int(cid) for cid in chunk_ids if int(cid) > 0})
+        if not clean_ids:
+            return 0
+        placeholders = ",".join("?" * len(clean_ids))
+        with self.db._lock:
+            conn = self.db.get_conn()
+            with conn:
+                cur = conn.cursor()
+                cur.execute(
+                    f"SELECT id FROM memory_chunks WHERE device_id = ? AND id IN ({placeholders})",
+                    (device_id, *clean_ids),
+                )
+                owned_ids = [r[0] for r in cur.fetchall()]
+                if not owned_ids:
+                    return 0
+                own_ph = ",".join("?" * len(owned_ids))
+                cur.execute(f"DELETE FROM vec_memories WHERE chunk_id IN ({own_ph})", owned_ids)
+                cur.execute(f"DELETE FROM memory_chunks WHERE id IN ({own_ph})", owned_ids)
+                deleted = cur.rowcount if cur.rowcount >= 0 else len(owned_ids)
+        logger.info("Batch-deleted %d memory chunks for device %s", deleted, device_id)
+        return deleted
+
+    def delete_all_memories(self, device_id: str, category: str | None = None) -> int:
+        """Delete all long-term vector memory chunks for device_id (optionally by category)."""
+        cat = (category or "").strip().lower()
+        filter_cat = cat if cat and cat != "all" else None
+        with self.db._lock:
+            conn = self.db.get_conn()
+            with conn:
+                cur = conn.cursor()
+                if filter_cat:
+                    cur.execute(
+                        "SELECT id FROM memory_chunks WHERE device_id = ? AND source_type = ?",
+                        (device_id, filter_cat),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT id FROM memory_chunks WHERE device_id = ?",
+                        (device_id,),
+                    )
+                owned_ids = [r[0] for r in cur.fetchall()]
+                if owned_ids:
+                    placeholders = ",".join("?" * len(owned_ids))
+                    cur.execute(f"DELETE FROM vec_memories WHERE chunk_id IN ({placeholders})", owned_ids)
+                    cur.execute(f"DELETE FROM memory_chunks WHERE id IN ({placeholders})", owned_ids)
+                if not filter_cat:
+                    cur.execute("DELETE FROM daily_notes_archive WHERE device_id = ?", (device_id,))
+        deleted = len(owned_ids)
+        logger.info("Deleted %d long-term memories for device %s (category=%s)", deleted, device_id, filter_cat or "all")
+        return deleted
+
     def delete_noisy_actions(self, device_id: str, all_actions: bool = True) -> int:
         """
         Clean up action records from vector memory chunks to decouple execution traces from semantic RAG.

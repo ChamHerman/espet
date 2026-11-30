@@ -1,6 +1,7 @@
 #include "agent_loop.h"
 #include "agent/context_builder.h"
 #include "bus/message_bus.h"
+#include "channels/telegram/telegram_bot.h"
 #include "display/display_status.h"
 #include "llm/llm_proxy.h"
 #include "memory/session_mgr.h"
@@ -20,7 +21,92 @@
 
 static const char *TAG = "agent";
 
-#define TOOL_OUTPUT_SIZE (8 * 1024)
+#define TOOL_OUTPUT_SIZE     (8 * 1024)
+#define TOOL_BREADCRUMB_SIZE 768
+
+static const char *origin_tag_for_msg(const mimi_msg_t *msg) {
+  if (!msg) return "";
+  if (strcmp(msg->channel, MIMI_CHAN_SYSTEM) == 0) {
+    if (strcmp(msg->chat_id, "voice") == 0) {
+      return "[via voice, STT transcript]: ";
+    }
+    if (strcmp(msg->chat_id, "camera") == 0) {
+      return "[via camera+voice, STT transcript]: ";
+    }
+    return "";
+  }
+  if (strcmp(msg->channel, MIMI_CHAN_TELEGRAM) == 0) {
+    return "[via telegram]: ";
+  }
+  if (strcmp(msg->channel, MIMI_CHAN_CLOUD) == 0) {
+    if (strcmp(msg->chat_id, "dashboard") == 0 || strncmp(msg->chat_id, "ws_", 3) == 0) {
+      return "[via web_chat]: ";
+    }
+    return "[via telegram]: ";
+  }
+  if (strcmp(msg->channel, MIMI_CHAN_WEBSOCKET) == 0) {
+    return "[via web_chat]: ";
+  }
+  if (strcmp(msg->channel, MIMI_CHAN_CLI) == 0) {
+    return "[via cli]: ";
+  }
+  return "";
+}
+
+static char *build_tagged_user_text(const mimi_msg_t *msg) {
+  if (!msg || !msg->content) return NULL;
+  const char *prefix = origin_tag_for_msg(msg);
+  if (!prefix || prefix[0] == '\0') {
+    return NULL;
+  }
+  /* Avoid double-tagging if caller already prefixed it */
+  if (strncmp(msg->content, "[via ", 5) == 0) {
+    return NULL;
+  }
+  size_t plen = strlen(prefix);
+  size_t clen = strlen(msg->content);
+  char *buf = heap_caps_malloc(plen + clen + 1, MALLOC_CAP_SPIRAM);
+  if (!buf) {
+    buf = malloc(plen + clen + 1);
+  }
+  if (!buf) return NULL;
+  memcpy(buf, prefix, plen);
+  memcpy(buf + plen, msg->content, clen + 1);
+  return buf;
+}
+
+static void append_compact_snippet(char *dst, size_t dst_sz, const char *src, size_t max_chars) {
+  if (!dst || dst_sz == 0 || !src) return;
+  size_t off = strnlen(dst, dst_sz - 1);
+  size_t count = 0;
+  for (size_t i = 0; src[i] != '\0' && count < max_chars && off < dst_sz - 1; i++) {
+    char c = src[i];
+    if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+    dst[off++] = c;
+    count++;
+  }
+  dst[off] = '\0';
+}
+
+static void append_tool_breadcrumb(char *breadcrumbs, size_t max_len,
+                                   const char *tool_name, const char *tool_input,
+                                   const char *tool_output) {
+  if (!breadcrumbs || max_len == 0 || !tool_name) return;
+  size_t off = strnlen(breadcrumbs, max_len - 1);
+  if (off >= max_len - 32) return;
+
+  if (off > 0) {
+    snprintf(breadcrumbs + off, max_len - off, "; ");
+    off = strnlen(breadcrumbs, max_len - 1);
+  }
+  snprintf(breadcrumbs + off, max_len - off, "%s(", tool_name);
+  append_compact_snippet(breadcrumbs, max_len, tool_input ? tool_input : "{}", 110);
+  off = strnlen(breadcrumbs, max_len - 1);
+  if (off < max_len - 6) {
+    snprintf(breadcrumbs + off, max_len - off, ")->");
+    append_compact_snippet(breadcrumbs, max_len, tool_output ? tool_output : "", 110);
+  }
+}
 
 /* Build the assistant content array from llm_response_t for the messages
  * history. Returns a cJSON array with text and tool_use blocks. */
@@ -75,15 +161,25 @@ static void append_turn_context_prompt(char *prompt, size_t size,
     return;
   }
 
+  const char *tg_last = telegram_get_last_chat_id();
+  const char *target_tg =
+      ((strcmp(msg->channel, MIMI_CHAN_TELEGRAM) == 0 ||
+        (strcmp(msg->channel, MIMI_CHAN_CLOUD) == 0 && strcmp(msg->chat_id, "dashboard") != 0)) &&
+       msg->chat_id[0] != '\0')
+          ? msg->chat_id
+          : ((tg_last && tg_last[0] != '\0') ? tg_last : NULL);
+
   int n = snprintf(prompt + off, size - off,
                    "\n## Current Turn Context\n"
                    "- source_channel: %s\n"
                    "- source_chat_id: %s\n"
+                   "- telegram_target_chat_id: %s\n"
                    "- If using cron_add for Telegram in this turn, set "
-                   "channel='telegram' and chat_id to source_chat_id.\n"
-                   "- Never use chat_id 'cron' for Telegram messages.\n",
+                   "channel='telegram' and chat_id to telegram_target_chat_id.\n"
+                   "- Never use chat_id 'cron' or 'voice' for Telegram messages.\n",
                    msg->channel[0] ? msg->channel : "(unknown)",
-                   msg->chat_id[0] ? msg->chat_id : "(empty)");
+                   msg->chat_id[0] ? msg->chat_id : "(empty)",
+                   target_tg ? target_tg : "(none)");
 
   if (n < 0 || (size_t)n >= (size - off)) {
     prompt[size - 1] = '\0';
@@ -112,19 +208,48 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
       cJSON_IsString(channel_item) ? channel_item->valuestring : NULL;
 
   if ((!channel || channel[0] == '\0') && msg->channel[0] != '\0') {
-    json_set_string(root, "channel", msg->channel);
-    channel = msg->channel;
-    changed = true;
+    if (strcmp(msg->channel, MIMI_CHAN_TELEGRAM) == 0 ||
+        (strcmp(msg->channel, MIMI_CHAN_CLOUD) == 0 && strcmp(msg->chat_id, "dashboard") != 0)) {
+      json_set_string(root, "channel", MIMI_CHAN_TELEGRAM);
+      channel = MIMI_CHAN_TELEGRAM;
+      changed = true;
+    } else if (strcmp(msg->channel, MIMI_CHAN_SYSTEM) == 0 && strcmp(msg->chat_id, "voice") == 0) {
+      const char *tg_last = telegram_get_last_chat_id();
+      if (tg_last && tg_last[0] != '\0') {
+        json_set_string(root, "channel", MIMI_CHAN_TELEGRAM);
+        channel = MIMI_CHAN_TELEGRAM;
+        changed = true;
+      } else {
+        json_set_string(root, "channel", msg->channel);
+        channel = msg->channel;
+        changed = true;
+      }
+    } else {
+      json_set_string(root, "channel", msg->channel);
+      channel = msg->channel;
+      changed = true;
+    }
   }
 
-  if (channel && strcmp(channel, MIMI_CHAN_TELEGRAM) == 0 &&
-      strcmp(msg->channel, MIMI_CHAN_TELEGRAM) == 0 &&
-      msg->chat_id[0] != '\0') {
+  if (channel && strcmp(channel, MIMI_CHAN_TELEGRAM) == 0) {
     cJSON *chat_item = cJSON_GetObjectItem(root, "chat_id");
     const char *chat_id =
         cJSON_IsString(chat_item) ? chat_item->valuestring : NULL;
-    if (!chat_id || chat_id[0] == '\0' || strcmp(chat_id, "cron") == 0) {
-      json_set_string(root, "chat_id", msg->chat_id);
+    const char *resolved_tg = NULL;
+    if ((strcmp(msg->channel, MIMI_CHAN_TELEGRAM) == 0 ||
+         (strcmp(msg->channel, MIMI_CHAN_CLOUD) == 0 && strcmp(msg->chat_id, "dashboard") != 0)) &&
+        msg->chat_id[0] != '\0') {
+      resolved_tg = msg->chat_id;
+    } else {
+      const char *tg_last = telegram_get_last_chat_id();
+      if (tg_last && tg_last[0] != '\0') {
+        resolved_tg = tg_last;
+      }
+    }
+    if (resolved_tg &&
+        (!chat_id || chat_id[0] == '\0' || strcmp(chat_id, "cron") == 0 ||
+         strcmp(chat_id, "voice") == 0 || strcmp(chat_id, "camera") == 0)) {
+      json_set_string(root, "chat_id", resolved_tg);
       changed = true;
     }
   }
@@ -142,10 +267,11 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
   return patched;
 }
 
-/* Build the user message with tool_result blocks */
+/* Build the user message with tool_result blocks and append compact breadcrumbs */
 static cJSON *build_tool_results(const llm_response_t *resp,
                                  const mimi_msg_t *msg, char *tool_output,
-                                 size_t tool_output_size) {
+                                 size_t tool_output_size,
+                                 char *tool_breadcrumbs, size_t breadcrumb_size) {
   cJSON *content = cJSON_CreateArray();
 
   for (int i = 0; i < resp->call_count; i++) {
@@ -160,6 +286,8 @@ static cJSON *build_tool_results(const llm_response_t *resp,
     tool_output[0] = '\0';
     tool_registry_execute(call->name, tool_input, tool_output,
                           tool_output_size);
+    append_tool_breadcrumb(tool_breadcrumbs, breadcrumb_size, call->name,
+                           tool_input, tool_output);
     free(patched_input);
 
     ESP_LOGI(TAG, "Tool %s result: %d bytes", call->name,
@@ -302,8 +430,10 @@ static void agent_loop_task(void *arg) {
   char *history_json =
       heap_caps_calloc(1, MIMI_LLM_STREAM_BUF_SIZE, MALLOC_CAP_SPIRAM);
   char *tool_output = heap_caps_calloc(1, TOOL_OUTPUT_SIZE, MALLOC_CAP_SPIRAM);
+  char *tool_breadcrumbs =
+      heap_caps_calloc(1, TOOL_BREADCRUMB_SIZE, MALLOC_CAP_SPIRAM);
 
-  if (!system_prompt || !history_json || !tool_output) {
+  if (!system_prompt || !history_json || !tool_output || !tool_breadcrumbs) {
     ESP_LOGE(TAG, "Failed to allocate PSRAM buffers");
     vTaskDelete(NULL);
     return;
@@ -323,14 +453,16 @@ static void agent_loop_task(void *arg) {
     }
 
     msg.turn_gen = voice_client_turn_begin(msg.turn_gen);
+    const char *session_id = session_resolve_id(msg.channel, msg.chat_id);
+    tool_breadcrumbs[0] = '\0';
 
-    ESP_LOGI(TAG, "Processing message from %s:%s (gen=%lu)", msg.channel,
-             msg.chat_id, (unsigned long)msg.turn_gen);
+    ESP_LOGI(TAG, "Processing message from %s:%s (session=%s gen=%lu)",
+             msg.channel, msg.chat_id, session_id, (unsigned long)msg.turn_gen);
     display_status_set("Msg received", msg.channel);
 
     /* Check for /clear or /reset command */
     if (msg.content && (strcmp(msg.content, "/clear") == 0 || strcmp(msg.content, "/reset") == 0)) {
-      session_clear(msg.chat_id);
+      session_clear(session_id);
       mimi_msg_t out = {0};
       strncpy(out.channel, msg.channel, sizeof(out.channel) - 1);
       strncpy(out.chat_id, msg.chat_id, sizeof(out.chat_id) - 1);
@@ -349,22 +481,24 @@ static void agent_loop_task(void *arg) {
     const char *tools_json = tool_registry_get_tools_json();
     context_build_system_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE);
     append_turn_context_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE, &msg);
-    ESP_LOGI(TAG, "LLM turn context: channel=%s chat_id=%s, tools=%d bytes",
-             msg.channel, msg.chat_id,
+    ESP_LOGI(TAG, "LLM turn context: channel=%s chat_id=%s session=%s, tools=%d bytes",
+             msg.channel, msg.chat_id, session_id,
              tools_json ? (int)strlen(tools_json) : 0);
 
-    /* 2. Load session history into cJSON array */
-    session_get_history_json(msg.chat_id, history_json,
+    /* 2. Load unified session history into cJSON array */
+    session_get_history_json(session_id, history_json,
                              MIMI_LLM_STREAM_BUF_SIZE, MIMI_AGENT_MAX_HISTORY);
 
     cJSON *messages = cJSON_Parse(history_json);
     if (!messages)
       messages = cJSON_CreateArray();
 
-    /* 3. Append current user message */
+    /* 3. Tag and append current user message */
+    char *tagged_user_msg = build_tagged_user_text(&msg);
+    const char *effective_user_msg = tagged_user_msg ? tagged_user_msg : msg.content;
     cJSON *user_msg = cJSON_CreateObject();
     cJSON_AddStringToObject(user_msg, "role", "user");
-    cJSON_AddStringToObject(user_msg, "content", msg.content);
+    cJSON_AddStringToObject(user_msg, "content", effective_user_msg);
     cJSON_AddItemToArray(messages, user_msg);
 
     /* 4. ReAct loop */
@@ -436,7 +570,8 @@ static void agent_loop_task(void *arg) {
 
       /* Execute tools and append results */
       cJSON *tool_results =
-          build_tool_results(&resp, &msg, tool_output, TOOL_OUTPUT_SIZE);
+          build_tool_results(&resp, &msg, tool_output, TOOL_OUTPUT_SIZE,
+                             tool_breadcrumbs, TOOL_BREADCRUMB_SIZE);
       cJSON *result_msg = cJSON_CreateObject();
       cJSON_AddStringToObject(result_msg, "role", "user");
       cJSON_AddItemToObject(result_msg, "content", tool_results);
@@ -472,33 +607,49 @@ static void agent_loop_task(void *arg) {
         display_status_set_text_timed(oled_l1, oled_l2, 8000);
       }
 
-      /* Save to session (only user text + clean assistant text) */
-      esp_err_t save_user = session_append(msg.chat_id, "user", msg.content);
-      esp_err_t save_asst =
-          session_append(msg.chat_id, "assistant", final_text);
-      if (save_user != ESP_OK || save_asst != ESP_OK) {
-        ESP_LOGW(TAG, "Session save failed for chat %s (user=%s, assistant=%s)",
-                 msg.chat_id, esp_err_to_name(save_user),
-                 esp_err_to_name(save_asst));
-      } else {
-        ESP_LOGI(TAG, "Session saved for chat %s", msg.chat_id);
-      }
-
-      /* Push response to outbound */
+      /* Push response to outbound immediately so speaker + chat run in parallel
+       * with SPIFFS session flash writes below. */
       mimi_msg_t out = {0};
       strncpy(out.channel, msg.channel, sizeof(out.channel) - 1);
       strncpy(out.chat_id, msg.chat_id, sizeof(out.chat_id) - 1);
       out.turn_gen = msg.turn_gen;
-      out.content = final_text; /* transfer ownership */
+      out.content = strdup(final_text); /* transfer copy ownership to outbound */
       ESP_LOGI(TAG, "Queue final response to %s:%s (%d bytes)", out.channel,
                out.chat_id, (int)strlen(final_text));
-      if (message_bus_push_outbound(&out) != ESP_OK) {
+      if (!out.content || message_bus_push_outbound(&out) != ESP_OK) {
         ESP_LOGW(TAG, "Outbound queue full, drop final response");
-        free(final_text);
+        free(out.content);
         voice_client_turn_finished(msg.turn_gen);
-      } else {
-        final_text = NULL;
       }
+
+      /* Save to unified session AFTER outbound queue push (zero latency impact on TTS/OLED/Telegram) */
+      esp_err_t save_user = session_append(session_id, "user", effective_user_msg);
+      char *annotated_asst = NULL;
+      if (tool_breadcrumbs[0] != '\0') {
+        size_t flen = strlen(final_text);
+        size_t blen = strlen(tool_breadcrumbs);
+        size_t total_len = flen + sizeof("\n[Tools executed: ]") + blen;
+        annotated_asst = heap_caps_malloc(total_len, MALLOC_CAP_SPIRAM);
+        if (!annotated_asst) {
+          annotated_asst = malloc(total_len);
+        }
+        if (annotated_asst) {
+          snprintf(annotated_asst, total_len, "%s\n[Tools executed: %s]",
+                   final_text, tool_breadcrumbs);
+        }
+      }
+      esp_err_t save_asst = session_append(
+          session_id, "assistant", annotated_asst ? annotated_asst : final_text);
+      free(annotated_asst);
+      if (save_user != ESP_OK || save_asst != ESP_OK) {
+        ESP_LOGW(TAG, "Session save failed for session %s (user=%s, assistant=%s)",
+                 session_id, esp_err_to_name(save_user),
+                 esp_err_to_name(save_asst));
+      } else {
+        ESP_LOGI(TAG, "Session saved (%s) for %s:%s", session_id, msg.channel, msg.chat_id);
+      }
+      free(final_text);
+      final_text = NULL;
     } else {
       /* Error or empty response fallback */
       free(final_text);
@@ -523,7 +674,8 @@ static void agent_loop_task(void *arg) {
     }
 
 
-    /* Free inbound message content */
+    /* Free inbound message content and tagged copy */
+    free(tagged_user_msg);
     free(msg.content);
     if (!turn_aborted) {
       display_status_idle();
