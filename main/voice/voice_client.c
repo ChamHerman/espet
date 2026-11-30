@@ -404,7 +404,8 @@ static void ack_play(void)
  * STT: POST raw PCM → {"text": ..., "raw_text": ..., "wake_matched": ...}
  * --------------------------------------------------------------------- */
 
-bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_result_t *out_res)
+bool voice_client_transcribe_with_mode(const int16_t *pcm, size_t samples,
+                                       const char *stt_mode, voice_stt_result_t *out_res)
 {
     if (!out_res) return false;
     memset(out_res, 0, sizeof(*out_res));
@@ -441,6 +442,9 @@ bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_
     }
     esp_http_client_set_header(client, "Authorization", "Bearer " MIMI_BACKEND_API_KEY);
     esp_http_client_set_header(client, "Content-Type", "application/octet-stream");
+    if (stt_mode && stt_mode[0] != '\0') {
+        esp_http_client_set_header(client, "X-STT-Mode", stt_mode);
+    }
     {
         char rate_hdr[12];
         snprintf(rate_hdr, sizeof(rate_hdr), "%d", TOOL_AUDIO_SAMPLE_RATE);
@@ -499,10 +503,15 @@ bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_
     return ok;
 }
 
+bool voice_client_transcribe_full(const int16_t *pcm, size_t samples, voice_stt_result_t *out_res)
+{
+    return voice_client_transcribe_with_mode(pcm, samples, "wake", out_res);
+}
+
 char *voice_client_transcribe(const int16_t *pcm, size_t samples)
 {
     voice_stt_result_t res;
-    if (!voice_client_transcribe_full(pcm, samples, &res)) {
+    if (!voice_client_transcribe_with_mode(pcm, samples, "command", &res)) {
         return NULL;
     }
     char *ret = NULL;
@@ -949,7 +958,7 @@ static void voice_run_command(void)
              (unsigned)samples, (unsigned)dur);
 
     voice_stt_result_t stt_res = {0};
-    bool ok = voice_client_transcribe_full(pcm, samples, &stt_res);
+    bool ok = voice_client_transcribe_with_mode(pcm, samples, "command", &stt_res);
     if (!ok) {
         ESP_LOGW(TAG, "transcript failed or backend unavailable");
         telegram_send_to_last_chat("⚠️ Speech recognition failed or backend unavailable.");

@@ -117,6 +117,28 @@ static void snap_process_job(snap_job_t *job)
         ESP_LOGI(TAG, "Vision response: '%s' (OLED: '%s' / '%s')",
                  reply, oled_l1, oled_l2);
         voice_client_speak_with_display(reply, oled_l1[0] ? oled_l1 : NULL, oled_l2[0] ? oled_l2 : NULL);
+
+        /* Record camera interaction in unified session after playback so follow-up
+         * corrections or questions on Telegram/Voice have full context (0 ms I/O impact). */
+        const char *session_id = session_resolve_id(MIMI_CHAN_SYSTEM, "camera");
+        if (transcript && transcript[0] != '\0') {
+            size_t ulen = strlen("[via camera+voice, STT transcript]: ") + strlen(transcript) + 1;
+            char *user_line = malloc(ulen);
+            if (user_line) {
+                snprintf(user_line, ulen, "[via camera+voice, STT transcript]: %s", transcript);
+                session_append(session_id, "user", user_line);
+                free(user_line);
+            }
+        } else {
+            session_append(session_id, "user", "[via camera snapshot]: (photo captured)");
+        }
+        size_t alen = strlen("[via camera]: ") + strlen(reply) + 1;
+        char *asst_line = malloc(alen);
+        if (asst_line) {
+            snprintf(asst_line, alen, "[via camera]: %s", reply);
+            session_append(session_id, "assistant", asst_line);
+            free(asst_line);
+        }
         free(reply);
     } else {
         ESP_LOGW(TAG, "Vision query returned no reply or failed");
