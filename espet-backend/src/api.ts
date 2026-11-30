@@ -4,7 +4,6 @@
 
 import type {
   AuthStatus,
-  AvatarState,
   ConfigBundle,
   Health,
   Job,
@@ -106,7 +105,6 @@ export const client = {
   health: () => api<Health>("/health"),
   auth: () => api<AuthStatus>("/auth/status"),
   tools: () => api<{ tools: McpTool[] }>("/api/tools"),
-  avatar: () => api<AvatarState>("/api/ui/avatar"),
   skills: (device_id?: string) =>
     api<{ skills: Skill[] }>(`/api/ui/skills${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`),
 
@@ -119,8 +117,6 @@ export const client = {
     api<ConfigBundle>(`/api/ui/memory${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { memory_md, device_id })),
   saveDevice: (d: { name: string; timezone: string; sync_interval_s: number }, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/device${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { ...d, device_id })),
-  saveAvatar: (mode: string, opts: Record<string, unknown>) =>
-    api<AvatarState>("/api/ui/avatar", json("PUT", { mode, opts })),
 
   createJob: (p: Partial<Job>, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/jobs${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("POST", { ...p, device_id })),

@@ -14,11 +14,11 @@ End-to-end guide for deploying MimiClaw to an ESP32-S3 dev board.
 - USB Type-C data cable (not charge-only)
 
 ### Software
-- **ESP-IDF v5.5+** installed and working
+- **ESP-IDF v5.5.4** installed and working
   ```bash
-  # Install: https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/get-started/
+  # Install: https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/get-started/
   # Verify:
-  idf.py --version   # should show >= 5.5
+  idf.py --version   # should show v5.5.4
   ```
 
 ### Credentials (get these first)

@@ -6,7 +6,7 @@ if [[ "${OSTYPE:-}" != "linux-gnu"* ]]; then
   exit 1
 fi
 
-IDF_VERSION="${IDF_VERSION:-v5.5.2}"
+IDF_VERSION="${IDF_VERSION:-v5.5.4}"
 ESP_ROOT="${ESP_ROOT:-$HOME/.espressif}"
 IDF_DIR="${IDF_DIR:-$ESP_ROOT/esp-idf-$IDF_VERSION}"
 

@@ -234,7 +234,6 @@ def _default_config() -> dict:
             "memory": 1,
             "device": 1,
             "jobs": 1,
-            "avatar": 1,
             "skills": 1,
         },
         "user_md": _DEFAULT_USER_MD,
@@ -247,12 +246,6 @@ def _default_config() -> dict:
         },
         "jobs": [],
         "skills": _seed_skills(),
-        # Dashboard-only: the agent avatar's dress-up state. Intentionally
-        # excluded from the device bundle (the ESP32 doesn't render it).
-        "avatar": {
-            "mode": "auto",  # "auto" = derived from settings, "custom" = user-picked
-            "opts": {},
-        },
     }
 
 
@@ -431,44 +424,6 @@ def patch_user_profile(
         _bump(cfg, "user")
         _save_unlocked(cfg, device_id)
         return True
-
-# ── Avatar (dashboard-only) ───────────────────────────────────────
-
-AVATAR_MAX_OPTS = 24
-AVATAR_VALUE_MAX_LEN = 40
-
-
-def get_avatar() -> dict:
-    cfg = get_config()
-    return {"mode": cfg["avatar"]["mode"], "opts": cfg["avatar"]["opts"],
-            "versions": cfg["versions"]}
-
-
-def update_avatar(mode: str, opts: dict) -> dict:
-    """Store the dress-up state. opts values are avataaars option names —
-    validated as short strings/hex colors only (rendered as SVG by the
-    dashboard, but kept inert server-side)."""
-    if mode not in ("auto", "custom"):
-        return get_config(), "mode must be 'auto' or 'custom'"
-
-    clean = {}
-    if isinstance(opts, dict):
-        for key, value in list(opts.items())[:AVATAR_MAX_OPTS]:
-            if not isinstance(key, str) or not key.isidentifier() or len(key) > 40:
-                continue
-            if isinstance(value, bool):
-                clean[key] = value
-            elif isinstance(value, (int, float)):
-                clean[key] = max(0, min(int(value), 100))
-            elif isinstance(value, str) and 0 < len(value) <= AVATAR_VALUE_MAX_LEN:
-                clean[key] = value
-
-    with _lock:
-        cfg = _load_unlocked()
-        cfg["avatar"] = {"mode": mode, "opts": clean}
-        _bump(cfg, "avatar")
-        _save_unlocked(cfg)
-        return cfg, None
 
 
 def update_device_settings(

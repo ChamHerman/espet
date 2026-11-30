@@ -135,13 +135,12 @@ npm install --legacy-peer-deps   # lobe-charts peer-wants @lobehub/ui ^4; 5.x is
 # install-scripts approve esbuild + @lobehub/editor (postinstall) if npm blocks them
 
 npm run build:app       # React SPA: src/ → static/vendor/app/ (also stamps cache-bust ?v in index.html)
-npm run build:vendor    # 3D robot viewer: tools/toy-entry.js → static/vendor/toy.bundle.js
-npm run build           # both
+npm run build           # alias for build:app
 ```
 
-Built assets are committed to `static/` (like `toy.bundle.js`), so the firmware
-CI never needs Node. Rebuild after any change under `src/` (dashboard) or
-`tools/toy-entry.js` (3D). `--legacy-peer-deps` is required once because
+Built assets are committed to `static/vendor/app/`, so the firmware
+CI never needs Node. Rebuild after any change under `src/` (dashboard).
+`--legacy-peer-deps` is required once because
 `@lobehub/charts` declares a `@lobehub/ui@^4` peer while the app ships 5.x.
 
 
@@ -362,7 +361,6 @@ direct station connection in ~1-3s. Legacy SoftAP captive portal has been comple
 | `GET/POST/PUT/DELETE` | `/api/ui/jobs[/{id}]` | device key | Web-managed cron jobs |
 | `GET/POST/PUT/DELETE` | `/api/ui/skills[/{id}]` | device key | Web-managed skill markdown files |
 | `GET` | `/api/skills/sync` | device key | Skill bundle the device pulls when `versions.skills` advances (enabled skills only) |
-| `GET/PUT` | `/api/ui/avatar` | device key | Agent avatar dress-up state (dashboard-only) |
 | `POST` | `/api/voice/transcribe` | device key | Raw 16 kHz mono PCM (or WAV) in → faster-whisper STT → `{"text"}` out |
 | `POST` | `/api/voice/tts` | device key | `{"text"}` in → edge-tts + ffmpeg → 16 kHz mono 16-bit WAV out |
 | `GET` | `/api/voice/last-capture-audio` | — | Most recent 16 kHz mono 16-bit WAV captured from hardware mic |
@@ -476,11 +474,8 @@ Rules implemented in `main/sync/config_sync.c`:
 `static/vendor/app/` (ESM + code-splitting — the entry is ~13 KB, lobe-editor's
 Lexical/shiki/mermaid and lobe-charts/recharts are lazy chunks). The committed
 bundle is served by FastAPI exactly as before (`GET /` → `static/index.html`,
-`/static` mount); **no backend API changes were made** — the SPA consumes the
-same `/api/config`, `/api/ui/*`, `/health`, `/auth/*`, `/api/tools` endpoints.
-The 3D RobotExpressive viewer is unchanged (`static/vendor/toy.bundle.js` global,
-wrapped by `<ToyAvatar>`). Build: `npm run build:app` (also `build:vendor` for
-the 3D toy).
+`/static` mount); the SPA consumes the `/api/config`, `/api/ui/*`, `/health`,
+`/auth/*`, `/api/tools` endpoints. Build: `npm run build:app`.
 
 **Brand + visual system (2026-09 design pass):**
 - **Monochrome system**: black + white only. Canvas `#050507` with a moving
@@ -696,10 +691,9 @@ espet/
 │   ├── auth/                  device_auth (Bearer key) · oauth_manager · token_store
 │   ├── mcp/                   client + auto-discovery registry
 │   ├── db/tokens.db           OAuth token store (SQLite)
-│   ├── package.json           front-end vendor deps (animejs, three) + esbuild
-│   ├── tools/toy-entry.js     esbuild entry → static/vendor/toy.bundle.js (3D agent)
-│   ├── static/                index.html · style.css · app.js
-│   │                          toy.bundle.js (three.js) · models/robot.glb
+│   ├── package.json           front-end SPA deps (react 19, antd 6, lobe-ui) + esbuild
+│   ├── tools/build-app.mjs    esbuild entry → static/vendor/app/ (SPA)
+│   ├── static/                index.html · stt.html · ble_prov.html · vendor/app/
 │   └── data/config.json       live config (gitignored, seeded on first run)
 ├── DESIGN.MD                  dashboard design system doc (tokens, components, layout)
 ├── docs/ARCHITECTURE.md       firmware-deep architecture
@@ -1407,3 +1401,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-11-30 — Fixed long-term RAG memory deletion UX & safety across backend, agent tools, and Memory dashboard: (1) Added `allow_agent_memory_delete` policy toggle (default `False`) in `espet-backend/config.py` and `services/gateway_settings.py`, plus transactional `delete_memories_by_ids()` and `delete_all_memories()` in `services/rag_service.py`; (2) Added `GET/PUT /api/memory/settings`, `POST /api/memory/delete-batch`, and `POST /api/memory/delete-all` enforcing exact typed confirmation phrases in `api/memory_router.py`; (3) Added `memory_list` / `clear_all` support and substring fallback in `api/custom_tools.py` + `main/agent/context_builder.c`, gating all agent RAG deletions behind `allow_agent_memory_delete` and requiring `confirm=true` for full wipes instead of failing silently via thresholded vector search; (4) Added **Allow Agent to Delete Memories** switch, multi-select checkboxes, **Delete Selected**, **Delete All**, and typed-sentence confirmation modal in `espet-backend/src/views/Memory.tsx` + `src/api.ts` + `DESIGN.MD` (files: espet-backend/config.py, espet-backend/services/gateway_settings.py, espet-backend/services/rag_service.py, espet-backend/api/memory_router.py, espet-backend/api/custom_tools.py, espet-backend/src/api.ts, espet-backend/src/views/Memory.tsx, espet-backend/tests/test_memory_system.py, espet-backend/static/vendor/app/, espet-backend/static/index.html, main/agent/context_builder.c, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-30 — Fixed `Failed to create snap_process_task` internal-SRAM exhaustion on camera button press: converted `snap_process_task` in `main/mimi.c` into a persistent static worker (`snap_worker_task` + `s_snap_queue`, 16 KB stack in PSRAM via `xTaskCreateStatic`, pre-started in `app_main()` before Wi-Fi/services fragment DRAM) so button releases enqueue jobs without allocating internal SRAM; trimmed `button_task` stack in `main/tools/button_handler.c` from 16 KB to 6 KB (with `pdPASS` check) freeing 10 KB of internal SRAM (files: main/mimi.c, main/tools/button_handler.c, AGENTS.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-30 — Engineered cross-channel unified session context & STT repair with zero outbound I/O delay: (1) Unified interactive owner session (`MIMI_UNIFIED_SESSION_ID = "main"` / `/spiffs/sessions/tg_main.jsonl`) with FreeRTOS mutex locking in `main/memory/session_mgr.{h,c}` across Voice, Camera+Voice, Telegram, Web Chat, WebSocket, and CLI (keeping `cron`/`heartbeat` isolated); (2) Tagged user messages with origin prefixes (`[via voice, STT transcript]`, `[via telegram]`, `[via web_chat]`), recorded compact `[Tools executed: ...]` breadcrumbs inside `main/agent/agent_loop.c` **after** pushing outbound OLED/TTS/Telegram replies, appended Camera+Voice Q&A turns post-playback in `main/mimi.c`, resolved Telegram target `chat_id` for voice-created `cron_add` jobs, and added STT correction rules in `main/agent/context_builder.c`; (3) Added `X-STT-Mode: command` (`voice_client_transcribe_with_mode()`) in `main/voice/voice_client.{h,c}` + 60s-cached entity hint `initial_prompt` (excluding wake words) in `espet-backend/api/voice_router.py`, plus origin-prefix stripping, correction-clue RAG reformulation, and conditional `list_recent_actions()` injection in `espet-backend/api/cloud_router.py` (`espet-backend/tests/test_context_engineering.py`) (files: main/memory/session_mgr.h, main/memory/session_mgr.c, main/agent/agent_loop.c, main/agent/context_builder.c, main/mimi.c, main/voice/voice_client.h, main/voice/voice_client.c, espet-backend/api/voice_router.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-11-30 — Cleaned up README, MIT LICENSE, ESP-IDF `v5.5.4` pinning, and deleted retired 3D avatar & contributing files: deleted `espet-backend/tools/toy-entry.js`, `espet-backend/static/vendor/toy.bundle.js`, `espet-backend/static/vendor/models/robot.glb`, `espet-backend/src/components/ToyAvatar.tsx`, `espet-backend/src/views/Agent.tsx`, `espet-backend/src/views/avatar.ts`, and `CONTRIBUTING.md`; removed `/api/ui/avatar` endpoints and `config_store` avatar helpers (`get_avatar`/`update_avatar`), removed `three`/`build:vendor` from `espet-backend/package.json` and `AvatarState` from `src/{types.ts,api.ts}` and rebuilt `static/vendor/app/`; updated `README.md` (removed `Role & Focus`, FYP wording, contributing link, and 3D references; linked `@jeffwgg`), updated `LICENSE` to `ChamHerman`, and pinned ESP-IDF to `v5.5.4` across `README.md`, `AGENTS.md`, `.github/workflows/{build,release}.yml`, `scripts/*.sh`, and `skills/deploy/SKILL.md` (files: README.md, LICENSE, AGENTS.md, CONTRIBUTING.md, .github/workflows/build.yml, .github/workflows/release.yml, scripts/*.sh, skills/deploy/SKILL.md, espet-backend/package.json, espet-backend/README.md, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/src/{types.ts,api.ts}, espet-backend/static/index.html, espet-backend/static/vendor/**, .agent/SYSTEM_OVERVIEW.md).
