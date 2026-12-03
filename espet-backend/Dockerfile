@@ -11,11 +11,15 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# System dependencies for voice pipeline (ffmpeg, PyAV) & healthchecks
+# System dependencies for voice pipeline (ffmpeg, PyAV), MediaPipe/OpenCV (libgl1/libgles2/libegl1/libglib2.0-0) & healthchecks
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ffmpeg \
     curl \
+    libgl1 \
+    libglib2.0-0 \
+    libgles2 \
+    libegl1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies first (cached across code-only commits)
@@ -27,7 +31,7 @@ RUN pip install --upgrade pip && \
 COPY . .
 
 # Ensure persistent mount points exist
-RUN mkdir -p /app/data /app/db /app/static /root/.cache/huggingface /root/.cache/fastembed
+RUN mkdir -p /app/data /app/db /app/static /root/.cache/huggingface /root/.cache/fastembed /root/.insightface
 
 EXPOSE 8000
 
