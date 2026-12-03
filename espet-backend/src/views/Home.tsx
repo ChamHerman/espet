@@ -8,6 +8,7 @@ import { createStyles } from "antd-style";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { client } from "../api";
 import { Icon, type IconName } from "../components/Icon";
+import { OwnerFaceProfile } from "../components/OwnerFaceProfile";
 import { humanInterval, useApp } from "../store";
 import { Badge, Card, KV, useLayout } from "../ui";
 
@@ -79,7 +80,7 @@ const useS = createStyles(({ css }) => ({
 }));
 
 export function HomeView({ section }: { section?: string }) {
-  const { config, health, auth, refreshHealth, refreshAuth, toast, patchConfig } =
+  const { config, health, auth, refreshHealth, refreshAuth, toast, selectedDeviceId } =
     useApp();
   const { styles } = useLayout();
   const { styles: s } = useS();
@@ -141,6 +142,7 @@ export function HomeView({ section }: { section?: string }) {
   }, [toast, refreshHealth, refreshAuth]);
 
   const dev = config?.device;
+  const deviceId = selectedDeviceId || "espet_s3_01";
   const jobs = config?.jobs ?? [];
   const recurring = jobs.filter((j) => j.kind === "every").length;
   const checklist = useMemo(() => {
@@ -213,6 +215,8 @@ export function HomeView({ section }: { section?: string }) {
           steps, or explore the menus above.
         </div>
       </Card>
+
+      <OwnerFaceProfile key={deviceId} deviceId={deviceId} />
 
       <div className={`${styles.grid} ${styles.cols3}`}>
         <Card>
