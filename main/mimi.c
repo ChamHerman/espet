@@ -552,9 +552,9 @@ void app_main(void)
         return;
     }
 
-    /* Check if runtime connection loss requested immediate BLE onboarding */
+    /* Check if BLE onboarding was explicitly requested (e.g. via forget_wifi) */
     if (wifi_manager_is_ble_prov_requested()) {
-        ESP_LOGW(TAG, "Wi-Fi connection lost at runtime. Entering BLE onboarding mode...");
+        ESP_LOGW(TAG, "BLE onboarding requested; entering BLE provisioning mode...");
         display_status_set("WiFi Setup (BLE)", "PROV_ESPET");
         wifi_onboard_ble_start(false);
         return;
