@@ -481,7 +481,10 @@ def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | No
         if job["kind"] == "every":
             job["interval_s"] = int(payload["interval_s"])
         else:
-            job["at_epoch"] = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
+            if payload.get("at_epoch"):
+                job["at_epoch"] = int(payload["at_epoch"])
+            else:
+                job["at_epoch"] = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
 
         if len(cfg["jobs"]) >= JOB_MAX_COUNT:
             return cfg, f"Job limit reached ({JOB_MAX_COUNT}). Delete a job first."
@@ -516,14 +519,20 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
             job["delete_after_run"] = bool(payload["delete_after_run"])
         if "kind" in payload and payload["kind"]:
             job["kind"] = payload["kind"]
-            job.pop("interval_s", None)
-            job.pop("at_epoch", None)
+            if job["kind"] == "every":
+                job.pop("at_epoch", None)
+            else:
+                job.pop("interval_s", None)
         if job["kind"] == "every" and payload.get("interval_s"):
             job["interval_s"] = int(payload["interval_s"])
             job.pop("at_epoch", None)
-        if job["kind"] == "at" and payload.get("at_local"):
-            job["at_epoch"] = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
-            job.pop("interval_s", None)
+        if job["kind"] == "at":
+            if payload.get("at_epoch"):
+                job["at_epoch"] = int(payload["at_epoch"])
+                job.pop("interval_s", None)
+            elif payload.get("at_local"):
+                job["at_epoch"] = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
+                job.pop("interval_s", None)
 
         _bump(cfg, "jobs")
         _save_unlocked(cfg, device_id)
@@ -580,18 +589,24 @@ def apply_device_report(
                         "at_epoch",
                         "delete_after_run",
                     ):
-                        if k in dev_job and dev_job[k] != cur.get(k):
-                            cur[k] = dev_job[k]
-                            jobs_changed = True
+                        if k in dev_job:
+                            val = dev_job[k]
+                            if k == "channel" and val not in _VALID_CHANNELS:
+                                val = "system"
+                            if val != cur.get(k):
+                                cur[k] = val
+                                jobs_changed = True
                 else:
+                    raw_chan = dev_job.get("channel", "system")
+                    safe_chan = raw_chan if raw_chan in _VALID_CHANNELS else "system"
                     new_j = {
                         "id": jid,
                         "name": str(dev_job.get("name") or "job")[:JOB_MAX_NAME],
                         "enabled": bool(dev_job.get("enabled", True)),
                         "kind": dev_job.get("kind", "every"),
                         "message": str(dev_job.get("message") or "")[:JOB_MAX_MESSAGE],
-                        "channel": dev_job.get("channel", "system"),
-                        "chat_id": dev_job.get("chat_id", "cron"),
+                        "channel": safe_chan,
+                        "chat_id": "cron" if safe_chan == "system" else (dev_job.get("chat_id") or "cron"),
                         "delete_after_run": bool(dev_job.get("delete_after_run", False)),
                         "created_at": datetime.now(timezone.utc).isoformat(),
                     }
@@ -789,16 +804,31 @@ def _validate_job_payload(payload: dict, require_all: bool = True) -> str | None
         if _job_out_of_range(int(interval), 60, 30 * 86400):
             return "interval_s must be between 60s and 30 days"
     elif kind == "at":
-        if not payload.get("at_local"):
-            return "at_local (ISO datetime) is required for one-shot jobs"
+        has_epoch = payload.get("at_epoch") is not None and int(payload.get("at_epoch") or 0) > 0
+        at_local = payload.get("at_local")
+        if not has_epoch and not at_local:
+            return "at_local (ISO datetime) or at_epoch is required for one-shot jobs"
+        if not has_epoch and at_local:
+            try:
+                raw = str(at_local).strip()
+                if raw.endswith("Z"):
+                    raw = raw[:-1] + "+00:00"
+                datetime.fromisoformat(raw)
+            except ValueError:
+                return f"Invalid at_local datetime: {at_local}"
 
     return None
 
 
 def local_to_epoch(at_local: str, timezone_iana: str) -> int:
-    """Convert a naive local ISO datetime (user's wall clock) to unix epoch."""
-    tz = ZoneInfo(timezone_iana)
-    dt = datetime.fromisoformat(at_local).replace(tzinfo=tz)
+    """Convert a local ISO datetime (or tz-aware ISO string) to unix epoch."""
+    raw = str(at_local).strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        tz = ZoneInfo(timezone_iana)
+        dt = dt.replace(tzinfo=tz)
     return int(dt.timestamp())
 
 

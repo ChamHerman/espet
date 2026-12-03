@@ -41,12 +41,38 @@ esp_err_t cron_service_start(void);
  */
 void cron_service_stop(void);
 
+typedef struct {
+    bool has_name;
+    char name[32];
+    bool has_enabled;
+    bool enabled;
+    bool has_kind;
+    cron_kind_t kind;
+    bool has_interval_s;
+    uint32_t interval_s;
+    bool has_at_epoch;
+    int64_t at_epoch;
+    bool has_message;
+    char message[256];
+    bool has_channel;
+    char channel[16];
+    bool has_chat_id;
+    char chat_id[96];
+    bool has_delete_after;
+    bool delete_after_run;
+} cron_job_patch_t;
+
 /**
  * Add a new cron job.
  * @param job  Pointer to job struct (id will be generated)
  * @return ESP_OK on success, ESP_ERR_NO_MEM if max jobs reached
  */
 esp_err_t cron_add_job(cron_job_t *job);
+
+/**
+ * Update an existing cron job by ID.
+ */
+esp_err_t cron_update_job(const char *job_id, const cron_job_patch_t *patch);
 
 /**
  * Remove a cron job by ID.

@@ -259,12 +259,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
 /* ── shared formatting helpers (ported from legacy app.js) ─────── */
 export function humanInterval(s: number): string {
-  if (s % 604800 === 0 && s >= 604800)
+  if (s > 0 && s % 604800 === 0 && s >= 604800)
     return `${s / 604800} week${s > 604800 ? "s" : ""}`;
-  if (s % 86400 === 0 && s >= 86400)
+  if (s > 0 && s % 86400 === 0 && s >= 86400)
     return `${s / 86400} day${s > 86400 ? "s" : ""}`;
-  if (s % 3600 === 0) return `${s / 3600} hour${s >= 7200 ? "s" : ""}`;
-  return `${Math.round(s / 60)} min`;
+  if (s > 0 && s % 3600 === 0) return `${s / 3600} hour${s >= 7200 ? "s" : ""}`;
+  if (s > 0 && s % 60 === 0) return `${s / 60} min`;
+  return `${s}s`;
 }
 
 export function humanBytes(n: number): string {
