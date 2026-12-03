@@ -36,7 +36,7 @@ esp_err_t llm_set_model(const char *model);
 
 typedef struct {
     char id[64];        /* "toolu_xxx" */
-    char name[32];      /* "web_search" */
+    char name[128];     /* tool / MCP provider__tool name */
     char *input;        /* heap-allocated JSON string */
     size_t input_len;
 } llm_tool_call_t;

@@ -33,6 +33,9 @@ class Settings(BaseSettings):
         "https://www.googleapis.com/auth/drive.file",
     ]
 
+    # Optional HTTPS callback for Lucidchart when the dashboard is accessed remotely.
+    lucid_mcp_redirect_uri: str = ""
+
     # --- Google MCP Server Endpoints (Official) ---
     gmail_mcp_url: str = "https://gmailmcp.googleapis.com/mcp/v1"
     calendar_mcp_url: str = "https://calendarmcp.googleapis.com/mcp/v1"

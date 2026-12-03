@@ -25,6 +25,8 @@ from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
 from auth.device_auth import verify_device_key
 from config import settings
+from mcp.agent_tools import expand_tool_documentation
+from mcp.integrations import integrations
 from services.device_registry import DeviceRegistry
 from services.gateway_settings import gateway_settings
 from services.telegram_gateway import TelegramGateway, get_gateway, set_gateway
@@ -622,7 +624,147 @@ def _run_rag_and_action_lookup(device_id: str, search_query: str, include_recent
     return rag_res, recent_actions
 
 
-async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01") -> None:
+_OPENAI_FN_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_MAX_INJECTED_MCP_TOOLS = 15
+_MAX_INJECTED_MCP_BYTES = 28 * 1024
+_MAX_INJECTED_DESC_CHARS = 3500
+
+_MULTILINGUAL_HINTS = (
+    (("画", "图", "流程", "架构"), ("diagram", "chart", "draw", "mermaid", "specification", "lucid")),
+    (("仓库", "代码", "提交", "分支", "问题"), ("repo", "repository", "commit", "branch", "issue", "pull", "github")),
+    (("搜索", "查找", "查看", "列表"), ("search", "find", "list", "get", "read")),
+)
+
+_LUCID_ENTRY_HINTS = {
+    "lucid_create_diagram_from_mermaid": "Import existing Mermaid into a new diagram",
+    "lucid_create_diagram_from_specification": "Create a new diagram from structured content",
+    "lucid_get_script_catalog": "Discover editing APIs for an existing document",
+}
+
+
+def _extract_mcp_query_tokens(query: str) -> list[str]:
+    lowered = (query or "").casefold()
+    tokens = [w for w in re.findall(r"[a-z0-9]+", lowered) if len(w) >= 2]
+    for zh_terms, en_terms in _MULTILINGUAL_HINTS:
+        if any(term in lowered for term in zh_terms):
+            tokens.extend(en_terms)
+    return list(dict.fromkeys(tokens))
+
+
+def _build_openai_tool_entry(qualified_name: str, provider_id: str, raw_name: str, tool: dict) -> dict:
+    desc = (tool.get("description") or "").strip()
+    if provider_id == "lucid" and raw_name in _LUCID_ENTRY_HINTS and not desc:
+        desc = _LUCID_ENTRY_HINTS[raw_name]
+    if len(desc) > _MAX_INJECTED_DESC_CHARS:
+        desc = desc[: _MAX_INJECTED_DESC_CHARS - 3].rstrip() + "..."
+    schema = tool.get("inputSchema")
+    if not isinstance(schema, dict):
+        schema = {"type": "object", "properties": {}}
+    return {
+        "type": "function",
+        "function": {
+            "name": qualified_name,
+            "description": desc or f"MCP tool {qualified_name}",
+            "parameters": schema,
+        },
+    }
+
+
+def _add_connected_mcp_capabilities(body: dict, query: str) -> None:
+    tools_list = body.get("tools")
+    if not isinstance(tools_list, list):
+        return
+    offered = {
+        tool.get("function", {}).get("name")
+        for tool in tools_list
+        if isinstance(tool, dict)
+    }
+    if not {"mcp_get_tool", "mcp_use_tool"}.issubset(offered):
+        return
+    connected = [p for p in integrations.providers.values() if p.session and p.tools]
+    if not connected:
+        return
+
+    query_lower = (query or "").casefold()
+    query_tokens = _extract_mcp_query_tokens(query)
+    scored_candidates: list[tuple[tuple[int, int, int, str], str, str, str, dict]] = []
+
+    for provider in connected:
+        provider_hit = int(
+            provider.name.casefold() in query_lower
+            or provider.label.casefold() in query_lower
+            or (provider.name == "lucid" and "lucid" in query_lower)
+        )
+        for raw_name, tmeta in provider.tools.items():
+            qualified_name = f"{provider.name}__{raw_name}"
+            if qualified_name in offered or not _OPENAI_FN_NAME_RE.fullmatch(qualified_name):
+                continue
+            name_hay = raw_name.casefold().replace("_", " ").replace("-", " ")
+            desc_hay = (tmeta.get("description") or "").casefold().replace("_", " ").replace("-", " ")
+            name_hits = sum(tok in name_hay for tok in query_tokens)
+            desc_hits = sum(tok in desc_hay for tok in query_tokens)
+            priority = 2 if (provider.name == "lucid" and raw_name in _LUCID_ENTRY_HINTS) else 0
+            score = (
+                provider_hit * 5 + name_hits * 3 + desc_hits + priority,
+                provider_hit,
+                priority + name_hits,
+                qualified_name,
+            )
+            scored_candidates.append((score, qualified_name, provider.name, raw_name, tmeta))
+
+    scored_candidates.sort(key=lambda item: item[0], reverse=True)
+
+    injected_names: list[str] = []
+    injected_bytes = 0
+    for _, qualified_name, provider_id, raw_name, tmeta in scored_candidates:
+        if len(injected_names) >= _MAX_INJECTED_MCP_TOOLS:
+            break
+        entry = _build_openai_tool_entry(qualified_name, provider_id, raw_name, tmeta)
+        entry_size = len(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
+        if injected_names and injected_bytes + entry_size > _MAX_INJECTED_MCP_BYTES:
+            continue
+        tools_list.append(entry)
+        offered.add(qualified_name)
+        injected_names.append(qualified_name)
+        injected_bytes += entry_size
+
+    server_summaries = [
+        f"{p.label} (server='{p.name}', {len(p.tools)} tools)"
+        for p in connected
+    ]
+    lines = [
+        "## Connected MCP Integrations (Dynamic Direct Tools)",
+        "Connected servers: " + ", ".join(server_summaries) + ".",
+    ]
+    if injected_names:
+        lines.append(
+            "Directly callable MCP tools attached to your tool list right now: "
+            + ", ".join(injected_names)
+        )
+        lines.append(
+            "- Call these attached `server__tool` functions DIRECTLY using their schema parameters — "
+            "do NOT call `mcp_find_tools` or `mcp_get_tool` for tools already in your tool list."
+        )
+    lines.append(
+        "- Only use `mcp_find_tools` / `mcp_get_tool` / `mcp_use_tool` if you need an unlisted tool from a large integration, "
+        "and use `mcp_read_result` only if a call returns `status='pending'` or a paginated `result_id`."
+    )
+    lines.append(
+        "- Always rely on the actual tool result for links, values, or errors; earlier replies about tool availability may be stale."
+    )
+
+    guidance = "\n".join(lines)
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return
+    if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
+        messages[0]["content"] += "\n\n" + guidance
+    else:
+        messages.insert(0, {"role": "system", "content": guidance})
+
+
+async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",
+                     *, compact: bool = False) -> None:
     cfg = gateway_settings.llm_config()
 
     async def _reply(ok: bool, status: int, body_text: str) -> None:
@@ -656,6 +798,8 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         messages = body.get("messages")
         if isinstance(messages, list) and messages:
             user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
+            expand_tool_documentation(messages, device_id)
+            _add_connected_mcp_capabilities(body, user_query)
             if user_query:
                 try:
                     rag_res, recent_actions = await asyncio.to_thread(

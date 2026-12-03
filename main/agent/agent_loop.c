@@ -284,8 +284,8 @@ static cJSON *build_tool_results(const llm_response_t *resp,
 
     /* Execute tool */
     tool_output[0] = '\0';
-    tool_registry_execute(call->name, tool_input, tool_output,
-                          tool_output_size);
+    esp_err_t tool_err = tool_registry_execute(call->name, tool_input, tool_output,
+                                               tool_output_size);
     append_tool_breadcrumb(tool_breadcrumbs, breadcrumb_size, call->name,
                            tool_input, tool_output);
     free(patched_input);
@@ -298,6 +298,9 @@ static cJSON *build_tool_results(const llm_response_t *resp,
     cJSON_AddStringToObject(result_block, "type", "tool_result");
     cJSON_AddStringToObject(result_block, "tool_use_id", call->id);
     cJSON_AddStringToObject(result_block, "content", tool_output);
+    if (tool_err != ESP_OK) {
+      cJSON_AddBoolToObject(result_block, "is_error", true);
+    }
     cJSON_AddItemToArray(content, result_block);
   }
 
@@ -583,6 +586,35 @@ static void agent_loop_task(void *arg) {
         break;
       }
       iteration++;
+    }
+
+    /* Graceful synthesis pass if the ReAct loop exhausted max tool iterations */
+    if (!turn_aborted && !final_text && iteration >= MIMI_AGENT_MAX_TOOL_ITER &&
+        err == ESP_OK && !voice_client_is_turn_aborted(msg.turn_gen)) {
+      ESP_LOGW(TAG, "Reached max tool iterations (%d); requesting final summary without tools",
+               MIMI_AGENT_MAX_TOOL_ITER);
+      cJSON *summary_msg = cJSON_CreateObject();
+      cJSON_AddStringToObject(summary_msg, "role", "user");
+      cJSON_AddStringToObject(
+          summary_msg, "content",
+          "Tool call limit reached. Summarize what you accomplished or explain the exact error concisely based on the tool results above.");
+      cJSON_AddItemToArray(messages, summary_msg);
+
+      llm_response_t final_resp;
+      esp_err_t sum_err = llm_chat_tools(system_prompt, messages, NULL, &final_resp);
+      if (voice_client_is_turn_aborted(msg.turn_gen)) {
+        if (sum_err == ESP_OK) {
+          llm_response_free(&final_resp);
+        }
+        turn_aborted = true;
+      } else if (sum_err == ESP_OK) {
+        if (final_resp.text && final_resp.text_len > 0) {
+          final_text = strdup(final_resp.text);
+        }
+        llm_response_free(&final_resp);
+      } else {
+        ESP_LOGE(TAG, "Final summary LLM call failed: %s", esp_err_to_name(sum_err));
+      }
     }
 
     cJSON_Delete(messages);

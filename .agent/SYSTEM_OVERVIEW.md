@@ -36,7 +36,7 @@
 │                  ▼                                                 │
 │        ┌──────────────────┐      ┌──────────────────────────┐      │
 │        │   Message Bus    │─────▶│  AGENT LOOP (Core 1)     │      │
-│        │  (FreeRTOS q)    │      │  ReAct, max 10 iters     │      │
+│        │  (FreeRTOS q)    │      │  ReAct, max 16 iters     │      │
 │        └──────────────────┘      │                          │      │
 │                                  │  1. Build context        │      │
 │  ┌──────────── DAEMONS ───────┐  │     (SOUL+USER+MEMORY+   │      │
@@ -208,9 +208,9 @@ outbound dispatch task → agent_loop_start → backend_discovery_start (last)
    immediately without blocking on Telegram network roundtrips. Each tool_use goes to the **tool registry**:
    - tool exists locally → executed on-chip (`tool_gpio`, `tool_audio`,
      `tool_camera` (`take_photo`), `get_device_status`, `restart_device`, `tool_files`, `tool_cron`, `tool_get_time`, `tool_web_search`)
-   - otherwise → `POST /api/mcp/execute` to the backend (`tool_registry.c`)
-4. **Loop**: the tool result is fed back as a new LLM message. Max 10 iterations /
-   4 tool calls per request. Safety: GPIO writes go through `gpio_policy.c`.
+   - otherwise → `POST /api/mcp/execute` to the backend (`tool_registry.c`). The firmware receives the HTTP response in a 16 KiB PSRAM buffer. It reports oversized or malformed responses and results that exceed the caller's output buffer. The agent's tool output buffer is 8 KiB.
+4. **Loop**: the tool result is fed back as a new LLM message. Max 16 iterations /
+   4 tool calls per request, with a final tool-free summary pass if max iterations are reached. Safety: GPIO writes go through `gpio_policy.c`.
 
 ### 3.3 Memory system (`memory/` & `espet-backend/services/`)
 
@@ -358,6 +358,47 @@ verified LAN discovery until the backend returns, pausing 10 seconds between fai
 | **Config source of truth** | `config_store.py` + `data/config.json` — everything the web dashboard edits (see §5) |
 | **Dashboard host** | Serves the control center UI at `/` (`api/ui_router.py` + `static/`) |
 
+**MCP Marketplace.** System → MCP Marketplace → Browse features GitHub and Lucidchart. GitHub connects to its
+hosted all-tools endpoint using a personal access token. Lucidchart connects to its
+standard MCP endpoint using OAuth with PKCE. The backend saves
+encrypted credentials under `db/mcp-integrations/` (beside the configured
+token database), restores connections at startup, and publishes the
+provider’s full paginated tool catalog as `GET /api/tools?catalog=true`.
+Dashboard controls are at `/api/integrations`; the Lucid callback is
+`/auth/mcp/lucid/callback`. Use the Dashboard over localhost for Lucid OAuth
+or set `LUCID_MCP_REDIRECT_URI` to its HTTPS callback.
+
+Add custom MCP accepts a name, a public HTTPS Streamable HTTP endpoint on
+port 443, and an optional bearer token. FastAPI discovers tools before
+saving the encrypted connection. It validates and pins the public DNS
+address while retaining the endpoint’s TLS hostname, and rejects HTTP
+redirects. Installed services can refresh tool lists or disconnect. Tools
+from custom services use stable provider-qualified IDs and join the same
+live tool catalog queried by the Agent. Custom services that require OAuth
+need a provider integration.
+
+The Marketplace Explore button opens a modal and fetches the latest active
+entries from the official MCP Registry through FastAPI. Server-name search and cursor pagination run on
+the registry. The backend caches successful pages for five minutes and can
+serve a cached page during a registry outage. Explore labels local packages
+and unsupported connections and prefills Add with compatible public HTTPS
+Streamable HTTP endpoints. ESPET installs an entry only after the user
+submits the form and MCP tool discovery succeeds.
+
+The device’s `GET /api/tools` response includes four stable MCP tools for
+search, schema, execution, and large-result pagination. The Agent can use
+the live backend catalog without reloading a complete copy or rebooting
+after a provider changes. All discovered managed tools are available under
+provider-qualified IDs. Search ranks tool-name matches ahead of matches in
+descriptions. When no tool matches every keyword, search returns ranked partial matches and a shorter-query hint. Lucid Mermaid and structured diagram creation can run for 90 seconds. The device receives a result ID when creation takes over six seconds and can poll mcp_read_result without resubmitting the write. The cloud relay expands cached first pages of tool schemas and Lucid MCP reference documents for the requesting device, up to 96 KiB per current turn. Larger documents retain device pagination. The cloud LLM relay supplies currently discovered Lucid drawing tool IDs for explicit Lucid requests when the device offers MCP inspection and execution. Browsing Lucid without keywords puts the diagram creators and script catalog on the first page. The discovery tool guides the agent to Lucidchart's Mermaid and
+structured diagram creators, or its script catalog for existing documents.
+Providers enforce account permissions and the
+backend rejects calls after disconnect. Large results are paged from a
+short-lived, device-scoped cache; the tool is executed once. Built-in Google
+tools still use their direct REST clients. The Dashboard Tools catalog previews up to three
+lines of each description in equal-height cards and opens full descriptions
+through Read more.
+
 ### 4.2 API surface
 
 | Method | Endpoint | Auth | Purpose |
@@ -365,7 +406,11 @@ verified LAN discovery until the backend returns, pausing 10 seconds between fai
 | `GET` | `/` | — | Web dashboard |
 | `GET` | `/health` | — | Status + connected MCP servers/tool counts |
 | `GET` | `/auth/google` · `/auth/status` | — | OAuth login + link state (status also reports `token_valid` + `token_updated_at`) |
-| `GET` | `/api/tools` | device key | Full tool schema list (feeds the agent's system prompt) |
+| `GET` | `/api/tools` · `/api/tools?catalog=true` | device key | Device tool schema list or complete managed MCP catalog |
+| `GET/POST/DELETE` | `/api/integrations` | device key | List, add, refresh, or disconnect managed MCP services |
+| `POST` | `/api/integrations/custom/connect` | device key | Discover tools and save a public Streamable HTTP connection |
+| `GET` | `/api/integrations/registry` | device key | Search and page through public MCP Registry entries |
+| `GET` | `/auth/mcp/lucid/callback` | OAuth state | Complete Lucidchart authorization and return to the Dashboard |
 | `POST` | `/api/mcp/execute` | device key | Execute any remote tool |
 | `POST` | `/api/mcp/reconnect` | device key | Re-run MCP discovery with the current token (after Google re-auth) |
 | `GET` | `/api/config` | device key | **Config bundle the device pulls** |
@@ -1440,6 +1485,8 @@ Append-only session log. Newest first. One line per change:
 - 2026-11-30 — Fixed `Failed to create snap_process_task` internal-SRAM exhaustion on camera button press: converted `snap_process_task` in `main/mimi.c` into a persistent static worker (`snap_worker_task` + `s_snap_queue`, 16 KB stack in PSRAM via `xTaskCreateStatic`, pre-started in `app_main()` before Wi-Fi/services fragment DRAM) so button releases enqueue jobs without allocating internal SRAM; trimmed `button_task` stack in `main/tools/button_handler.c` from 16 KB to 6 KB (with `pdPASS` check) freeing 10 KB of internal SRAM (files: main/mimi.c, main/tools/button_handler.c, AGENTS.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-30 — Engineered cross-channel unified session context & STT repair with zero outbound I/O delay: (1) Unified interactive owner session (`MIMI_UNIFIED_SESSION_ID = "main"` / `/spiffs/sessions/tg_main.jsonl`) with FreeRTOS mutex locking in `main/memory/session_mgr.{h,c}` across Voice, Camera+Voice, Telegram, Web Chat, WebSocket, and CLI (keeping `cron`/`heartbeat` isolated); (2) Tagged user messages with origin prefixes (`[via voice, STT transcript]`, `[via telegram]`, `[via web_chat]`), recorded compact `[Tools executed: ...]` breadcrumbs inside `main/agent/agent_loop.c` **after** pushing outbound OLED/TTS/Telegram replies, appended Camera+Voice Q&A turns post-playback in `main/mimi.c`, resolved Telegram target `chat_id` for voice-created `cron_add` jobs, and added STT correction rules in `main/agent/context_builder.c`; (3) Added `X-STT-Mode: command` (`voice_client_transcribe_with_mode()`) in `main/voice/voice_client.{h,c}` + 60s-cached entity hint `initial_prompt` (excluding wake words) in `espet-backend/api/voice_router.py`, plus origin-prefix stripping, correction-clue RAG reformulation, and conditional `list_recent_actions()` injection in `espet-backend/api/cloud_router.py` (`espet-backend/tests/test_context_engineering.py`) (files: main/memory/session_mgr.h, main/memory/session_mgr.c, main/agent/agent_loop.c, main/agent/context_builder.c, main/mimi.c, main/voice/voice_client.h, main/voice/voice_client.c, espet-backend/api/voice_router.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-30 — Cleaned up README, MIT LICENSE, ESP-IDF `v5.5.4` pinning, and deleted retired 3D avatar & contributing files: deleted `espet-backend/tools/toy-entry.js`, `espet-backend/static/vendor/toy.bundle.js`, `espet-backend/static/vendor/models/robot.glb`, `espet-backend/src/components/ToyAvatar.tsx`, `espet-backend/src/views/Agent.tsx`, `espet-backend/src/views/avatar.ts`, and `CONTRIBUTING.md`; removed `/api/ui/avatar` endpoints and `config_store` avatar helpers (`get_avatar`/`update_avatar`), removed `three`/`build:vendor` from `espet-backend/package.json` and `AvatarState` from `src/{types.ts,api.ts}` and rebuilt `static/vendor/app/`; updated `README.md` (removed `Role & Focus`, FYP wording, contributing link, and 3D references; linked `@jeffwgg`), updated `LICENSE` to `ChamHerman`, and pinned ESP-IDF to `v5.5.4` across `README.md`, `AGENTS.md`, `.github/workflows/{build,release}.yml`, `scripts/*.sh`, and `skills/deploy/SKILL.md` (files: README.md, LICENSE, AGENTS.md, CONTRIBUTING.md, .github/workflows/build.yml, .github/workflows/release.yml, scripts/*.sh, skills/deploy/SKILL.md, espet-backend/package.json, espet-backend/README.md, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/src/{types.ts,api.ts}, espet-backend/static/index.html, espet-backend/static/vendor/**, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Increased the firmware's remote tool response buffer from 4 KiB to 16 KiB in PSRAM and added explicit errors for oversized HTTP responses, malformed execution responses, and results that exceed the caller's output buffer (files: main/tools/tool_registry.c, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Added GitHub and Lucidchart MCP connections, live access to all discovered read/write tools, and bounded tools for catalog discovery and result paging (files: espet-backend/mcp/, espet-backend/api/, espet-backend/src/, main/agent/agent_loop.c, main/tools/tool_registry.c, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Made a blank Backend URL in BLE setup clear the saved URL so ESPET can discover the backend over mDNS after joining Wi-Fi (files: docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Split the BLE provisioning form into Wi-Fi and Backend sections with a shared Save & Connect action (files: docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Added Start BLE over USB and temporary backend-only provisioning so users can save or clear the backend URL while retaining Wi-Fi credentials (files: main/onboard/wifi_onboard_ble.c, main/onboard/wifi_onboard_ble.h, main/cli/serial_cli.c, main/mimi.c, main/CMakeLists.txt, main/sync/backend_discovery.c, main/sync/backend_discovery.h, docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
@@ -1447,7 +1494,15 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-01 — Kept the saved backend URL when Wi-Fi provisioning is submitted with a blank URL. Backend-only setup still uses blank to select automatic discovery (files: docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Added verified LAN backend fallback before automatic BLE recovery. LAN fallback is temporary and only an explicit save or clear changes the manual URL (files: main/sync/backend_discovery.c, main/sync/backend_discovery.h, main/sync/config_sync.c, docs/WIFI_BLE_PROVISIONING.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Removed startup retry waits before backend-only BLE recovery. ESPET now opens recovery as soon as the current URL check and one LAN discovery pass fail (files: main/mimi.c, main/sync/backend_discovery.c, main/sync/backend_discovery.h, main/sync/config_sync.c, docs/WIFI_BLE_PROVISIONING.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Ranked MCP searches by tool-name relevance and added Lucidchart discovery guidance for creating populated diagrams and finding existing-document editing tools (files: espet-backend/mcp/agent_tools.py, espet-backend/tests/test_mcp_integrations.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Recovered from overly specific MCP searches with partial matches and Lucid diagram discovery hints (files: espet-backend/mcp/agent_tools.py, espet-backend/tests/test_mcp_integrations.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Prioritized diagram creation and script discovery on keyword-free Lucid catalog requests (files: espet-backend/mcp/agent_tools.py, espet-backend/tests/test_mcp_integrations.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Supplied live Lucid drawing capabilities in the cloud relay before the model decides whether to call tools (files: espet-backend/api/cloud_router.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Added device-scoped polling for slow Lucid diagram creation (files: espet-backend/mcp/agent_tools.py, espet-backend/mcp/integrations.py, espet-backend/mcp/streamable.py, espet-backend/api/mcp_router.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Retried verified LAN backend discovery during runtime unavailability, including when a failed manual URL remains saved after the startup recovery window (files: main/sync/config_sync.c, docs/WIFI_BLE_PROVISIONING.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Fixed the backend recovery reboot loop by retaining the BLE request and one-session limit across software resets. Intentional Wi-Fi shutdown no longer reports a connection failure (files: main/onboard/wifi_onboard_ble.c, main/mimi.c, main/wifi/wifi_manager.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-02 — Enabled Wi-Fi changes during BLE backend recovery and explicit LAN discovery selection (files: main/onboard/wifi_onboard_ble.{c,h}, docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD).
+- 2026-12-02 — Delivered complete cached tool schemas and Lucid references to the cloud model within a bounded prompt budget, avoiding tool rounds spent reading device-sized pages (files: espet-backend/mcp/agent_tools.py, espet-backend/api/cloud_router.py, espet-backend/api/mcp_router.py, espet-backend/tests/test_mcp_integrations.py).
+- 2026-12-02 — Generalized MCP reasoning and execution reliability across all connected MCP servers: replaced Lucid-only relay prompt injection with universal live catalog guidance (`_add_connected_mcp_capabilities`), added `Integrations.resolve()` auto-resolution and closest-match hints for unprefixed/misspelled `tool_id`s, added argument hints on schema/parameter errors, raised sync MCP wait/timeouts (`PENDING_WAIT_SECONDS = 25.0`, 30s general MCP call timeout, 45s firmware remote tool HTTP timeout), raised `MIMI_AGENT_MAX_TOOL_ITER` to 16, and added a final tool-free summary pass in `agent_loop.c` (files: espet-backend/mcp/integrations.py, espet-backend/mcp/agent_tools.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_mcp_integrations.py, main/mimi_config.h, main/tools/tool_registry.c, main/agent/agent_loop.c, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-02 — Upgraded cloud MCP execution to Dynamic Top-K Direct Tool Injection: `_add_connected_mcp_capabilities()` now scores connected MCP tools against the user query and injects up to 15 full OpenAI function schemas (within a 28 KB budget) directly into `body["tools"]`, `POST /api/mcp/execute` directly routes `provider__tool` calls through `use_tool()` without requiring the `mcp_use_tool` wrapper (keeping `mcp_find_tools`/`mcp_get_tool`/`mcp_read_result` as fallback), and expanded `llm_tool_call_t.name` from 32 to 128 bytes so long MCP tool IDs are not truncated on ESP32 (files: espet-backend/api/cloud_router.py, espet-backend/api/mcp_router.py, espet-backend/tests/test_mcp_integrations.py, main/llm/llm_proxy.h, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-03 — Added Oracle Cloud SG (2 OCPU / 8 GB ARM64) + Kiri + Host Caddy production backend deployment stack and CI/CD pipeline (#16–#19): created ARM64-cached `espet-backend/Dockerfile`, single-service loopback `espet-backend/docker-compose.yml` (with `./data`, `./db`, `./.env:ro`, `./.cache` mounts), `.dockerignore`, and STT CPU defaults in `.env.example` (#16); added `espet-backend/deploy/Caddyfile` for zero-tunnel Let's Encrypt HTTPS/WSS streaming (#17); added `.github/workflows/deploy-backend.yml` SSH auto-deploy + `/health` gate (#18); wrote `docs/ORACLE_KIRI_DEPLOYMENT.md`, added deployment contract tests in `espet-backend/tests/test_deploy_config.py`, and updated `.agent/SYSTEM_OVERVIEW.md` (#19) (files: espet-backend/Dockerfile, espet-backend/docker-compose.yml, espet-backend/.dockerignore, espet-backend/.env.example, espet-backend/deploy/Caddyfile, .github/workflows/deploy-backend.yml, espet-backend/tests/test_deploy_config.py, docs/ORACLE_KIRI_DEPLOYMENT.md, .agent/SYSTEM_OVERVIEW.md).

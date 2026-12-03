@@ -14,7 +14,11 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+import httpx
+
+from mcp.agent_tools import AGENT_TOOLS, UseTool, find_tools, get_tool, read_result, use_tool
+from mcp.integrations import integrations
 
 from auth.device_auth import verify_device_key
 from mcp.client import mcp_client_manager
@@ -117,6 +121,33 @@ async def reconnect_mcp(_key: str = Depends(verify_device_key)):
 # THE Endpoint
 # ---------------------------------------------------------------------------
 
+async def _execute_integration_tool(tool_name: str, raw_arguments: dict, did: str) -> MCPExecuteResponse:
+    """Run an AGENT_TOOLS meta-tool or direct provider__tool call with uniform error mapping."""
+    try:
+        if tool_name in AGENT_TOOLS:
+            schema, _ = AGENT_TOOLS[tool_name]
+            arguments = schema.model_validate(raw_arguments)
+            if tool_name == "mcp_find_tools":
+                result = find_tools(arguments)
+            elif tool_name == "mcp_get_tool":
+                result = get_tool(arguments, did)
+            elif tool_name == "mcp_read_result":
+                result = await read_result(arguments, did)
+            else:
+                result = await use_tool(arguments, did)
+        else:
+            result = await use_tool(UseTool(tool_id=tool_name, arguments=raw_arguments), did)
+        return MCPExecuteResponse(success=True, result=result)
+    except ValidationError:
+        return MCPExecuteResponse(success=False, error="MCP tool arguments do not match the schema.")
+    except (TimeoutError, httpx.TimeoutException):
+        return MCPExecuteResponse(success=False, error="MCP request timed out. Verify any write before retrying.")
+    except httpx.HTTPError:
+        return MCPExecuteResponse(success=False, error="Could not reach the MCP service. Verify any write before retrying.")
+    except (ValueError, RuntimeError) as exc:
+        return MCPExecuteResponse(success=False, error=str(exc)[:400])
+
+
 @router.post(
     "/mcp/execute",
     response_model=MCPExecuteResponse,
@@ -146,17 +177,26 @@ async def execute_tool(
     _check_rate_limit()
 
     did = x_device_id or request.arguments.get("device_id") or registry.get_latest_device_id()
-    request.arguments["device_id"] = did
 
     logger.info(
         f"Tool execution request for {did}: {request.tool_name} "
         f"(args: {list(request.arguments.keys())})"
     )
 
+    if request.tool_name in AGENT_TOOLS:
+        return await _execute_integration_tool(request.tool_name, request.arguments, did)
+
+    provider_id, sep, _ = request.tool_name.partition("__")
+    if sep and provider_id in integrations.providers and request.tool_name not in CUSTOM_TOOLS:
+        return await _execute_integration_tool(request.tool_name, request.arguments, did)
+
+    request.arguments["device_id"] = did
     try:
         if request.tool_name in CUSTOM_TOOLS:
             logger.info(f"Executing custom backend tool: {request.tool_name}")
             result = await CUSTOM_TOOLS[request.tool_name]["executor"](request.arguments)
+            if isinstance(result, dict) and result.get("error"):
+                return MCPExecuteResponse(success=False, error=str(result["error"])[:400])
             return MCPExecuteResponse(success=True, result=result)
 
         # 1. Preprocess & Normalize
