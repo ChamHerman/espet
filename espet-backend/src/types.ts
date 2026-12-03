@@ -13,6 +13,7 @@ export interface DeviceSettings {
   name: string;
   timezone: string;
   posix_tz?: string;
+  wake_pronunciation?: string;
   sync_interval_s: number;
 }
 
@@ -76,6 +77,7 @@ export interface McpTool {
   description?: string;
   input_schema?: Record<string, unknown>;
   server?: string;
+  server_label?: string;
 }
 
 export interface MemoryItem {

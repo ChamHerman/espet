@@ -99,14 +99,6 @@ export const SYSTEM: ViewMeta[] = [
     title: "Device",
     subtitle: "Device identity, timezone, and sync settings.",
   },
-  {
-    id: "tools",
-    label: "Tools",
-    icon: "box",
-    title: "MCP Tools",
-    subtitle:
-      "Remote tools discovered from the backend's connected MCP servers.",
-  },
 ];
 
 /* The two grouped pages. Their `items` are the stacked sections, in order. */
@@ -125,7 +117,7 @@ export const SYSTEM_PAGE: ViewMeta & { items: ViewMeta[] } = {
   label: "System",
   icon: "cpu",
   title: "System",
-  subtitle: "Device settings and the connected MCP tools.",
+  subtitle: "Device identity, timezone, and sync settings.",
   items: SYSTEM,
 };
 
@@ -157,6 +149,10 @@ export function isValidView(id: string): boolean {
 export function parseRoute(h: string): { view: string; section?: string } {
   const [base, ...rest] = h.split("/");
   const raw = rest.join("/");
+  const homeSection = base === "system" || base === "overview" ? raw : base;
+  if (homeSection === "integrations" || homeSection === "tools") {
+    return { view: "overview", section: homeSection };
+  }
   const page = PAGES.find((p) => p.id === base);
   if (page) {
     const section = page.items.some((i) => i.id === raw) ? raw : undefined;

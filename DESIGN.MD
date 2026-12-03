@@ -115,7 +115,7 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   propagation, so antd Modal's body scroll-lock can't reset `window.scrollY`
   (the "modal opens, page jumps to top" bug). Never `overflow-x: hidden`
   either (it would make body a scroll container and break `window.scrollY`).
-- Section rail (Assistant/System pages): fixed right 14, vertical center;
+- Section rail (Assistant page): fixed right 14, vertical center;
   solid 36 px bubbles (32 px mobile) on a 2 px white gradient line passing
   through their centres; label pill collapsed to zero width except the active
   bubble, slides open on hover — the rail never crowds content.
@@ -152,6 +152,28 @@ credentials. Leaving the backend field blank preserves the saved URL. The
 **Use automatic LAN discovery** checkbox explicitly clears it and disables the URL
 input. For older backend-only firmware the Wi-Fi card explains why editing is disabled.
 
+### MCP Marketplace cards
+
+Home → MCP Marketplace uses glass cards in a two-column grid that stacks
+on mobile. Browse and Installed share a segmented control and search field.
+Cards show the service, connection status, and discovered tool count.
+Add and Add custom MCP use the primary button treatment. Adding a custom
+service uses a modal with labeled name, endpoint, and masked token fields.
+Refresh Tools and Disconnect use secondary buttons, and Disconnect opens
+a confirmation modal. The Tools catalog supports searching by provider.
+
+Browse keeps curated providers under Featured. The Explore button sits beside
+Add custom MCP and opens a modal with a dedicated search field and scrollable
+registry results. Registry cards show the published title, namespace, short
+description, compatibility badge, and available actions. Load more continues
+the current search. Add prefills the connection modal with the service and
+its compatible remote endpoints.
+
+Tools catalog cards use fixed rows for the tool name, description, and Schema
+action. Names can span two lines and descriptions can span three. Overflowing
+descriptions end with an ellipsis and a Read more action that opens the full
+text in a modal, keeping all card heights and Schema actions aligned.
+
 - **Card** (`ui.tsx`): glass fill + hairline + radius 16; `hover` prop adds the
   lift + brighter border.
 - **Badge/Chip**: pill, 13 px, semantic tone (`ui.tsx` `Badge` tone
@@ -176,6 +198,7 @@ input. For older backend-only firmware the Wi-Fi card explains why editing is di
   flex row with gap, as `rowItem` does).
 - **SectionRail**: see §4.
 - **Chat media / photo bubbles**: Images rendered inside message bubbles via antd `<Image />` with `maxHeight: 340`, `borderRadius: 12`, hairline border `rgba(255,255,255,0.12)`, and dark well background `rgba(0,0,0,0.35)`; native lightbox preview with zoom/rotate controls on click.
+- **Camera face HUD overlay**: In `CameraView`, when Live and `AI Overlay` (`processed` mode) are active, a pointer-events-none vector overlay aligns to the `object-fit: contain` image rect inside `.frame` and renders corner-bracket bounding boxes + frosted glass pill labels (`180ms ease-out` position smoothing) using semantic status hues (`#8fd9ae` mint for `Owner`, `#e6cf94` yellow for `Unknown Face`, `#d4d4d4` neutral for unregistered `Face`) and hand-gesture bounding boxes (`#93c5fd` dim-blue accent for mapped `Victory`/`Thumb_Up` actions, `#d4d4d4` neutral otherwise).
 - **StatusChips**: `StatusDock` (bottom-right) + `StatusChips` (mobile top bar)
   + `StatusChip`/`SectionDirtyChip` primitives. Nothing status-related in the
   nav.
@@ -196,3 +219,7 @@ input. For older backend-only firmware the Wi-Fi card explains why editing is di
   unavailable device features (e.g. the camera endpoint until firmware ships
   it) show a clear offline state, never a placeholder frame.
 - Destructive actions go through `confirm()` (or exact typed-sentence confirmation modals for batch/bulk RAG vector deletion); dirty state guards navigation.
+
+Device settings previews the wake phrase and offers pronunciation suggestions in the standard Select for names outside the English pronunciation dictionary.
+
+The Camera page keeps stream state and view controls visible. Frame rate and orientation use defaults without dashboard controls or readouts.

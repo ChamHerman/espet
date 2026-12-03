@@ -3,14 +3,16 @@
    from existing APIs (no new backend), the device summary and Google OAuth. */
 
 import { Google } from "@lobehub/icons";
-import { AreaChart, DonutChart } from "@lobehub/charts";
-import { Button, Progress, Space, Statistic, Tag } from "antd";
+import { Button, Progress, Statistic } from "antd";
 import { createStyles } from "antd-style";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { client, OwnerFaceStatus, ownerFacePreviewUrl, uploadOwnerFace } from "../api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { client } from "../api";
 import { Icon, type IconName } from "../components/Icon";
 import { humanInterval, useApp } from "../store";
 import { Badge, Card, KV, useLayout } from "../ui";
+
+import { IntegrationsView } from "./Integrations";
+import { ToolsView } from "./Tools";
 
 const useS = createStyles(({ css }) => ({
   hero: css`
@@ -74,83 +76,19 @@ const useS = createStyles(({ css }) => ({
     color: #a3a3a3;
     border: 1.5px dashed rgba(163,163,163, 0.5);
   `,
-  ownerCard: css`
-    display: grid;
-    grid-template-columns: 140px 1fr;
-    gap: 16px;
-    align-items: center;
-    @media (max-width: 640px) {
-      grid-template-columns: 1fr;
-    }
-  `,
-  ownerPreview: css`
-    width: 140px;
-    height: 140px;
-    border-radius: 16px;
-    object-fit: cover;
-    background: rgba(255, 255, 255, 0.035);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    display: grid;
-    place-items: center;
-    color: #737373;
-    overflow: hidden;
-    @media (max-width: 640px) {
-      width: 100%;
-      height: 180px;
-    }
-  `,
 }));
 
-/* monochrome chart palette (white → graphite ramp) */
-const CHART_GRAYSCALE = ["#fafafa", "#d4d4d4", "#a3a3a3", "#737373", "#525252"];
-
-/* Client-side health sampler: records total-tool count every 30 s into a
-   localStorage ring so the Home sparkline has a real series without a backend
-   metrics endpoint (that lives in the next plan). */
-const HEALTH_KEY = "espet.healthHistory";
-function sampleHealth(total: number) {
-  try {
-    const raw = localStorage.getItem(HEALTH_KEY);
-    const arr: { t: number; v: number }[] = raw ? JSON.parse(raw) : [];
-    const now = Date.now();
-    if (!arr.length || now - arr[arr.length - 1].t > 20000) {
-      arr.push({ t: now, v: total });
-      while (arr.length > 60) arr.shift();
-      localStorage.setItem(HEALTH_KEY, JSON.stringify(arr));
-    }
-    return arr;
-  } catch {
-    return [];
-  }
-}
-
-function latestDeviceId(devices: Awaited<ReturnType<typeof client.devices>> | null) {
-  return devices?.latest_device_id || devices?.devices?.[0]?.device_id || "espet_s3_01";
-}
-
-export function HomeView() {
+export function HomeView({ section }: { section?: string }) {
   const { config, health, auth, refreshHealth, refreshAuth, toast, patchConfig } =
     useApp();
   const { styles } = useLayout();
   const { styles: s } = useS();
   const [polling, setPolling] = useState(false);
-  const [series, setSeries] = useState<{ t: number; v: number }[]>([]);
-  const [deviceId, setDeviceId] = useState("espet_s3_01");
-  const [ownerFace, setOwnerFace] = useState<OwnerFaceStatus | null>(null);
-  const [ownerPreviewRev, setOwnerPreviewRev] = useState(Date.now());
-  const ownerFileRef = useRef<HTMLInputElement | null>(null);
+  const [catalogVersion, setCatalogVersion] = useState(0);
 
   useEffect(() => {
-    if (health) setSeries(sampleHealth(health.total_tools));
-  }, [health]);
-
-  useEffect(() => {
-    client.devices().then((res) => setDeviceId(latestDeviceId(res))).catch(() => undefined);
-  }, []);
-
-  useEffect(() => {
-    client.ownerFaceStatus(deviceId).then(setOwnerFace).catch(() => undefined);
-  }, [deviceId]);
+    if (section) document.getElementById(`sec-${section}`)?.scrollIntoView();
+  }, [section]);
 
   const go = (hash: string) => {
     location.hash = hash;
@@ -205,14 +143,6 @@ export function HomeView() {
   const dev = config?.device;
   const jobs = config?.jobs ?? [];
   const recurring = jobs.filter((j) => j.kind === "every").length;
-  const servers = Object.entries(health?.mcp_servers ?? {});
-  const connectedServers = servers.filter(([, v]) => v.connected);
-
-  const donutData = connectedServers.map(([name, v]) => ({
-    name: name.replace("google-", "Google "),
-    value: v.tool_count,
-  }));
-
   const checklist = useMemo(() => {
     const items: {
       label: string;
@@ -255,16 +185,9 @@ export function HomeView() {
         action: () => { window.location.href = "/cloud"; },
         icon: "bot",
       },
-      {
-        label: "Owner face enrolled",
-        done: !!ownerFace?.enrolled,
-        hint: "Upload one clear owner portrait for local Owner Detected alerts.",
-        action: () => ownerFileRef.current?.click(),
-        icon: "camera",
-      },
     ];
     return items;
-  }, [health, auth, config, loginWithGoogle, ownerFace]);
+  }, [health, auth, config, loginWithGoogle]);
 
   const doneCount = checklist.filter((c) => c.done).length;
 
@@ -291,95 +214,6 @@ export function HomeView() {
         </div>
       </Card>
 
-      <Card>
-        <div className={styles.cardHead}>
-          <div className={styles.cardTitle}>
-            <Icon name="camera" /> Owner Profile
-          </div>
-          <Badge tone={ownerFace?.enrolled ? "success" : "warning"}>
-            {ownerFace?.enrolled ? "Enrolled" : "Not Set"}
-          </Badge>
-        </div>
-        <div className={s.ownerCard}>
-          {ownerFace?.has_preview ? (
-            <img
-              className={s.ownerPreview}
-              src={ownerFacePreviewUrl(deviceId, ownerPreviewRev)}
-              alt="Owner face preview"
-            />
-          ) : (
-            <div className={s.ownerPreview}>
-              <Icon name="camera" size={34} />
-            </div>
-          )}
-          <div>
-            <div style={{ color: "#f5f5f5", fontWeight: 600, marginBottom: 6 }}>
-              Owner Face Recognition
-            </div>
-            <div style={{ color: "#a3a3a3", fontSize: 13, marginBottom: 12 }}>
-              Upload one clear front-facing owner photo. The backend stores a local face embedding and preview image; live camera matching stays on this computer.
-            </div>
-            <Space wrap>
-              <input
-                ref={ownerFileRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  try {
-                    const res = await uploadOwnerFace(deviceId, file);
-                    setOwnerFace(res);
-                    setOwnerPreviewRev(Date.now());
-                    toast("Owner face enrolled", "success");
-                  } catch (err) {
-                    toast(err instanceof Error ? err.message : "Owner face enrollment failed", "error");
-                  } finally {
-                    if (ownerFileRef.current) ownerFileRef.current.value = "";
-                  }
-                }}
-              />
-              <Button type="primary" onClick={() => ownerFileRef.current?.click()} icon={<Icon name="camera" size={14} />}>
-                Upload Owner Photo
-              </Button>
-              {ownerFace?.enrolled && (
-                <Button
-                  danger
-                  onClick={async () => {
-                    const res = await client.deleteOwnerFace(deviceId);
-                    setOwnerFace(res);
-                    setOwnerPreviewRev(Date.now());
-                    toast("Owner face removed", "info");
-                  }}
-                >
-                  Remove
-                </Button>
-              )}
-              <Button
-                onClick={async () => {
-                  const res = await client.testOwnerDetection(deviceId);
-                  if (res.detected && res.action_sent) {
-                    toast("Owner detected — welcome action sent", "success");
-                  } else if (!res.detected) {
-                    toast(res.error || "Owner not detected in test window", "error");
-                  } else {
-                    toast("Owner detected, but ESP32 cloud link is offline", "error");
-                  }
-                }}
-              >
-                Test Detection
-              </Button>
-              <Tag bordered={false}>Device <span className="espet-mono">{deviceId}</span></Tag>
-              <Tag bordered={false}>
-                Background Watch {ownerFace?.watch_enabled ? `On · ${ownerFace.watch_sample_s}s / ${ownerFace.watch_interval_s}s` : "Off"}
-              </Tag>
-              {ownerFace?.error && <Tag bordered={false} style={{ color: "#eda7a7" }}>Face AI Not Installed</Tag>}
-            </Space>
-          </div>
-        </div>
-      </Card>
-
       <div className={`${styles.grid} ${styles.cols3}`}>
         <Card>
           <div className={s.statHead}>
@@ -393,7 +227,7 @@ export function HomeView() {
             valueStyle={{ color: health ? "#8fd9ae" : "#eda7a7", fontSize: 26 }}
           />
           <div style={{ color: "#737373", fontSize: 13, marginTop: 4 }}>
-            {health ? `${health.total_tools} MCP tools · ${servers.length} servers` : "Unreachable"}
+            {health ? `${health.total_tools} MCP tools · ${Object.keys(health.mcp_servers ?? {}).length} servers` : "Unreachable"}
           </div>
         </Card>
         <Card>
@@ -486,110 +320,28 @@ export function HomeView() {
         </div>
       </Card>
 
-      {/* Device + versions */}
-      <div className={`${styles.grid} ${styles.cols2}`}>
-        <Card>
-          <div className={styles.cardHead}>
-            <div className={styles.cardTitle}>
-              <Icon name="cpu" /> {dev?.name || "Device"}
-            </div>
-            <Badge tone="success">pulls every {humanInterval(dev?.sync_interval_s ?? 300)}</Badge>
+      <Card>
+        <div className={styles.cardHead}>
+          <div className={styles.cardTitle}>
+            <Icon name="cpu" /> {dev?.name || "Device"}
           </div>
-          <KV
-            rows={[
-              { k: "Timezone", v: dev?.timezone ?? "—" },
-              { k: "POSIX TZ on device", v: dev?.posix_tz ?? "UTC0" },
-              { k: "Boot behavior", v: "pull once on startup" },
-            ]}
-          />
-        </Card>
-        <Card>
-          <div className={styles.cardHead}>
-            <div className={styles.cardTitle}>
-              <Icon name="server" /> Google MCP servers
-            </div>
-            <Badge>
-              {connectedServers.length}/{servers.length} connected
-            </Badge>
-          </div>
-          {servers.length ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {servers.map(([name, s]) => {
-                let displayName = name.replace("google-", "Google ");
-                displayName = displayName.charAt(0).toUpperCase() + displayName.slice(1);
-                return (
-                  <div
-                    key={name}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "9px 12px",
-                      borderRadius: 10,
-                      background: "rgba(255, 255, 255, 0.03)",
-                      border: "1px solid rgba(255, 255, 255, 0.06)",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                      <span
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: "50%",
-                          background: s.connected ? "#8fd9ae" : "#eda7a7",
-                          boxShadow: s.connected ? "0 0 6px rgba(143,217,174,0.5)" : "none",
-                        }}
-                      />
-                      <span style={{ fontWeight: 500, fontSize: 13.5, color: "#f5f5f5" }}>
-                        {displayName}
-                      </span>
-                    </div>
-                    <span style={{ fontSize: 12.5, color: "#a3a3a3" }}>
-                      {s.tool_count} tools
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className={styles.empty}>
-              <Icon name="server" size={26} />
-              <div>
-                {auth?.authenticated
-                  ? "No MCP servers reported yet — try Re-link."
-                  : "Link Google to load Gmail, Calendar, Docs & Drive."}
-              </div>
-            </div>
-          )}
-        </Card>
-      </div>
-
-      {/* Health sparkline */}
-      {series.length > 2 && (
-        <Card>
-          <div className={styles.cardHead}>
-            <div className={styles.cardTitle}>
-              <Icon name="spark" /> Available MCP tools (this session)
-            </div>
-            <span style={{ color: "#737373", fontSize: 12 }}>
-              sampled client-side every 30s
-            </span>
-          </div>
-          <AreaChart
-            data={series.map((p) => ({
-              t: new Date(p.t).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
-              tools: p.v,
-            }))}
-            index="t"
-            categories={["tools"]}
-            colors={CHART_GRAYSCALE}
-            height={160}
-          />
-        </Card>
-      )}
+          <Badge tone="success">pulls every {humanInterval(dev?.sync_interval_s ?? 300)}</Badge>
+        </div>
+        <KV
+          rows={[
+            { k: "Timezone", v: dev?.timezone ?? "—" },
+            { k: "POSIX TZ on device", v: dev?.posix_tz ?? "UTC0" },
+            { k: "Boot behavior", v: "pull once on startup" },
+          ]}
+        />
+      </Card>
+      <section id="sec-integrations" className="espet-section">
+        <h2>MCP Marketplace</h2>
+        <IntegrationsView onChange={() => setCatalogVersion((version) => version + 1)} />
+      </section>
+      <section id="sec-tools" className="espet-section">
+        <ToolsView catalogVersion={catalogVersion} />
+      </section>
     </div>
   );
 }

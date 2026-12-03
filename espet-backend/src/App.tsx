@@ -116,7 +116,6 @@ function Shell() {
 
   const meta = viewMeta(route.view);
   const View = views[route.view] ?? views.overview;
-  const isScrollPage = route.view === "assistant" || route.view === "system";
 
   return (
     <div className={styles.shell}>
@@ -138,7 +137,7 @@ function Shell() {
             </AntdCard>
           }
         >
-          <View section={isScrollPage ? route.section : undefined} />
+          <View section={route.section} />
         </Suspense>
       </main>
       <footer className={styles.footer}>
