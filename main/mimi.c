@@ -2,6 +2,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_event.h"
@@ -57,8 +58,6 @@ typedef struct {
 
 static QueueHandle_t s_snap_queue = NULL;
 static TaskHandle_t  s_snap_task  = NULL;
-static StackType_t  *s_snap_stack = NULL;  /* PSRAM-allocated so internal SRAM exhaustion cannot block snaps */
-static StaticTask_t *s_snap_tcb   = NULL;  /* internal RAM */
 
 static void snap_process_job(snap_job_t *job)
 {
@@ -181,26 +180,11 @@ static bool snap_worker_ensure_started(void)
         ESP_LOGE(TAG, "Failed to create snap queue");
         return false;
     }
-    if (!s_snap_task) {
-        if (!s_snap_stack) {
-            s_snap_stack = heap_caps_malloc(SNAP_WORKER_STACK_SIZE * sizeof(StackType_t), MALLOC_CAP_SPIRAM);
-        }
-        if (!s_snap_tcb) {
-            s_snap_tcb = heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        }
-        if (s_snap_stack && s_snap_tcb) {
-            s_snap_task = xTaskCreateStatic(snap_worker_task, "snap_proc",
-                                            SNAP_WORKER_STACK_SIZE, NULL, 5,
-                                            s_snap_stack, s_snap_tcb);
-        }
-        if (!s_snap_task) {
-            free(s_snap_stack); s_snap_stack = NULL;
-            free(s_snap_tcb);   s_snap_tcb = NULL;
-            xTaskCreate(snap_worker_task, "snap_proc", 8192, NULL, 5, &s_snap_task);
-        }
-    }
-    if (!s_snap_task) {
-        ESP_LOGE(TAG, "Failed to start snap_worker_task");
+    /* session_append accesses SPIFFS, which can disable the PSRAM cache. */
+    if (xTaskCreateWithCaps(snap_worker_task, "snap_proc", SNAP_WORKER_STACK_SIZE,
+                            NULL, 5, &s_snap_task,
+                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start snap_worker_task with an internal RAM stack");
         return false;
     }
     return true;

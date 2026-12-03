@@ -181,7 +181,7 @@ Full wiring reference: [`.agent/ESPET_PINS.MD`](./.agent/ESPET_PINS.MD), photo `
 ```
 nvs_flash → SPIFFS → message_bus → memory_store → skill_loader → session_mgr
 → wifi_manager → http_proxy → telegram_bot → feishu_bot → llm_proxy
-→ tool_registry → camera → button_handler → cron_service → heartbeat
+→ tool_registry → camera → snap_proc → button_handler → cron_service → heartbeat
 → config_sync → agent_loop → serial_cli
 │
 wifi start ──fail──▶ BLE Wi-Fi onboarding (PROV_ESPET_XXXX, Web Bluetooth/app, reboots on success)
@@ -189,6 +189,8 @@ wifi start ──fail──▶ BLE Wi-Fi onboarding (PROV_ESPET_XXXX, Web Blueto
 outbound dispatch task → agent_loop_start → backend_discovery_start (last)
 → telegram/feishu start → cron_start → heartbeat_start → ws_server → config_sync_start
 ```
+
+The persistent `snap_proc` task reserves a 16 KiB internal RAM stack before Wi-Fi startup. After playback, it appends the photo or camera-and-voice exchange to the shared SPIFFS session. Flash access can disable the PSRAM cache, so the task needs an internal stack for this operation.
 
 ### 3.2 The agent loop (`agent/agent_loop.c`) — ReAct pattern
 
@@ -1569,3 +1571,5 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-03 — Added a persisted System speaker voice setting. Production TTS uses it for new replies, and devices refresh the cached wake acknowledgement at startup (files: config_router.py, config_store.py, voice_router.py, Device.tsx, api.ts, types.ts).
 
 - 2026-12-03 — Replaced Chinese dashboard and gateway messages with English and added master-password dashboard sessions, sign-out, and browser API authentication (files: auth/dashboard_auth.py, auth/device_auth.py, api/ui_router.py, api/cloud_router.py, api/camera_router.py, main.py, src/, static/, DESIGN.MD).
+
+- 2026-12-03 — Fixed the camera-button reset after Telegram delivery and voice playback by reserving the snapshot worker stack in internal RAM for SPIFFS session access (files: main/mimi.c, AGENTS.md, .agent/SYSTEM_OVERVIEW.md).
