@@ -305,6 +305,8 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
 
             elif ftype == "photo_out":
                 import base64
+                from services.camera_processor import camera_watch_policy
+                from services.camera_vision_ai import rotate_jpeg_bytes
                 chat_id = str(frame.get("chat_id", ""))
                 caption = str(frame.get("caption", ""))
                 try:
@@ -313,6 +315,10 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
                     await websocket.send_text(json.dumps(
                         {"type": "error", "detail": "photo_out image_b64 invalid"}))
                     continue
+
+                rot = int(camera_watch_policy.get().get("rotation_deg", 0))
+                if rot:
+                    image = await asyncio.to_thread(rotate_jpeg_bytes, image, rot)
 
                 last_photo_path = Path(__file__).parent.parent / "data" / "last_photo.jpg"
                 last_photo_path.parent.mkdir(parents=True, exist_ok=True)

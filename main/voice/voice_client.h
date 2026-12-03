@@ -42,6 +42,12 @@ void voice_client_set_listen(bool enable);
 bool voice_client_is_listen_enabled(void);
 
 /**
+ * @brief Trigger the standard "Yes?" + listening command flow remotely
+ *        (e.g., from a backend hand-gesture wake trigger).
+ */
+bool voice_client_trigger_wake(void);
+
+/**
  * @brief Speak a reply: fetch TTS audio from the backend and play it.
  *
  * Called by the outbound dispatcher for system:"voice" replies or standalone

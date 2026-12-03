@@ -88,7 +88,8 @@ class Settings(BaseSettings):
     camera_cv_enabled: bool = True
     camera_cv_backend: str = "none"
     camera_default_fps: int = 8
-    camera_face_interval_s: float = 1.0
+    camera_rotation_deg: int = 270
+    camera_face_interval_s: float = 0.4
     camera_owner_match_threshold: float = 0.38
     camera_owner_welcome_enabled: bool = True
     camera_owner_welcome_text: str = "Hi owner, welcome back."

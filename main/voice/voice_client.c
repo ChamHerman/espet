@@ -129,6 +129,7 @@ static StaticSemaphore_t    s_tts_init_buf;
 static SemaphoreHandle_t    s_tts_init_mutex = NULL;
 static volatile bool        s_running        = false;
 static volatile bool        s_listen_enabled = true;  /* autonomous VAD listener toggle (always on by default) */
+static volatile bool        s_remote_wake_requested = false;
 static portMUX_TYPE         s_voice_mux      = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool        s_vad_busy       = false; /* VAD capture / STT / command window in flight */
 static volatile bool        s_agent_turn_active = false; /* agent/outbound turn in flight */
@@ -1156,6 +1157,23 @@ static void voice_task(void *arg)
              VAD_SPEECH_RMS_START);
 
     while (s_running) {
+        /* Handle remote wake trigger (e.g., Thumbs-Up gesture) before VAD idle check */
+        if (s_remote_wake_requested && !s_vad_busy && !tool_audio_is_speaker_busy() &&
+            !tool_audio_is_busy() && !tool_audio_is_manual_active()) {
+            s_remote_wake_requested = false;
+            s_vad_busy = true;
+            ESP_LOGI(TAG, "*** REMOTE WAKE TRIGGERED — playing 'Yes?' and listening for command ***");
+            display_status_set("Listening...", "");
+            tool_camera_stream_pause_for_voice(true);
+            telegram_send_to_last_chat("👍 Gesture wake! Listening for your command...");
+            ack_play();
+            tool_audio_clear_cache();
+            voice_run_command(0, 0);
+            tool_camera_stream_pause_for_voice(false);
+            s_vad_busy = false;
+            continue;
+        }
+
         /* When autonomous VAD listening is disabled, sleep quietly without sampling or logging */
         if (!s_listen_enabled) {
             vTaskDelay(pdMS_TO_TICKS(150));
@@ -1692,4 +1710,14 @@ void voice_client_set_listen(bool enable)
 bool voice_client_is_listen_enabled(void)
 {
     return s_listen_enabled;
+}
+
+bool voice_client_trigger_wake(void)
+{
+    if (!s_running || !s_voice_task || s_vad_busy || tool_audio_is_manual_active()) {
+        return false;
+    }
+    cancel_conversation();
+    s_remote_wake_requested = true;
+    return true;
 }
