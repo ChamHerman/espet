@@ -1,0 +1,49 @@
+name: Deploy ESPET Backend (Oracle SG + Kiri)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'espet-backend/**'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to Oracle SG VPS via SSH (Kiri)
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.ORACLE_VM_HOST }}
+          username: ${{ secrets.ORACLE_VM_USER }}
+          key: ${{ secrets.ORACLE_VM_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            echo "[+] Syncing repository on Oracle SG VPS..."
+            cd ~/espet
+            git fetch origin main
+            git reset --hard origin/main
+
+            cd ~/espet/espet-backend
+            [ -f .env ] || { echo "[!] Missing ~/espet/espet-backend/.env on VPS"; exit 1; }
+            mkdir -p data db .cache
+
+            echo "[+] Building & restarting espet-backend via Kiri..."
+            kiri compose up -d --build
+
+            echo "[+] Waiting for healthcheck..."
+            for i in $(seq 1 30); do
+              if curl -sf http://127.0.0.1:8000/health > /dev/null; then
+                echo "[+] Backend healthy!"
+                kiri ps
+                exit 0
+              fi
+              sleep 2
+            done
+
+            echo "[!] Healthcheck failed — recent container logs:"
+            kiri logs espet-backend --tail 50 || true
+            exit 1
