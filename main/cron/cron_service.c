@@ -44,7 +44,8 @@ static bool cron_sanitize_destination(cron_job_t *job)
             strncpy(job->chat_id, "cron", sizeof(job->chat_id) - 1);
             changed = true;
         }
-    } else if (job->chat_id[0] == '\0') {
+    } else if (job->chat_id[0] == '\0' ||
+               (strcmp(job->channel, MIMI_CHAN_SYSTEM) == 0 && strcmp(job->chat_id, "voice") == 0)) {
         strncpy(job->chat_id, "cron", sizeof(job->chat_id) - 1);
         changed = true;
     }
@@ -253,7 +254,17 @@ static void cron_process_due_jobs(void)
     for (int i = 0; i < s_job_count; i++) {
         cron_job_t *job = &s_jobs[i];
         if (!job->enabled) continue;
-        if (job->next_run <= 0) continue;
+        if (job->next_run <= 0) {
+            if (job->kind == CRON_KIND_EVERY && job->interval_s > 0) {
+                job->next_run = now + job->interval_s;
+                changed = true;
+            } else if (job->kind == CRON_KIND_AT && job->at_epoch > 0) {
+                job->next_run = job->at_epoch;
+                changed = true;
+            } else {
+                continue;
+            }
+        }
         if (job->next_run > now) continue;
         /* Check if one-shot job is stale/expired (>15 minutes overdue) */
         if (job->kind == CRON_KIND_AT && (now - job->at_epoch > MIMI_CRON_STALE_THRESHOLD_S)) {
@@ -350,12 +361,16 @@ static void compute_initial_next_run(cron_job_t *job)
     time_t now = time(NULL);
 
     if (job->kind == CRON_KIND_EVERY) {
-        job->next_run = now + job->interval_s;
+        if (now < MIMI_MIN_VALID_EPOCH) {
+            job->next_run = 0; /* Will be armed once SNTP/backend clock calibrates */
+        } else {
+            job->next_run = now + job->interval_s;
+        }
     } else if (job->kind == CRON_KIND_AT) {
-        if (job->at_epoch > now) {
+        if (now < MIMI_MIN_VALID_EPOCH || job->at_epoch >= (now - MIMI_CRON_STALE_THRESHOLD_S)) {
             job->next_run = job->at_epoch;
         } else {
-            /* Already in the past */
+            /* Expired past the stale threshold */
             job->next_run = 0;
             job->enabled = false;
         }
@@ -383,7 +398,8 @@ esp_err_t cron_service_start(void)
         if (job->enabled && job->next_run <= 0) {
             if (job->kind == CRON_KIND_EVERY) {
                 job->next_run = now + job->interval_s;
-            } else if (job->kind == CRON_KIND_AT && job->at_epoch > now) {
+            } else if (job->kind == CRON_KIND_AT &&
+                       (now < MIMI_MIN_VALID_EPOCH || job->at_epoch >= (now - MIMI_CRON_STALE_THRESHOLD_S))) {
                 job->next_run = job->at_epoch;
             }
         }
@@ -445,6 +461,72 @@ esp_err_t cron_add_job(cron_job_t *job)
              job->kind == CRON_KIND_EVERY ? "every" : "at",
              (long long)job->next_run);
     return ESP_OK;
+}
+
+esp_err_t cron_update_job(const char *job_id, const cron_job_patch_t *patch)
+{
+    if (!job_id || !patch) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (int i = 0; i < s_job_count; i++) {
+        cron_job_t *job = &s_jobs[i];
+        if (strcmp(job->id, job_id) != 0) {
+            continue;
+        }
+
+        bool was_enabled = job->enabled;
+        bool timing_changed = false;
+
+        if (patch->has_name) {
+            strncpy(job->name, patch->name, sizeof(job->name) - 1);
+            job->name[sizeof(job->name) - 1] = '\0';
+        }
+        if (patch->has_message) {
+            strncpy(job->message, patch->message, sizeof(job->message) - 1);
+            job->message[sizeof(job->message) - 1] = '\0';
+        }
+        if (patch->has_channel) {
+            strncpy(job->channel, patch->channel, sizeof(job->channel) - 1);
+            job->channel[sizeof(job->channel) - 1] = '\0';
+        }
+        if (patch->has_chat_id) {
+            strncpy(job->chat_id, patch->chat_id, sizeof(job->chat_id) - 1);
+            job->chat_id[sizeof(job->chat_id) - 1] = '\0';
+        }
+        cron_sanitize_destination(job);
+
+        if (patch->has_delete_after) {
+            job->delete_after_run = patch->delete_after_run;
+        }
+        if (patch->has_kind && patch->kind != job->kind) {
+            job->kind = patch->kind;
+            timing_changed = true;
+        }
+        if (patch->has_interval_s && patch->interval_s != job->interval_s) {
+            job->interval_s = patch->interval_s;
+            timing_changed = true;
+        }
+        if (patch->has_at_epoch && patch->at_epoch != job->at_epoch) {
+            job->at_epoch = patch->at_epoch;
+            timing_changed = true;
+        }
+        if (patch->has_enabled) {
+            job->enabled = patch->enabled;
+        }
+
+        if (!job->enabled) {
+            job->next_run = 0;
+        } else if (timing_changed || !was_enabled || job->next_run <= 0) {
+            compute_initial_next_run(job);
+        }
+
+        cron_save_jobs();
+        ESP_LOGI(TAG, "Updated cron job: %s (%s) enabled=%d next_run=%lld",
+                 job->name, job->id, job->enabled ? 1 : 0, (long long)job->next_run);
+        return ESP_OK;
+    }
+
+    return ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t cron_remove_job(const char *job_id)

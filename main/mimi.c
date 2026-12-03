@@ -477,6 +477,9 @@ static void outbound_dispatch_task(void *arg)
                         telegram_send_to_last_chat(msg.content);
                     }
                 }
+            } else if (strcmp(msg.chat_id, "cron") == 0) {
+                /* Device-targeted scheduled job ("Device (OLED + voice)"): speak reply via TTS */
+                dispatch_voice_turn_async(msg.content, msg.turn_gen, false);
             } else {
                 voice_client_turn_finished(msg.turn_gen);
             }

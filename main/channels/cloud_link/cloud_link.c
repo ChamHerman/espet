@@ -162,6 +162,30 @@ esp_err_t cloud_link_send_sync_report(void)
     return ESP_OK;
 }
 
+esp_err_t cloud_link_send_job_deleted(const char *job_id)
+{
+    if (!s_client || !esp_websocket_client_is_connected(s_client) || !job_id || !job_id[0]) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        return ESP_ERR_NO_MEM;
+    }
+    cJSON_AddStringToObject(root, "type", "device_job_deleted");
+    cJSON_AddStringToObject(root, "device_id", s_device_id);
+    cJSON_AddStringToObject(root, "job_id", job_id);
+
+    char *rendered = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!rendered) {
+        return ESP_ERR_NO_MEM;
+    }
+    send_json(rendered);
+    free(rendered);
+    ESP_LOGI(TAG, "device_job_deleted sent (%s)", job_id);
+    return ESP_OK;
+}
+
 
 typedef struct {
     size_t samples;
