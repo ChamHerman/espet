@@ -27,7 +27,7 @@ RUN pip install --upgrade pip && \
 COPY . .
 
 # Ensure persistent mount points exist
-RUN mkdir -p /app/data /app/db /app/static /root/.cache/huggingface /root/.cache/fastembed
+RUN mkdir -p /app/data /app/db /app/static /root/.cache/huggingface /root/.cache/fastembed /root/.insightface
 
 EXPOSE 8000
 
