@@ -29,7 +29,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 
 from auth.device_auth import verify_device_key
 import config_store as store
-from api.cloud_router import notify_device_sync, registry
+from api.cloud_router import broadcast_config_updated, notify_device_sync, registry
 
 router = APIRouter(prefix="/api", tags=["config"])
 logger = logging.getLogger("espet-backend.api.config")
@@ -52,6 +52,21 @@ async def post_sync_now(
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
     pushed = await notify_device_sync(did)
     return {"ok": True, "device_id": did, "pushed": bool(pushed)}
+
+
+@router.post("/config/report", summary="Receive on-device state report over HTTP")
+async def post_config_report(
+    body: dict = Body(...),
+    device_id: str | None = Query(None),
+    x_device_id: str | None = Header(None, alias="X-Device-Id"),
+    _key: str = Depends(verify_device_key),
+):
+    did = device_id or x_device_id or body.get("device_id") or registry.get_latest_device_id()
+    prev_ver = store.get_config(did).get("versions", {}).get("jobs", 0)
+    cfg = store.apply_device_report(did, body.get("memory_md"), body.get("jobs"))
+    if cfg.get("versions", {}).get("jobs", 0) != prev_ver:
+        await broadcast_config_updated(did)
+    return {"ok": True, "device_id": did, "versions": cfg["versions"], "jobs": cfg["jobs"]}
 
 
 @router.get(
