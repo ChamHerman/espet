@@ -94,7 +94,7 @@ static esp_err_t cron_load_jobs(void)
     long fsize = ftell(f);
     fseek(f, 0, SEEK_SET);
 
-    if (fsize <= 0 || fsize > 8192) {
+    if (fsize <= 0 || fsize > 16384) {
         ESP_LOGW(TAG, "Cron file invalid size: %ld", fsize);
         fclose(f);
         s_job_count = 0;
@@ -262,6 +262,15 @@ static esp_err_t cron_save_jobs(void)
 
 static void cron_process_due_jobs(void)
 {
+#if MIMI_CLOUD_LINK_ENABLE
+    /* When connected to the backend cloud gateway, the backend scheduler owns
+       due-job firing and pushes `cron_fire` frames over WebSocket. Local polling
+       remains active as an offline fallback when cloud_link is disconnected. */
+    if (cloud_link_is_connected()) {
+        return;
+    }
+#endif
+
     time_t now = time(NULL);
     if (now < MIMI_MIN_VALID_EPOCH) {
         /* Clock uncalibrated (< Nov 2023). Skip processing until time is synchronized. */
