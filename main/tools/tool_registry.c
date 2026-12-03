@@ -409,14 +409,39 @@ esp_err_t tool_registry_init(void)
     };
     register_tool(&cl);
 
+    /* Register cron_update */
+    mimi_tool_t cu = {
+        .name = "cron_update",
+        .description = "Update, edit, or enable/disable a scheduled cron job by job_id or name.",
+        .input_schema_json =
+            "{\"type\":\"object\","
+            "\"properties\":{"
+            "\"job_id\":{\"type\":\"string\",\"description\":\"The 8-character job ID to update\"},"
+            "\"name\":{\"type\":\"string\",\"description\":\"Job name (used for lookup if job_id omitted, or new name if job_id given)\"},"
+            "\"new_name\":{\"type\":\"string\",\"description\":\"Optional new name for the job\"},"
+            "\"schedule_type\":{\"type\":\"string\",\"description\":\"'every' or 'at'\"},"
+            "\"interval_s\":{\"type\":\"integer\",\"description\":\"Updated recurring interval in seconds (min 60)\"},"
+            "\"at_epoch\":{\"type\":\"integer\",\"description\":\"Updated unix timestamp for one-shot job\"},"
+            "\"message\":{\"type\":\"string\",\"description\":\"Updated prompt message\"},"
+            "\"enabled\":{\"type\":\"boolean\",\"description\":\"Enable (true) or disable (false) the job\"},"
+            "\"delete_after_run\":{\"type\":\"boolean\",\"description\":\"For 'at' jobs: delete after firing\"}"
+            "},"
+            "\"required\":[]}",
+        .execute = tool_cron_update_execute,
+    };
+    register_tool(&cu);
+
     /* Register cron_remove */
     mimi_tool_t cr = {
         .name = "cron_remove",
-        .description = "Remove a scheduled cron job by its ID.",
+        .description = "Remove a scheduled cron job by its ID or name.",
         .input_schema_json =
             "{\"type\":\"object\","
-            "\"properties\":{\"job_id\":{\"type\":\"string\",\"description\":\"The 8-character job ID to remove\"}},"
-            "\"required\":[\"job_id\"]}",
+            "\"properties\":{"
+            "\"job_id\":{\"type\":\"string\",\"description\":\"The 8-character job ID to remove\"},"
+            "\"name\":{\"type\":\"string\",\"description\":\"Job name if job_id is omitted\"}"
+            "},"
+            "\"required\":[]}",
         .execute = tool_cron_remove_execute,
     };
     register_tool(&cr);

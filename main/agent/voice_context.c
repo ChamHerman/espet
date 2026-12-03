@@ -36,9 +36,10 @@ void voice_context_prompt(char *buf, size_t size, const char *persona_path, cons
              "You are ESPET, speaking with your user. Use the profile and recent dialogue "
              "when relevant. Reply naturally and briefly in the user's language. "
              "If a direct answer is supported, give it now. For any requested action, "
+             "reminder, alarm, timer, schedule/cron job, hardware control, "
              "live or device information, lookup, or missing personal or earlier context, "
-             "call request_full_context before answering. Never claim an action or observation "
-             "without its tool result. If the user is signing off, call end_conversation. "
+             "call request_full_context before answering. Never claim an action, reminder, "
+             "or observation was performed without its tool result. If the user is signing off, call end_conversation. "
              "Start a spoken answer with [OLED: topic | summary], "
              "up to 16 ASCII characters per line.\nPersona excerpt:\n%s\nUser profile excerpt:\n%s",
              persona, profile);

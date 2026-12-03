@@ -220,9 +220,10 @@ static esp_err_t apply_jobs(cJSON *jobs_arr)
         if (id) cJSON_AddItemToArray(incoming_ids, cJSON_CreateString(id));
     }
 
-    /* 1) Drop local jobs previously synced from web (they are being replaced).
-       Manual iteration — items are detached from local_jobs as we walk. */
+    /* 1) Keep agent-created jobs in merged, and hold prior web-managed jobs in prev_web
+       so unchanged schedules preserve their last_run / next_run timers. */
     cJSON *merged = cJSON_CreateArray();
+    cJSON *prev_web = cJSON_CreateArray();
     cJSON *tmp_item = local_jobs->child;
     while (tmp_item) {
         cJSON *next = tmp_item->next;
@@ -238,10 +239,11 @@ static esp_err_t apply_jobs(cJSON *jobs_arr)
             }
             p = comma ? comma + 1 : NULL;
         }
-        /* Keep only agent-created jobs, and only if the web list has no
-           conflicting id (paranoia against id collision). */
+        cJSON *detached = cJSON_DetachItemViaPointer(local_jobs, tmp_item);
         if (!was_web_managed && !(id && id_in_incoming(incoming_ids, id))) {
-            cJSON_AddItemToArray(merged, cJSON_DetachItemViaPointer(local_jobs, tmp_item));
+            cJSON_AddItemToArray(merged, detached);
+        } else {
+            cJSON_AddItemToArray(prev_web, detached);
         }
         tmp_item = next;
     }
@@ -264,37 +266,37 @@ static esp_err_t apply_jobs(cJSON *jobs_arr)
 
         const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(job, "kind"));
         bool enabled = cJSON_IsTrue(cJSON_GetObjectItem(job, "enabled"));
+        const char *job_id = cJSON_GetStringValue(cJSON_GetObjectItem(job, "id"));
 
-        /* Recompute next_run for genuinely new/changed schedules */
-        cJSON *existing = NULL;
+        cJSON *prev = NULL;
         cJSON *m;
-        cJSON_ArrayForEach(m, merged) {
+        cJSON_ArrayForEach(m, prev_web) {
             const char *a = cJSON_GetStringValue(cJSON_GetObjectItem(m, "id"));
-            const char *b = cJSON_GetStringValue(cJSON_GetObjectItem(job, "id"));
-            if (a && b && strcmp(a, b) == 0) { existing = m; break; }
+            if (a && job_id && strcmp(a, job_id) == 0) { prev = m; break; }
         }
 
-        if (existing) {
-            if (job_schedule_changed(existing, job) && enabled) {
-                if (kind && strcmp(kind, "every") == 0) {
-                    cJSON *iv = cJSON_GetObjectItem(job, "interval_s");
-                    cJSON_ReplaceItemInObject(job, "next_run",
-                        cJSON_CreateNumber((double)(now + (iv ? (time_t)iv->valuedouble : 60))));
-                } else {
-                    cJSON *at = cJSON_GetObjectItem(job, "at_epoch");
-                    if (now > MIMI_MIN_VALID_EPOCH && at && at->valuedouble < (double)(now - MIMI_CRON_STALE_THRESHOLD_S)) {
-                        cJSON_ReplaceItemInObject(job, "enabled", cJSON_CreateFalse());
-                        cJSON_ReplaceItemInObject(job, "next_run", cJSON_CreateNumber(0));
-                    } else {
-                        cJSON_ReplaceItemInObject(job, "next_run",
-                            cJSON_CreateNumber(at ? at->valuedouble : 0));
+        if (count < MIMI_CRON_MAX_JOBS) {
+            if (!enabled) {
+                if (prev) {
+                    cJSON *prev_lr = cJSON_GetObjectItem(prev, "last_run");
+                    if (prev_lr) {
+                        cJSON_ReplaceItemInObject(job, "last_run", cJSON_CreateNumber(prev_lr->valuedouble));
                     }
                 }
-            }
-            cJSON_ReplaceItemViaPointer(merged, existing, job);
-        } else if (count < MIMI_CRON_MAX_JOBS) {
-            if (enabled) {
-                if (kind && strcmp(kind, "every") == 0) {
+                cJSON_ReplaceItemInObject(job, "next_run", cJSON_CreateNumber(0));
+            } else {
+                bool prev_enabled = prev ? cJSON_IsTrue(cJSON_GetObjectItem(prev, "enabled")) : false;
+                cJSON *prev_nr = prev ? cJSON_GetObjectItem(prev, "next_run") : NULL;
+                cJSON *prev_lr = prev ? cJSON_GetObjectItem(prev, "last_run") : NULL;
+                if (prev && prev_lr) {
+                    cJSON_ReplaceItemInObject(job, "last_run", cJSON_CreateNumber(prev_lr->valuedouble));
+                }
+
+                bool need_recompute = !prev || !prev_enabled || !prev_nr || prev_nr->valuedouble <= 0 ||
+                                      job_schedule_changed(prev, job);
+                if (!need_recompute) {
+                    cJSON_ReplaceItemInObject(job, "next_run", cJSON_CreateNumber(prev_nr->valuedouble));
+                } else if (kind && strcmp(kind, "every") == 0) {
                     cJSON *iv = cJSON_GetObjectItem(job, "interval_s");
                     cJSON_ReplaceItemInObject(job, "next_run",
                         cJSON_CreateNumber((double)(now + (iv ? (time_t)iv->valuedouble : 60))));
@@ -315,6 +317,7 @@ static esp_err_t apply_jobs(cJSON *jobs_arr)
             cJSON_Delete(job);  /* device job table full */
         }
     }
+    cJSON_Delete(prev_web);
 
     /* 3) Persist merged list + remember which ids are web-managed */
     cJSON *out = cJSON_CreateObject();
