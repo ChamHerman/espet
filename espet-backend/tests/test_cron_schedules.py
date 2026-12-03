@@ -1,13 +1,16 @@
+import json
 import tempfile
 import time
 import unittest
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import config_store as store
-from api import custom_tools
+from api import cloud_router, custom_tools
+from api.config_router import post_config_report
 
 
 class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
@@ -158,6 +161,105 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("toISOString()", src)
         self.assertIn('format("YYYY-MM-DDTHH:mm:ss")', src)
         self.assertIn("payload.at_epoch = Math.floor(v.at_local!.valueOf() / 1000);", src)
+
+    async def test_llm_relay_enforces_schedule_tool_call_against_hallucination(self):
+        fake_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "Done! I've scheduled a wake-up reminder for you in 1 minute."},
+                }]
+            }),
+        )
+        enforced_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "manage_schedules",
+                                "arguments": '{"action":"create","name":"wake_up","schedule_type":"at","in_seconds":60,"message":"Wake up!"}',
+                            },
+                        }],
+                    },
+                }]
+            }),
+        )
+
+        sent_payloads = []
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, json=None, headers=None):
+                sent_payloads.append(json)
+                return fake_resp if len(sent_payloads) == 1 else enforced_resp
+
+        ws = AsyncMock()
+        req_body = {
+            "messages": [
+                {"role": "system", "content": "You are ESPET."},
+                {"role": "user", "content": "[via telegram]: help me create a cron job, remind me wake up in 1 minutes later"},
+            ],
+            "tools": [
+                {"type": "function", "function": {"name": "cron_add", "parameters": {"type": "object"}}},
+            ],
+        }
+        with (
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value={
+                "api_key": "k",
+                "base_url": "https://example.com/v1",
+                "model": "test-model",
+            }),
+            patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({"results": []}, [])),
+            patch.object(cloud_router.httpx, "AsyncClient", _FakeAsyncClient),
+        ):
+            await cloud_router._llm_relay(ws, 42, json.dumps(req_body), device_id="ESP-ENFORCE1", compact=False)
+
+        self.assertEqual(len(sent_payloads), 2)
+        self.assertEqual(sent_payloads[1]["tool_choice"], "required")
+        tool_names = [t["function"]["name"] for t in sent_payloads[0]["tools"]]
+        self.assertIn("manage_schedules", tool_names)
+        pushed = json.loads(ws.send_text.await_args.args[0])
+        self.assertTrue(pushed["ok"])
+        self.assertIn("manage_schedules", pushed["body"])
+
+    async def test_http_config_report_syncs_device_jobs_and_broadcasts(self):
+        with patch("api.config_router.broadcast_config_updated", AsyncMock()) as bcast:
+            res = await post_config_report(
+                body={
+                    "jobs": [{
+                        "id": "deadbeef",
+                        "name": "Wake",
+                        "enabled": True,
+                        "kind": "at",
+                        "at_epoch": 1796293000,
+                        "message": "Wake up!",
+                        "channel": "system",
+                        "chat_id": "cron",
+                    }]
+                },
+                device_id="ESP-HTTP01",
+                x_device_id=None,
+                _key="ok",
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(len(res["jobs"]), 1)
+            bcast.assert_awaited_once_with("ESP-HTTP01")
 
 
 if __name__ == "__main__":

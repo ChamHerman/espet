@@ -798,6 +798,61 @@ def _add_connected_mcp_capabilities(body: dict, query: str) -> None:
         messages.insert(0, {"role": "system", "content": guidance})
 
 
+_SCHEDULE_INTENT_RE = re.compile(
+    r"(?:\bcron\b|\bschedule(?:d|s|ing)?\b|\bremind(?:er)?\b|\btimer\b|\balarm\b|"
+    r"定时|提醒|闹钟|日程)",
+    re.IGNORECASE,
+)
+
+
+def _ensure_manage_schedules_tool(body: dict) -> bool:
+    """Ensure manage_schedules is present in body['tools'] for full-context turns."""
+    tools = body.get("tools")
+    if not isinstance(tools, list):
+        return False
+    for entry in tools:
+        if isinstance(entry, dict):
+            fn = entry.get("function") if isinstance(entry.get("function"), dict) else entry
+            if fn.get("name") == "manage_schedules":
+                return True
+    from api.custom_tools import CUSTOM_TOOLS
+    meta = CUSTOM_TOOLS.get("manage_schedules")
+    if not meta:
+        return False
+    tools.append({
+        "type": "function",
+        "function": {
+            "name": "manage_schedules",
+            "description": meta["description"],
+            "parameters": meta.get("input_schema") or {"type": "object", "properties": {}},
+        },
+    })
+    return True
+
+
+def _has_tool_calls(resp_text: str) -> bool:
+    try:
+        parsed = json.loads(resp_text)
+        choices = parsed.get("choices") or []
+        if not choices:
+            return False
+        msg = choices[0].get("message") or {}
+        tcs = msg.get("tool_calls") or []
+        return bool(tcs)
+    except Exception:
+        return False
+
+
+def _is_initial_schedule_turn(body: dict, user_query: str) -> bool:
+    if not user_query or not _SCHEDULE_INTENT_RE.search(user_query):
+        return False
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return False
+    last_msg = messages[-1]
+    return isinstance(last_msg, dict) and last_msg.get("role") == "user"
+
+
 async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",
                      *, compact: bool = False) -> None:
     cfg = gateway_settings.llm_config()
@@ -834,6 +889,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         if not compact and isinstance(messages, list) and messages:
             user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
             expand_tool_documentation(messages, device_id)
+            _ensure_manage_schedules_tool(body)
             _add_connected_mcp_capabilities(body, user_query)
             if user_query:
                 try:
@@ -891,6 +947,39 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"})
         logger.info("LLM relay: %s model=%s -> HTTP %d (%d bytes)",
                     url, used_model, resp.status_code, len(resp.text))
+        if (
+            not compact
+            and resp.status_code == 200
+            and isinstance(body, dict)
+            and _is_initial_schedule_turn(body, user_query)
+            and not _has_tool_calls(resp.text)
+            and isinstance(body.get("tools"), list)
+            and body["tools"]
+        ):
+            logger.warning("LLM relay: schedule intent produced text without tool call — retrying with tool enforcement")
+            retry_body = json.loads(json.dumps(body))
+            retry_body["tool_choice"] = "required"
+            msgs = retry_body.get("messages") or []
+            nudge = (
+                "SYSTEM ENFORCEMENT: The user requested a schedule/cron/reminder action. "
+                "You MUST call `manage_schedules` now (use `in_seconds` for relative delays like 'in 1 minute', "
+                "`interval_s` >= 60 for recurring intervals, or `get_current_time` if needed). "
+                "Never reply claiming a reminder/job was scheduled without invoking the tool first."
+            )
+            if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
+                msgs[0]["content"] = f"{msgs[0].get('content', '')}\n\n{nudge}".strip()
+            else:
+                msgs.insert(0, {"role": "system", "content": nudge})
+                retry_body["messages"] = msgs
+            async with httpx.AsyncClient(timeout=90) as retry_client:
+                retry_resp = await retry_client.post(
+                    url, json=retry_body,
+                    headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"},
+                )
+            if retry_resp.status_code == 200 and _has_tool_calls(retry_resp.text):
+                resp = retry_resp
+            else:
+                logger.warning("LLM relay: enforced schedule retry status=%d", retry_resp.status_code)
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
         await _reply(resp.status_code == 200, resp.status_code, resp.text)
