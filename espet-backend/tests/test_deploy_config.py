@@ -1,0 +1,58 @@
+"""Contract tests for ESPET backend production deployment artifacts."""
+
+from pathlib import Path
+
+import yaml
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_DIR.parent
+
+
+def test_dockerfile_arm64_and_layer_caching():
+    dockerfile = (BACKEND_DIR / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "FROM python:3.11-slim-bookworm" in dockerfile
+    assert "OMP_NUM_THREADS=2" in dockerfile
+    assert "CT2_NUM_THREADS=2" in dockerfile
+    assert "ffmpeg" in dockerfile
+    assert "curl" in dockerfile
+
+    # Dependencies must be copied and installed before application source for layer cache reuse
+    req_pos = dockerfile.index("COPY requirements.txt .")
+    src_pos = dockerfile.index("COPY . .")
+    assert req_pos < src_pos
+
+    assert "--proxy-headers" in dockerfile
+    assert "--forwarded-allow-ips" in dockerfile
+
+
+def test_compose_single_service_loopback_and_persistence():
+    compose = yaml.safe_load((BACKEND_DIR / "docker-compose.yml").read_text(encoding="utf-8"))
+
+    services = compose["services"]
+    assert list(services.keys()) == ["backend"]
+
+    svc = services["backend"]
+    assert svc["container_name"] == "espet-backend"
+    assert svc["restart"] == "unless-stopped"
+    assert svc["ports"] == ["127.0.0.1:8000:8000"]
+    assert ".env" in svc["env_file"]
+
+    volumes = set(svc["volumes"])
+    assert "./data:/app/data" in volumes
+    assert "./db:/app/db" in volumes
+    assert "./.env:/app/.env:ro" in volumes
+    assert "./.cache:/root/.cache" in volumes
+
+    hc_cmd = svc["healthcheck"]["test"]
+    assert "http://127.0.0.1:8000/health" in hc_cmd
+
+
+def test_dockerignore_excludes_local_state_and_secrets():
+    ignore_lines = {
+        line.strip()
+        for line in (BACKEND_DIR / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    for required in {".env", "venv/", ".venv/", "node_modules/", "tests/", "db/*.db", "data/", ".cache/"}:
+        assert required in ignore_lines
