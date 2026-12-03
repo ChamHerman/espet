@@ -27,10 +27,14 @@ static const char *TAG = "discovery";
 static char s_base_url[96];
 static char s_nvs_url[96];
 static volatile bool s_task_running;
+static portMUX_TYPE s_url_lock = portMUX_INITIALIZER_UNLOCKED;
 
-static void store_base_url(const char *url)
+static bool has_saved_url(void)
 {
-    strlcpy(s_base_url, url, sizeof(s_base_url));
+    portENTER_CRITICAL(&s_url_lock);
+    bool saved = s_nvs_url[0] != '\0';
+    portEXIT_CRITICAL(&s_url_lock);
+    return saved;
 }
 
 bool backend_discovery_is_loopback_url(const char *url)
@@ -102,20 +106,28 @@ void backend_discovery_init(void)
             }
             return;
         }
-        store_base_url(s_nvs_url);
+        strlcpy(s_base_url, s_nvs_url, sizeof(s_base_url));
         ESP_LOGI(TAG, "Backend discovery primed from NVS: %s", s_nvs_url);
     }
 }
 
 void backend_discovery_set_url(const char *url)
 {
+    portENTER_CRITICAL(&s_url_lock);
     if (url && url[0] != '\0') {
         strlcpy(s_nvs_url, url, sizeof(s_nvs_url));
-        store_base_url(url);
+        strlcpy(s_base_url, url, sizeof(s_base_url));
     } else {
         s_nvs_url[0] = '\0';
         s_base_url[0] = '\0';
     }
+    portEXIT_CRITICAL(&s_url_lock);
+}
+
+/* Call with s_url_lock held. */
+static const char *active_url(void)
+{
+    return s_base_url[0] != '\0' ? s_base_url : MIMI_BACKEND_URL;
 }
 
 void backend_discovery_base_url(char *out, size_t out_sz)
@@ -124,19 +136,13 @@ void backend_discovery_base_url(char *out, size_t out_sz)
     /* PURE IN-MEMORY: Never call NVS here because callers like camera_stream_task
      * or agent_loop_task have stacks in PSRAM. SPI flash access disables cache
      * which triggers esp_task_stack_is_sane_cache_disabled() panic. */
-    if (s_base_url[0] != '\0') {
-        strlcpy(out, s_base_url, out_sz);
-        return;
-    }
-    if (s_nvs_url[0] != '\0') {
-        strlcpy(out, s_nvs_url, out_sz);
-        return;
-    }
-    /* Fallback: compiled-in default */
-    strlcpy(out, MIMI_BACKEND_URL, out_sz);
+    portENTER_CRITICAL(&s_url_lock);
+    strlcpy(out, active_url(), out_sz);
+    portEXIT_CRITICAL(&s_url_lock);
 }
 
-static bool resolve_once(char *out, size_t out_sz)
+static bool resolve_once(char *out, size_t out_sz, const char *skip_url,
+                         bool (*verify)(const char *))
 {
     mdns_result_t *results = NULL;
     esp_err_t err = mdns_query_ptr(BACKEND_MDNS_SERVICE, BACKEND_MDNS_PROTO,
@@ -147,14 +153,16 @@ static bool resolve_once(char *out, size_t out_sz)
     }
 
     int count = 0;
-    char first_url[96] = {0};
-    bool matched_preferred = false;
+    /* An HTTP URL with an IPv4 address and port fits in 32 bytes. */
+    char candidates[MAX_MDNS_RESULTS][32];
+    size_t candidate_count = 0;
+    size_t preferred = MAX_MDNS_RESULTS;
 
-    for (mdns_result_t *r = results; r && !matched_preferred; r = r->next, count++) {
+    for (mdns_result_t *r = results; r && candidate_count < MAX_MDNS_RESULTS; r = r->next, count++) {
         ESP_LOGI(TAG, "mDNS result: %s port=%u", r->instance_name ? r->instance_name : "?",
                  (unsigned)r->port);
 
-        char candidate_url[96] = {0};
+        char candidate_url[32] = {0};
         char candidate_ip[16] = {0};
 
         for (mdns_ip_addr_t *a = r->addr; a; a = a->next) {
@@ -167,9 +175,9 @@ static bool resolve_once(char *out, size_t out_sz)
 
         /* If no IP in PTR record, resolve hostname or instance name via mdns_query_a */
         if (candidate_url[0] == '\0') {
-            const char *candidates[2] = { r->hostname, r->instance_name };
+            const char *names[2] = { r->hostname, r->instance_name };
             for (int c = 0; c < 2; c++) {
-                const char *h = candidates[c];
+                const char *h = names[c];
                 if (!h || !h[0]) continue;
                 char clean_host[64];
                 strlcpy(clean_host, h, sizeof(clean_host));
@@ -185,67 +193,103 @@ static bool resolve_once(char *out, size_t out_sz)
             }
         }
 
-        if (candidate_url[0] != '\0') {
+        if (candidate_url[0] == '\0' || r->port == 0 ||
+            backend_discovery_is_loopback_url(candidate_url) ||
+            (skip_url && strcmp(candidate_url, skip_url) == 0)) {
+            continue;
+        }
+
+        strlcpy(candidates[candidate_count], candidate_url, sizeof(candidates[0]));
 #ifdef BACKEND_IP
-            if (strcmp(candidate_ip, BACKEND_IP) == 0) {
-                strlcpy(out, candidate_url, out_sz);
-                ESP_LOGI(TAG, "mDNS selected preferred compiled-in BACKEND_IP (%s): %s",
-                         BACKEND_IP, out);
-                matched_preferred = true;
-                break;
-            }
+        if (preferred == MAX_MDNS_RESULTS && strcmp(candidate_ip, BACKEND_IP) == 0) {
+            preferred = candidate_count;
+        }
 #endif
-            if (first_url[0] == '\0') {
-                strlcpy(first_url, candidate_url, sizeof(first_url));
-            }
+        candidate_count++;
+        if (!verify && preferred < candidate_count) {
+            break;
         }
     }
     mdns_query_results_free(results);
 
-    if (matched_preferred) {
+    if (preferred < candidate_count && (!verify || verify(candidates[preferred]))) {
+        strlcpy(out, candidates[preferred], out_sz);
         return true;
     }
-    if (first_url[0] != '\0') {
-        strlcpy(out, first_url, out_sz);
-        ESP_LOGI(TAG, "mDNS selected first discovered backend: %s", out);
-        return true;
+    for (size_t i = 0; i < candidate_count; i++) {
+        if (i != preferred && (!verify || verify(candidates[i]))) {
+            strlcpy(out, candidates[i], out_sz);
+            return true;
+        }
     }
 
     ESP_LOGW(TAG, "mDNS query ok but %d result(s), none usable", count);
     return false;
 }
 
+static bool ensure_mdns(void)
+{
+    static bool ready;
+    if (!ready) {
+        esp_err_t err = mdns_init();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "mDNS init failed: %s", esp_err_to_name(err));
+            return false;
+        }
+        ready = true;
+    }
+    return true;
+}
+
+bool backend_discovery_try_lan_fallback(const char *failed_url, bool (*verify)(const char *))
+{
+    if (!verify) return false;
+    char url[96];
+
+    if (!ensure_mdns() || !resolve_once(url, sizeof(url), failed_url, verify)) {
+        return false;
+    }
+
+    portENTER_CRITICAL(&s_url_lock);
+    /* A URL change made during the lookup takes precedence. */
+    bool failed_url_is_active = strcmp(active_url(), failed_url) == 0;
+    if (failed_url_is_active) {
+        strlcpy(s_base_url, url, sizeof(s_base_url));
+    }
+    portEXIT_CRITICAL(&s_url_lock);
+
+    if (failed_url_is_active) {
+        ESP_LOGI(TAG, "Using verified LAN backend for this boot: %s", url);
+    }
+    return failed_url_is_active;
+}
+
 static void discovery_task(void *arg)
 {
     char url[96];
-    char nvs_url[96] = {0};
-    bool has_nvs = get_nvs_backend_url(nvs_url, sizeof(nvs_url));
-
-    /* If NVS was explicitly configured, prime s_base_url immediately so callers don't wait */
-    if (has_nvs && s_base_url[0] == '\0') {
-        store_base_url(nvs_url);
-        ESP_LOGI(TAG, "Backend primed with NVS configured URL: %s", nvs_url);
-    }
-
-    /* Let boot-time allocations settle before creating the mDNS task */
+    /* Let boot-time allocations settle before querying mDNS. */
     vTaskDelay(pdMS_TO_TICKS(3000));
-    int max_attempts = has_nvs ? 2 : MAX_ATTEMPTS;
-    for (int attempt = 1; attempt <= max_attempts; attempt++) {
-        if (resolve_once(url, sizeof(url))) {
-            store_base_url(url);
-            ESP_LOGI(TAG, "Backend discovered via mDNS: %s", url);
+    for (int attempt = 1; attempt <= MAX_ATTEMPTS && !has_saved_url(); attempt++) {
+        if (resolve_once(url, sizeof(url), NULL, NULL)) {
+            portENTER_CRITICAL(&s_url_lock);
+            bool automatic = s_nvs_url[0] == '\0';
+            if (automatic) {
+                strlcpy(s_base_url, url, sizeof(s_base_url));
+            }
+            portEXIT_CRITICAL(&s_url_lock);
+            if (automatic) {
+                ESP_LOGI(TAG, "Backend discovered via mDNS: %s", url);
+            }
             break;
         }
-        ESP_LOGW(TAG, "Backend not found via mDNS (attempt %d/%d)", attempt, max_attempts);
+        ESP_LOGW(TAG, "Backend not found via mDNS (attempt %d/%d)", attempt, MAX_ATTEMPTS);
         vTaskDelay(pdMS_TO_TICKS(RETRY_DELAY_MS));
     }
-    if (s_base_url[0] == '\0') {
-        if (has_nvs) {
-            store_base_url(nvs_url);
-            ESP_LOGI(TAG, "Backend discovery falling back to NVS URL: %s", nvs_url);
-        } else {
-            ESP_LOGI(TAG, "Backend discovery using compiled-in fallback: %s", MIMI_BACKEND_URL);
-        }
+    portENTER_CRITICAL(&s_url_lock);
+    bool using_default = s_base_url[0] == '\0';
+    portEXIT_CRITICAL(&s_url_lock);
+    if (using_default) {
+        ESP_LOGI(TAG, "Backend discovery using compiled-in fallback: %s", MIMI_BACKEND_URL);
     }
     s_task_running = false;
     vTaskDelete(NULL);
@@ -253,16 +297,7 @@ static void discovery_task(void *arg)
 
 void backend_discovery_start(void)
 {
-    if (s_task_running) return;
-    static bool mdns_ready;
-    if (!mdns_ready) {
-        esp_err_t err = mdns_init();
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "mDNS init failed: %s", esp_err_to_name(err));
-            return;
-        }
-        mdns_ready = true;
-    }
+    if (s_task_running || has_saved_url() || !ensure_mdns()) return;
     s_task_running = true;
     if (xTaskCreatePinnedToCore(discovery_task, "backend_disc", 4096, NULL,
                                 tskIDLE_PRIORITY + 2, NULL, 0) != pdPASS) {
@@ -273,18 +308,18 @@ void backend_discovery_start(void)
 
 void backend_discovery_invalidate(void)
 {
+    portENTER_CRITICAL(&s_url_lock);
     if (s_nvs_url[0] != '\0') {
-        /* When an explicit URL is configured in NVS (e.g. cloud server),
-         * keep it primed rather than dropping to empty. */
-        store_base_url(s_nvs_url);
+        /* Keep the manual or verified LAN target for this boot. */
+        portEXIT_CRITICAL(&s_url_lock);
         return;
     }
-    if (s_base_url[0] == '\0' && s_task_running) {
-        return;   /* nothing cached and a lookup is already in flight */
-    }
-    if (s_base_url[0] != '\0') {
+    bool had_url = s_base_url[0] != '\0';
+    s_base_url[0] = '\0';
+    portEXIT_CRITICAL(&s_url_lock);
+
+    if (had_url) {
         ESP_LOGW(TAG, "cached backend URL dropped — re-discovering");
     }
-    s_base_url[0] = '\0';   /* readers now fall back to MIMI_BACKEND_URL */
     backend_discovery_start();   /* no-op if a pass is still running */
 }

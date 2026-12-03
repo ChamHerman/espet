@@ -537,14 +537,21 @@ void app_main(void)
     ESP_ERROR_CHECK(config_sync_init());
     ESP_ERROR_CHECK(agent_loop_init());
 
+    bool backend_setup_requested = wifi_onboard_ble_take_backend_request();
+
     /* Start Serial CLI first (works without WiFi) */
     ESP_ERROR_CHECK(serial_cli_init());
+
+    if (backend_setup_requested) {
+        wifi_onboard_ble_start(true);
+        return;
+    }
 
     /* Check if runtime connection loss requested immediate BLE onboarding */
     if (wifi_manager_is_ble_prov_requested()) {
         ESP_LOGW(TAG, "Wi-Fi connection lost at runtime. Entering BLE onboarding mode...");
         display_status_set("WiFi Setup (BLE)", "PROV_ESPET");
-        wifi_onboard_ble_start();
+        wifi_onboard_ble_start(false);
         return;
     }
 
@@ -556,8 +563,6 @@ void app_main(void)
         if (wifi_manager_wait_connected(60000) == ESP_OK) {
             wifi_ok = true;
             ESP_LOGI(TAG, "WiFi connected: %s", wifi_manager_get_ip());
-            /* Fetch remote MCP tools from backend server */
-            tool_registry_fetch_remote_tools();
         } else {
             ESP_LOGW(TAG, "WiFi connection timeout");
         }
@@ -567,7 +572,7 @@ void app_main(void)
 
     if (!wifi_ok) {
         ESP_LOGW(TAG, "Entering WiFi BLE onboarding mode...");
-        wifi_onboard_ble_start();  /* blocks, restarts on success */
+        wifi_onboard_ble_start(false);  /* blocks, restarts on success */
         return;  /* unreachable */
     }
 
@@ -595,7 +600,6 @@ void app_main(void)
         cron_service_start();
         heartbeat_start();
         ESP_ERROR_CHECK(ws_server_start());
-        config_sync_start();
 
         /* Hands-free wake word listener ("Hi ESP" -> Yes? -> command -> speaker) */
         esp_err_t v_err = voice_client_start();
@@ -603,15 +607,17 @@ void app_main(void)
             ESP_LOGW(TAG, "voice wake listener not started: %s", esp_err_to_name(v_err));
         }
 
-        /* mDNS resolve of backend URL — deliberately LAST so the internal-RAM
-         * mDNS task doesn't starve boot-time task creation; falls back to the
-         * compile-time IP until discovery succeeds. */
-        backend_discovery_start();
-
-        /* The boot-time fetch above used the compiled-in IP and likely failed;
-         * retry in the background once mDNS has found the real address. */
         xTaskCreate(remote_tools_fetch_task, "tools_fetch", 8192, NULL,
                     tskIDLE_PRIORITY + 2, NULL);
+
+        /* Check the backend after the other network services have started. */
+#if MIMI_CONFIG_SYNC_ENABLED
+        if (config_sync_start() != ESP_OK) {
+            backend_discovery_start();
+        }
+#else
+        backend_discovery_start();
+#endif
 
         ESP_LOGI(TAG, "All services started!");
         display_status_idle();   /* shows "Hi ESP to wake" */

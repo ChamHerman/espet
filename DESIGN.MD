@@ -145,6 +145,13 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
 
 ## 6. Components
 
+The BLE provisioning page uses separate Wi-Fi and Backend cards. Both groups
+are disabled until ESPET pairs. **Save & Connect** submits the settings together.
+Both cards stay visible during recovery. The Wi-Fi hint explains how to reuse saved
+credentials. Leaving the backend field blank preserves the saved URL. The
+**Use automatic LAN discovery** checkbox explicitly clears it and disables the URL
+input. For older backend-only firmware the Wi-Fi card explains why editing is disabled.
+
 - **Card** (`ui.tsx`): glass fill + hairline + radius 16; `hover` prop adds the
   lift + brighter border.
 - **Badge/Chip**: pill, 13 px, semantic tone (`ui.tsx` `Badge` tone

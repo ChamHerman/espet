@@ -18,6 +18,7 @@
 #include "esp_mac.h"
 
 #include "mimi_config.h"
+#include "onboard/wifi_onboard_ble.h"
 #include "wifi/wifi_manager.h"
 #include "cron/cron_service.h"
 
@@ -30,6 +31,8 @@ static const char *TAG = "cfg_sync";
 /* Buffer for the /api/skills/sync bundle: up to 16 skills x 8 KB content
    plus JSON overhead. PSRAM-first, rejected on overflow. */
 #define SKILLS_BUF_SIZE (192 * 1024)
+#define MIMI_BACKEND_HEALTH_TIMEOUT_MS 3000
+#define MIMI_BACKEND_RECONNECT_INTERVAL_S 10
 
 /* Section indexes */
 enum { SEC_USER = 0, SEC_SOUL, SEC_MEMORY, SEC_JOBS, SEC_DEVICE, SEC_SKILLS, SEC_COUNT };
@@ -497,7 +500,7 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
-static cJSON *fetch_json(const char *path, size_t buf_size)
+static cJSON *fetch_json(const char *base_url, const char *path, size_t buf_size, bool authenticated)
 {
     char *buf = heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) buf = malloc(buf_size);
@@ -512,23 +515,31 @@ static cJSON *fetch_json(const char *path, size_t buf_size)
     char url[256];
     char auth_hdr[96];
     char base[96];
-    backend_discovery_base_url(base, sizeof(base));
-    uint8_t mac[6] = {0};
-    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    if (!base_url) {
+        backend_discovery_base_url(base, sizeof(base));
+        base_url = base;
+    }
     char dev_id[20];
-    snprintf(dev_id, sizeof(dev_id), "ESP-%02X%02X%02X%02X%02X%02X",
-             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    char sep = strchr(path, '?') ? '&' : '?';
-    snprintf(url, sizeof(url), "%s%s%cdevice_id=%s", base, path, sep, dev_id);
-    snprintf(auth_hdr, sizeof(auth_hdr), "Bearer %s", MIMI_BACKEND_API_KEY);
+    if (authenticated) {
+        uint8_t mac[6] = {0};
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        snprintf(dev_id, sizeof(dev_id), "ESP-%02X%02X%02X%02X%02X%02X",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        char sep = strchr(path, '?') ? '&' : '?';
+        snprintf(url, sizeof(url), "%s%s%cdevice_id=%s", base_url, path, sep, dev_id);
+        snprintf(auth_hdr, sizeof(auth_hdr), "Bearer %s", MIMI_BACKEND_API_KEY);
+    } else {
+        snprintf(url, sizeof(url), "%s%s", base_url, path);
+    }
 
     esp_http_client_config_t config = {
         .url = url,
-        .timeout_ms = 10000,
+        .timeout_ms = authenticated ? 10000 : MIMI_BACKEND_HEALTH_TIMEOUT_MS,
         .event_handler = http_event_handler,
         .user_data = &body,
         .buffer_size = 4096,
         .crt_bundle_attach = esp_crt_bundle_attach,
+        .disable_auto_redirect = !authenticated,
     };
 
     esp_http_client_handle_t client = esp_http_client_init(&config);
@@ -537,8 +548,10 @@ static cJSON *fetch_json(const char *path, size_t buf_size)
         return NULL;
     }
     esp_http_client_set_method(client, HTTP_METHOD_GET);
-    esp_http_client_set_header(client, "Authorization", auth_hdr);
-    esp_http_client_set_header(client, "X-Device-Id", dev_id);
+    if (authenticated) {
+        esp_http_client_set_header(client, "Authorization", auth_hdr);
+        esp_http_client_set_header(client, "X-Device-Id", dev_id);
+    }
 
     esp_err_t err = esp_http_client_perform(client);
     int status = esp_http_client_get_status_code(client);
@@ -562,14 +575,14 @@ static cJSON *fetch_json(const char *path, size_t buf_size)
     return result;
 }
 
-static cJSON *fetch_config_bundle(void)
+static cJSON *fetch_config_bundle(const char *base_url)
 {
-    return fetch_json("/api/config", SYNC_BUF_SIZE);
+    return fetch_json(base_url, "/api/config", SYNC_BUF_SIZE, true);
 }
 
 static cJSON *fetch_skills_bundle(void)
 {
-    return fetch_json("/api/skills/sync", SKILLS_BUF_SIZE);
+    return fetch_json(NULL, "/api/skills/sync", SKILLS_BUF_SIZE, true);
 }
 
 /**
@@ -614,10 +627,10 @@ static void sync_skills(int64_t incoming_version)
 
 /* ── Sync cycle & task ───────────────────────────────────────── */
 
-static void sync_once(void)
+static bool sync_once(const char *base_url)
 {
-    cJSON *bundle = fetch_config_bundle();
-    if (!bundle) return;
+    cJSON *bundle = fetch_config_bundle(base_url);
+    if (!bundle) return false;
     /* Sync clock from backend server if server_epoch is present */
     cJSON *epoch_item = cJSON_GetObjectItem(bundle, "server_epoch");
     if (epoch_item && cJSON_IsNumber(epoch_item)) {
@@ -632,8 +645,9 @@ static void sync_once(void)
     cJSON *versions = cJSON_GetObjectItem(bundle, "versions");
     if (!versions || !cJSON_IsObject(versions)) {
         cJSON_Delete(bundle);
-        return;
+        return false;
     }
+    wifi_onboard_ble_backend_reachable();
 
     bool changed = false;
     for (int sec = 0; sec < SEC_COUNT; sec++) {
@@ -661,32 +675,92 @@ static void sync_once(void)
     }
 
     cJSON_Delete(bundle);
+    return true;
+}
+
+static bool backend_is_healthy(const char *base_url)
+{
+    cJSON *health = fetch_json(base_url, "/health", 4096, false);
+    const char *status = cJSON_GetStringValue(cJSON_GetObjectItem(health, "status"));
+    bool healthy = status && strcmp(status, "healthy") == 0 &&
+                   cJSON_IsObject(cJSON_GetObjectItem(health, "mcp_servers"));
+    cJSON_Delete(health);
+    return healthy;
+}
+
+static void check_backend_on_startup(void)
+{
+    for (;;) {
+        while (!wifi_manager_is_connected()) {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+        }
+
+        char base_url[96];
+        backend_discovery_base_url(base_url, sizeof(base_url));
+        if (backend_is_healthy(base_url) ||
+            (wifi_manager_is_connected() &&
+             backend_discovery_try_lan_fallback(base_url, backend_is_healthy))) {
+            return;
+        }
+
+        char current_url[96];
+        backend_discovery_base_url(current_url, sizeof(current_url));
+        if (!wifi_manager_is_connected() || strcmp(current_url, base_url) != 0) {
+            continue;
+        }
+        if (wifi_onboard_ble_auto_setup_available()) {
+            ESP_LOGW(TAG, "Backend URL and LAN discovery failed; opening BLE backend setup");
+            wifi_onboard_ble_request_auto_setup();
+        }
+        return;
+    }
+}
+
+static bool sync_or_reconnect(void)
+{
+    if (!wifi_manager_is_connected()) {
+        return false;
+    }
+
+    char base_url[96];
+    backend_discovery_base_url(base_url, sizeof(base_url));
+    /* A config error can also be an auth or payload issue. Check reachability
+     * before switching away from a working backend. */
+    if (sync_once(base_url) || backend_is_healthy(base_url)) {
+        return true;
+    }
+
+    if (!wifi_manager_is_connected() ||
+        !backend_discovery_try_lan_fallback(base_url, backend_is_healthy)) {
+        return false;
+    }
+
+    backend_discovery_base_url(base_url, sizeof(base_url));
+    sync_once(base_url);
+    return true;
 }
 
 static void sync_task_main(void *arg)
 {
     (void)arg;
 
-    /* Wait for network — config sync is useless without the backend */
-    while (!wifi_manager_is_connected()) {
-        vTaskDelay(pdMS_TO_TICKS(2000));
-    }
-    /* Small settle delay so the backend is reachable after association */
-    vTaskDelay(pdMS_TO_TICKS(5000));
+    check_backend_on_startup();
 
     ESP_LOGI(TAG, "Config sync started (every %us)", (unsigned)s_interval_s);
 
     for (;;) {
-        /* Re-run mDNS discovery each cycle so a changed backend IP self-heals */
-        backend_discovery_start();
-        sync_once();
+        bool backend_online = sync_or_reconnect();
         /* Sleep in 1s slices so a new interval from the web takes effect */
-        uint32_t remaining = s_interval_s;
+        uint32_t remaining = backend_online ? s_interval_s : MIMI_BACKEND_RECONNECT_INTERVAL_S;
         while (remaining > 0 && s_task) {
             if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) > 0) {
                 break;
             }
             remaining--;
+        }
+        /* Refresh discovery between cycles so a changed LAN IP self-heals. */
+        if (backend_online && wifi_manager_is_connected()) {
+            backend_discovery_start();
         }
     }
 }
