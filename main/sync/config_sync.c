@@ -659,17 +659,17 @@ static bool sync_once(const char *base_url)
 
         cJSON *v = cJSON_GetObjectItem(versions, SEC_NAMES[sec]);
         if (!v || !cJSON_IsNumber(v)) continue;
-        if ((int64_t)v->valuedouble <= s_applied_version[sec]) continue;
+        if ((int64_t)v->valuedouble == s_applied_version[sec]) continue;
 
         if (apply_section(sec, bundle) == ESP_OK) {
             changed = true;
         }
     }
 
-    /* Skills: separate pull, only when the version actually advanced */
+    /* Skills: separate pull, only when the version differs from last applied */
     cJSON *sv = cJSON_GetObjectItem(versions, "skills");
     if (sv && cJSON_IsNumber(sv) &&
-        (int64_t)sv->valuedouble > s_applied_version[SEC_SKILLS]) {
+        (int64_t)sv->valuedouble != s_applied_version[SEC_SKILLS]) {
         sync_skills((int64_t)sv->valuedouble);
     }
 
@@ -769,6 +769,82 @@ static void sync_task_main(void *arg)
 }
 
 /* ── Public API ──────────────────────────────────────────────── */
+esp_err_t config_sync_push_report(void)
+{
+    if (!wifi_manager_is_connected()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    char *cron_buf = read_text_file(MIMI_CRON_FILE);
+    cJSON *cron_root = cron_buf ? cJSON_Parse(cron_buf) : NULL;
+    free(cron_buf);
+
+    cJSON *jobs = NULL;
+    if (cron_root) {
+        cJSON *j = cJSON_GetObjectItem(cron_root, "jobs");
+        if (j && cJSON_IsArray(j)) {
+            jobs = cJSON_Duplicate(j, true);
+        }
+        cJSON_Delete(cron_root);
+    }
+    if (!jobs) {
+        jobs = cJSON_CreateArray();
+    }
+
+    cJSON *payload = cJSON_CreateObject();
+    if (!payload) {
+        cJSON_Delete(jobs);
+        return ESP_ERR_NO_MEM;
+    }
+    cJSON_AddItemToObject(payload, "jobs", jobs);
+    char *post_data = cJSON_PrintUnformatted(payload);
+    cJSON_Delete(payload);
+    if (!post_data) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    char base[96];
+    backend_discovery_base_url(base, sizeof(base));
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char dev_id[20];
+    snprintf(dev_id, sizeof(dev_id), "ESP-%02X%02X%02X%02X%02X%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+    char url[256];
+    snprintf(url, sizeof(url), "%s/api/config/report?device_id=%s", base, dev_id);
+    char auth_hdr[96];
+    snprintf(auth_hdr, sizeof(auth_hdr), "Bearer %s", MIMI_BACKEND_API_KEY);
+
+    esp_http_client_config_t config = {
+        .url = url,
+        .timeout_ms = 5000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        free(post_data);
+        return ESP_FAIL;
+    }
+    esp_http_client_set_method(client, HTTP_METHOD_POST);
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+    esp_http_client_set_header(client, "Authorization", auth_hdr);
+    esp_http_client_set_header(client, "X-Device-Id", dev_id);
+    esp_http_client_set_post_field(client, post_data, strlen(post_data));
+
+    esp_err_t err = esp_http_client_perform(client);
+    int status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+    free(post_data);
+
+    if (err == ESP_OK && status == 200) {
+        ESP_LOGI(TAG, "Pushed cron report to backend over HTTP");
+        return ESP_OK;
+    }
+    ESP_LOGW(TAG, "HTTP cron report failed (status=%d err=%s)", status, esp_err_to_name(err));
+    return ESP_FAIL;
+}
+
 void config_sync_trigger(void)
 {
     if (s_task) {

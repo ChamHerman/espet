@@ -35,4 +35,10 @@ esp_err_t config_sync_init(void);
  * Trigger an immediate config sync cycle.
  */
 void config_sync_trigger(void);
+
+/**
+ * Push current on-device cron jobs to backend over HTTP (fallback when WS is down).
+ */
+esp_err_t config_sync_push_report(void);
+
 esp_err_t config_sync_start(void);

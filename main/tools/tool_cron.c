@@ -2,6 +2,7 @@
 #include "cron/cron_service.h"
 #include "bus/message_bus.h"
 #include "channels/cloud_link/cloud_link.h"
+#include "sync/config_sync.h"
 
 #include <string.h>
 #include <time.h>
@@ -131,12 +132,17 @@ esp_err_t tool_cron_add_execute(const char *input_json, char *output, size_t out
         job.kind = CRON_KIND_AT;
         int64_t at_val = 0;
         int64_t delay_val = 0;
-        if (json_get_int64(root, "at_epoch", &at_val)) {
-            job.at_epoch = at_val;
-        } else if (json_get_int64(root, "in_seconds", &delay_val) && delay_val > 0) {
+        int64_t delay_mins = 0;
+        if (json_get_int64(root, "in_seconds", &delay_val) && delay_val > 0) {
             job.at_epoch = (int64_t)time(NULL) + delay_val;
+        } else if (json_get_int64(root, "delay_s", &delay_val) && delay_val > 0) {
+            job.at_epoch = (int64_t)time(NULL) + delay_val;
+        } else if (json_get_int64(root, "in_minutes", &delay_mins) && delay_mins > 0) {
+            job.at_epoch = (int64_t)time(NULL) + (delay_mins * 60);
+        } else if (json_get_int64(root, "at_epoch", &at_val)) {
+            job.at_epoch = at_val;
         } else {
-            snprintf(output, output_size, "Error: 'at' schedule requires 'at_epoch' (unix timestamp)");
+            snprintf(output, output_size, "Error: 'at' schedule requires 'at_epoch' or 'in_seconds'");
             cJSON_Delete(root);
             return ESP_ERR_INVALID_ARG;
         }
@@ -179,7 +185,9 @@ esp_err_t tool_cron_add_execute(const char *input_json, char *output, size_t out
     }
 
     ESP_LOGI(TAG, "cron_add: %s", output);
-    cloud_link_send_sync_report();
+    if (cloud_link_send_sync_report() != ESP_OK) {
+        config_sync_push_report();
+    }
     return ESP_OK;
 }
 
@@ -319,7 +327,9 @@ esp_err_t tool_cron_update_execute(const char *input_json, char *output, size_t 
     esp_err_t err = cron_update_job(id_copy, &patch);
     if (err == ESP_OK) {
         snprintf(output, output_size, "OK: Updated cron job %s", id_copy);
-        cloud_link_send_sync_report();
+        if (cloud_link_send_sync_report() != ESP_OK) {
+            config_sync_push_report();
+        }
     } else {
         snprintf(output, output_size, "Error: failed to update job (%s)", esp_err_to_name(err));
     }
@@ -354,7 +364,9 @@ esp_err_t tool_cron_remove_execute(const char *input_json, char *output, size_t 
     if (err == ESP_OK) {
         snprintf(output, output_size, "OK: Removed cron job %s", job_id_copy);
         cloud_link_send_job_deleted(job_id_copy);
-        cloud_link_send_sync_report();
+        if (cloud_link_send_sync_report() != ESP_OK) {
+            config_sync_push_report();
+        }
     } else if (err == ESP_ERR_NOT_FOUND) {
         snprintf(output, output_size, "Error: job '%s' not found", job_id_copy);
     } else {

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <time.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -21,6 +22,24 @@ static const char *TAG = "cron";
 static cron_job_t s_jobs[MAX_CRON_JOBS];
 static int s_job_count = 0;
 static TaskHandle_t s_cron_task = NULL;
+static SemaphoreHandle_t s_cron_mutex = NULL;
+
+static void cron_lock(void)
+{
+    if (!s_cron_mutex) {
+        s_cron_mutex = xSemaphoreCreateRecursiveMutex();
+    }
+    if (s_cron_mutex) {
+        xSemaphoreTakeRecursive(s_cron_mutex, portMAX_DELAY);
+    }
+}
+
+static void cron_unlock(void)
+{
+    if (s_cron_mutex) {
+        xSemaphoreGiveRecursive(s_cron_mutex);
+    }
+}
 
 static esp_err_t cron_save_jobs(void);
 
@@ -251,6 +270,7 @@ static void cron_process_due_jobs(void)
 
     bool changed = false;
 
+    cron_lock();
     for (int i = 0; i < s_job_count; i++) {
         cron_job_t *job = &s_jobs[i];
         if (!job->enabled) continue;
@@ -286,7 +306,7 @@ static void cron_process_due_jobs(void)
         }
 
         /* Job is due — fire it */
-        ESP_LOGI(TAG, "Cron job firing: %s (%s)", job->name, job->id);
+        ESP_LOGI(TAG, "Cron job firing: %s (%s) -> %s:%s", job->name, job->id, job->channel, job->chat_id);
 
         /* Push message to inbound queue */
         mimi_msg_t msg;
@@ -330,6 +350,10 @@ static void cron_process_due_jobs(void)
 
     if (changed) {
         cron_save_jobs();
+    }
+    cron_unlock();
+
+    if (changed) {
         cloud_link_send_sync_report();
     }
 }
@@ -381,7 +405,10 @@ static void compute_initial_next_run(cron_job_t *job)
 
 esp_err_t cron_service_init(void)
 {
-    return cron_load_jobs();
+    cron_lock();
+    esp_err_t err = cron_load_jobs();
+    cron_unlock();
+    return err;
 }
 
 esp_err_t cron_service_start(void)
@@ -391,6 +418,7 @@ esp_err_t cron_service_start(void)
         return ESP_OK;
     }
 
+    cron_lock();
     /* Recompute next_run for all enabled jobs that don't have one */
     time_t now = time(NULL);
     for (int i = 0; i < s_job_count; i++) {
@@ -404,6 +432,8 @@ esp_err_t cron_service_start(void)
             }
         }
     }
+    int count_snapshot = s_job_count;
+    cron_unlock();
 
     BaseType_t ok = xTaskCreate(
         cron_task_main,
@@ -419,7 +449,7 @@ esp_err_t cron_service_start(void)
     }
 
     ESP_LOGI(TAG, "Cron service started (%d jobs, check every %ds)",
-             s_job_count, MIMI_CRON_CHECK_INTERVAL_MS / 1000);
+             count_snapshot, MIMI_CRON_CHECK_INTERVAL_MS / 1000);
     return ESP_OK;
 }
 
@@ -434,7 +464,9 @@ void cron_service_stop(void)
 
 esp_err_t cron_add_job(cron_job_t *job)
 {
+    cron_lock();
     if (s_job_count >= MAX_CRON_JOBS) {
+        cron_unlock();
         ESP_LOGW(TAG, "Max cron jobs reached (%d)", MAX_CRON_JOBS);
         return ESP_ERR_NO_MEM;
     }
@@ -460,6 +492,7 @@ esp_err_t cron_add_job(cron_job_t *job)
              job->name, job->id,
              job->kind == CRON_KIND_EVERY ? "every" : "at",
              (long long)job->next_run);
+    cron_unlock();
     return ESP_OK;
 }
 
@@ -468,6 +501,7 @@ esp_err_t cron_update_job(const char *job_id, const cron_job_patch_t *patch)
     if (!job_id || !patch) {
         return ESP_ERR_INVALID_ARG;
     }
+    cron_lock();
     for (int i = 0; i < s_job_count; i++) {
         cron_job_t *job = &s_jobs[i];
         if (strcmp(job->id, job_id) != 0) {
@@ -523,14 +557,17 @@ esp_err_t cron_update_job(const char *job_id, const cron_job_patch_t *patch)
         cron_save_jobs();
         ESP_LOGI(TAG, "Updated cron job: %s (%s) enabled=%d next_run=%lld",
                  job->name, job->id, job->enabled ? 1 : 0, (long long)job->next_run);
+        cron_unlock();
         return ESP_OK;
     }
 
+    cron_unlock();
     return ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t cron_remove_job(const char *job_id)
 {
+    cron_lock();
     for (int i = 0; i < s_job_count; i++) {
         if (strcmp(s_jobs[i].id, job_id) == 0) {
             ESP_LOGI(TAG, "Removing cron job: %s (%s)", s_jobs[i].name, job_id);
@@ -542,10 +579,12 @@ esp_err_t cron_remove_job(const char *job_id)
             s_job_count--;
 
             cron_save_jobs();
+            cron_unlock();
             return ESP_OK;
         }
     }
 
+    cron_unlock();
     ESP_LOGW(TAG, "Cron job not found: %s", job_id);
     return ESP_ERR_NOT_FOUND;
 }
@@ -559,5 +598,8 @@ void cron_list_jobs(const cron_job_t **jobs, int *count)
 esp_err_t cron_reload_jobs(void)
 {
     /* config sync has already merged the new job list into the file */
-    return cron_load_jobs();
+    cron_lock();
+    esp_err_t err = cron_load_jobs();
+    cron_unlock();
+    return err;
 }
