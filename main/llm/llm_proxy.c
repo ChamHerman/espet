@@ -366,13 +366,13 @@ static bool llm_via_cloud(void)
 #endif
 }
 
-static esp_err_t llm_http_call(const char *post_data, resp_buf_t *rb, int *out_status)
+static esp_err_t llm_http_call(const char *post_data, resp_buf_t *rb, int *out_status, bool compact)
 {
     if (llm_via_cloud()) {
         size_t got = 0;
         esp_err_t err = cloud_link_llm_request(post_data, strlen(post_data),
                                                rb->data, rb->cap, &got,
-                                               out_status, 120000);
+                                               out_status, 120000, compact);
         if (err == ESP_OK) {
             rb->len = got;
         }
@@ -569,10 +569,8 @@ void llm_response_free(llm_response_t *resp)
     resp->tool_use = false;
 }
 
-esp_err_t llm_chat_tools(const char *system_prompt,
-                         cJSON *messages,
-                         const char *tools_json,
-                         llm_response_t *resp)
+static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages,
+                                  const char *tools_json, bool compact, llm_response_t *resp)
 {
     memset(resp, 0, sizeof(*resp));
 
@@ -583,10 +581,11 @@ esp_err_t llm_chat_tools(const char *system_prompt,
     cJSON_AddStringToObject(body, "model", s_model);
     cJSON_AddBoolToObject(body, "stream", false);
     bool use_openai = provider_is_openai() || llm_via_cloud();
+    int token_limit = compact && MIMI_LLM_MAX_TOKENS > 512 ? 512 : MIMI_LLM_MAX_TOKENS;
     if (use_openai) {
-        cJSON_AddNumberToObject(body, "max_completion_tokens", MIMI_LLM_MAX_TOKENS);
+        cJSON_AddNumberToObject(body, "max_completion_tokens", token_limit);
     } else {
-        cJSON_AddNumberToObject(body, "max_tokens", MIMI_LLM_MAX_TOKENS);
+        cJSON_AddNumberToObject(body, "max_tokens", token_limit);
     }
 
     if (use_openai) {
@@ -637,7 +636,7 @@ esp_err_t llm_chat_tools(const char *system_prompt,
     }
 
     int status = 0;
-    esp_err_t err = llm_http_call(post_data, &rb, &status);
+    esp_err_t err = llm_http_call(post_data, &rb, &status, compact);
     free(post_data);
 
     if (err != ESP_OK) {
@@ -860,4 +859,23 @@ esp_err_t llm_set_provider(const char *provider)
     safe_copy(s_provider, sizeof(s_provider), provider);
     ESP_LOGI(TAG, "Provider set to: %s", s_provider);
     return ESP_OK;
+}
+
+esp_err_t llm_chat_tools(const char *system_prompt, cJSON *messages,
+                         const char *tools_json, llm_response_t *resp)
+{
+    return llm_chat_request(system_prompt, messages, tools_json, false, resp);
+}
+
+esp_err_t llm_chat_compact_voice(const char *system_prompt, cJSON *messages, llm_response_t *resp)
+{
+    static const char controls[] =
+        "[{\"name\":\"request_full_context\","
+        "\"description\":\"Continue with device and connected tools, live data, memories and history.\","
+        "\"input_schema\":{\"type\":\"object\",\"properties\":{}}},"
+        "{\"name\":\"end_conversation\","
+        "\"description\":\"Close the voice follow-up window when the user wants to end this conversation.\","
+        "\"input_schema\":{\"type\":\"object\",\"properties\":{\"farewell\":{\"type\":\"string\","
+        "\"description\":\"Your brief spoken reply in the user's language.\"}},\"required\":[\"farewell\"]}}]";
+    return llm_chat_request(system_prompt, messages, controls, true, resp);
 }

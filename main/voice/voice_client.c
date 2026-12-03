@@ -6,7 +6,7 @@
  *            Continuous listening consumes virtually 0% CPU (simple RMS calculation).
  *   CAPTURE  When speech is detected, arms capture with a 250ms pre-roll from the
  *            ring buffer (so initial syllables like "Mi-" or "Hey" are preserved).
- *            Captures until 1.2s silence or 8s cap.
+ *            Captures until the wake silence threshold or the 15s cap.
  *   VERIFY   Audio is sent to backend /api/voice/transcribe (Whisper).
  *            Whisper transcribes and checks for configured wake words ("Mimi", "Hey Mimi", "米米", etc.).
  *            - If wake word NOT present: silently ignored (zero false actions).
@@ -14,14 +14,17 @@
  *                Remaining command is queued directly to agent ReAct loop!
  *            - If wake word only ("Mimi"):
  *                Plays pre-cached "Yes?" ack, opens command window, then queues follow-up.
- *   SPEAK    Agent reply routed to voice_client_speak() -> /api/voice/tts -> MAX98357A speaker.
+ *   SPEAK    A local voice reply plays through the speaker. After the echo guard,
+ *            listen briefly for another command in the same session.
  */
 
 #include "voice/voice_client.h"
+#include "voice/command_endpoint.h"
 #include "mimi_config.h"
 #include "display/display_status.h"
 #include "sync/backend_discovery.h"
 #include "tools/tool_audio.h"
+#include "tools/tool_camera.h"
 #include "bus/message_bus.h"
 #include "channels/telegram/telegram_bot.h"
 #include "esp_log.h"
@@ -38,6 +41,7 @@
 #include "mbedtls/base64.h"
 
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <math.h>
@@ -91,9 +95,9 @@ static const char *TAG = "voice";
 #define UTTERANCE_MAX_MS       VOICE_MAX_RECORD_MS /* flexible wake capture (ends on silence or 15s) */
 #define CMD_MAX_MS             VOICE_MAX_RECORD_MS /* flexible command capture (ends on silence or 15s) */
 #define CMD_MAX_SAMPLES        (TOOL_AUDIO_SAMPLE_RATE * CMD_MAX_MS / 1000)
-#define CMD_LEAD_MS            3500         /* initial silence / wait-for-speech timeout (3.5s) */
-#define CMD_SILENCE_MS         1200         /* endpointing trailing silence cutoff (1.2s) */
-#define CMD_MIN_SPEECH_MS      300          /* minimum speech duration to validate real utterance (300ms) */
+#define WAKE_SILENCE_MS        700          /* trailing silence for wake and one-shot utterances */
+#define CMD_LEAD_MS            3500         /* initial silence / wait-for-speech timeout */
+#define FOLLOWUP_LEAD_MS       6000         /* wait for another question after a spoken reply */
 #define CMD_SILENCE_RMS        280          /* trailing silence baseline threshold */
 #define VOICE_HTTP_TIMEOUT_MS  30000
 #define VOICE_HTTP_RX_MAX      (2 * 1024 * 1024)  /* PSRAM */
@@ -131,9 +135,12 @@ static volatile bool        s_agent_turn_active = false; /* agent/outbound turn 
 static int64_t              s_turn_start_ms  = 0;     /* watchdog timer for active agent turn */
 static uint32_t             s_next_turn_gen  = 0;     /* monotonic turn generation generator */
 static uint32_t             s_active_turn_gen = 0;    /* currently active turn generation */
+/* Protected by s_voice_mux. Only locally submitted voice turns may reopen the mic. */
+static uint32_t             s_conversation_gen;
+static int64_t              s_followup_deadline_ms;
 static volatile uint32_t    s_aborted_gen    = 0;     /* highest aborted turn generation */
 static volatile bool        s_has_aborted    = false; /* true once an abort has been issued */
-static volatile int64_t     s_mic_guard_until_ms = 0; /* post-playback echo guard deadline */
+static int64_t              s_mic_guard_until_ms = 0; /* post-playback echo guard deadline */
 static int                  s_consec_http_failures = 0; /* debounce backend_discovery_invalidate */
 static uint8_t             *s_ack_wav        = NULL;  /* "Yes?" cache */
 static size_t               s_ack_wav_len    = 0;
@@ -147,16 +154,25 @@ static uint32_t voice_next_turn_gen_locked(void)
     return s_next_turn_gen;
 }
 
-uint32_t voice_client_turn_begin(uint32_t turn_gen)
+static uint32_t begin_turn(uint32_t turn_gen, bool from_mic, uint32_t parent_gen)
 {
     int64_t now = esp_timer_get_time() / 1000;
     taskENTER_CRITICAL(&s_voice_mux);
+    if (parent_gen && (parent_gen != s_conversation_gen || !s_listen_enabled || !s_running ||
+                       (s_has_aborted && (int32_t)(s_aborted_gen - parent_gen) >= 0))) {
+        taskEXIT_CRITICAL(&s_voice_mux);
+        return 0;
+    }
     if (turn_gen == 0) {
         turn_gen = voice_next_turn_gen_locked();
     }
     bool already_aborted = s_has_aborted && ((int32_t)(s_aborted_gen - turn_gen) >= 0);
     if (!already_aborted) {
         if (!s_agent_turn_active || (int32_t)(turn_gen - s_active_turn_gen) >= 0) {
+            if (turn_gen != s_conversation_gen) {
+                s_followup_deadline_ms = 0;
+                s_conversation_gen = from_mic && s_listen_enabled ? turn_gen : 0;
+            }
             s_agent_turn_active = true;
             s_active_turn_gen = turn_gen;
             s_turn_start_ms = now;
@@ -164,6 +180,56 @@ uint32_t voice_client_turn_begin(uint32_t turn_gen)
     }
     taskEXIT_CRITICAL(&s_voice_mux);
     return turn_gen;
+}
+
+uint32_t voice_client_turn_begin(uint32_t turn_gen)
+{
+    return begin_turn(turn_gen, false, 0);
+}
+
+static bool followup_current(uint32_t gen)
+{
+    taskENTER_CRITICAL(&s_voice_mux);
+    bool current = gen && gen == s_conversation_gen && s_listen_enabled &&
+                   !(s_has_aborted && (int32_t)(s_aborted_gen - gen) >= 0);
+    taskEXIT_CRITICAL(&s_voice_mux);
+    return current;
+}
+
+/* Consume at most once, after playback's guard and before the window expires. */
+static uint32_t take_followup(int64_t now, int64_t *deadline)
+{
+    uint32_t gen = 0;
+    taskENTER_CRITICAL(&s_voice_mux);
+    if (s_followup_deadline_ms && now >= s_mic_guard_until_ms) {
+        *deadline = s_followup_deadline_ms;
+        s_followup_deadline_ms = 0;
+        if (now < *deadline && s_listen_enabled) {
+            gen = s_conversation_gen;
+        } else {
+            s_conversation_gen = 0;
+        }
+    }
+    taskEXIT_CRITICAL(&s_voice_mux);
+    return gen;
+}
+
+static void cancel_conversation(void)
+{
+    taskENTER_CRITICAL(&s_voice_mux);
+    s_conversation_gen = 0;
+    s_followup_deadline_ms = 0;
+    taskEXIT_CRITICAL(&s_voice_mux);
+}
+
+void voice_client_close_followup(uint32_t turn_gen)
+{
+    taskENTER_CRITICAL(&s_voice_mux);
+    if (turn_gen && turn_gen == s_conversation_gen) {
+        s_conversation_gen = 0;
+        s_followup_deadline_ms = 0;
+    }
+    taskEXIT_CRITICAL(&s_voice_mux);
 }
 
 void voice_client_turn_finished(uint32_t turn_gen)
@@ -279,14 +345,19 @@ static inline int32_t vad_trigger_threshold(void)
 static void mic_guard_start(uint32_t ms)
 {
     int64_t until = esp_timer_get_time() / 1000 + (int64_t)ms;
+    taskENTER_CRITICAL(&s_voice_mux);
     if (until > s_mic_guard_until_ms) {
         s_mic_guard_until_ms = until;
     }
+    taskEXIT_CRITICAL(&s_voice_mux);
 }
 
 static bool mic_guard_active(void)
 {
-    return (esp_timer_get_time() / 1000) < s_mic_guard_until_ms;
+    taskENTER_CRITICAL(&s_voice_mux);
+    int64_t until = s_mic_guard_until_ms;
+    taskEXIT_CRITICAL(&s_voice_mux);
+    return esp_timer_get_time() / 1000 < until;
 }
 
 /* -----------------------------------------------------------------------
@@ -389,6 +460,19 @@ static bool ack_fetch(void)
     }
     tool_audio_speaker_session_end();
     return ok;
+}
+
+static void queue_wake_notification(const char *text)
+{
+    mimi_msg_t msg = { .channel = MIMI_CHAN_TG_NOTICE };
+    strlcpy(msg.chat_id, telegram_get_last_chat_id(), sizeof(msg.chat_id));
+    if (!msg.chat_id[0]) return;
+
+    msg.content = strdup(text);
+    if (!msg.content || message_bus_try_push_outbound(&msg) != ESP_OK) {
+        free(msg.content);
+        ESP_LOGW(TAG, "Dropped Telegram wake notification (no memory or outbound queue full)");
+    }
 }
 
 static void ack_play(void)
@@ -787,11 +871,11 @@ static uint8_t *voice_tts_fetch(const char *text, size_t *out_len,
 
 static void word_wrap_oled(const char *text, char *l1, size_t l1_sz, char *l2, size_t l2_sz);
 
-static void voice_speak_internal(const char *text, const char *display_l1,
+static bool voice_speak_internal(const char *text, const char *display_l1,
                                  const char *display_l2, uint32_t turn_gen)
 {
     if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
-        return;
+        return false;
     }
 
     /* Update OLED immediately before blocking on HTTP TTS synthesis. */
@@ -814,12 +898,12 @@ static void voice_speak_internal(const char *text, const char *display_l1,
         if (turn_gen == 0 || !voice_client_is_turn_aborted(turn_gen)) {
             tool_audio_beep(BEEP_ERR_HZ, BEEP_MS * 2, BEEP_VOL);
         }
-        return;
+        return false;
     }
     if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
         free(wav);
         tool_audio_speaker_session_end();
-        return;
+        return false;
     }
     /* Refine OLED summary with backend keywords if no explicit/agent summary is held. */
     if (!(display_l1 && display_l1[0]) && !(display_l2 && display_l2[0]) &&
@@ -833,25 +917,26 @@ static void voice_speak_internal(const char *text, const char *display_l1,
         if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
             ESP_LOGW(TAG, "WAV playback interrupted for aborted turn gen=%lu",
                      (unsigned long)turn_gen);
-            return;
+            return false;
         }
         ESP_LOGE(TAG, "WAV playback failed: %s", esp_err_to_name(perr));
     }
     /* Extend hold for 5 seconds after speech completes (Speech Duration + 5s buffer) */
     display_status_extend_hold(5000);
+    return perr == ESP_OK;
 }
 
 /* -----------------------------------------------------------------------
  * Command phase: capture → STT → agent bus (used for 2-step wake)
  * --------------------------------------------------------------------- */
 
-static void voice_run_command(void)
+static void voice_run_command(uint32_t parent_gen, int64_t followup_deadline_ms)
 {
     /* Wait out the "Yes?" ack echo before opening the command window: the amp
      * tail + room reverb outlive the ack by hundreds of ms (field: the window
      * captured the echo and Whisper hallucinated a wake word from it →
      * "no command given" loop). */
-    vTaskDelay(pdMS_TO_TICKS(ACK_SETTLE_MS));
+    if (!parent_gen) vTaskDelay(pdMS_TO_TICKS(ACK_SETTLE_MS));
 
     /* Clear cache right before arming so no pre-existing audio is read */
     tool_audio_clear_cache();
@@ -864,69 +949,53 @@ static void voice_run_command(void)
         return;
     }
 
-    display_status_set("Listening...", "Say command");
-    ESP_LOGI(TAG, "[CMD] Listening for command (countdown %d ms starts now after 'Yes?')...", CMD_MAX_MS);
-
+    display_status_set(parent_gen ? "Your turn" : "Listening...", "Say command");
     int16_t scratch[VAD_CHUNK_SAMPLES];
-    size_t total = 0;
+    size_t filled = 0, total = 0, analyzed = 0;
+    size_t speech_begin = 0, speech_end = 0;
     int64_t start_ms = esp_timer_get_time() / 1000;
-    int64_t last_speech_ms = 0;
-    uint32_t speech_ms = 0;
-    bool heard_speech = false;
+    int64_t lead_ms = parent_gen ? followup_deadline_ms - start_ms : CMD_LEAD_MS;
+    command_endpoint_t endpoint = {0};
+    ESP_LOGI(TAG, "[CMD] %s listening (start within %lld ms, silence %d ms)",
+             parent_gen ? "follow-up" : "initial", (long long)lead_ms, COMMAND_TRAILING_MS);
 
     bool capturing = true;
-    while (capturing && s_running && !tool_audio_is_manual_active() && !tool_audio_is_speaker_busy()) {
+    while (capturing && s_running && !tool_audio_is_manual_active() && !tool_audio_is_speaker_busy() &&
+           (!parent_gen || followup_current(parent_gen))) {
         size_t written = 0;
         bool full = false;
-        capturing = tool_audio_rx_read(scratch, VAD_CHUNK_SAMPLES, &written,
-                                       &total, &full, VAD_CHUNK_MS);
-
-        if (written > 0) {
-            int32_t rms = calc_ac_rms(scratch, written);
-            /* Only count as real speech if rms reaches speech level */
-            if (rms >= vad_trigger_threshold()) {
-                if (!heard_speech) {
-                    heard_speech = true;
-                }
-                last_speech_ms = esp_timer_get_time() / 1000;
-                speech_ms += VAD_CHUNK_MS;
+        capturing = tool_audio_rx_read(scratch + filled, VAD_CHUNK_SAMPLES - filled,
+                                       &written, &total, &full, VAD_CHUNK_MS);
+        int64_t elapsed = esp_timer_get_time() / 1000 - start_ms;
+        filled += written;
+        if (filled == VAD_CHUNK_SAMPLES) {
+            analyzed += filled;
+            bool loud = calc_ac_rms(scratch, filled) >= vad_trigger_threshold();
+            bool first = !endpoint.heard_speech;
+            if (command_endpoint_frame(&endpoint, loud, elapsed)) {
+                if (first) speech_begin = analyzed - COMMAND_ONSET_FRAMES * VAD_CHUNK_SAMPLES;
+                speech_end = analyzed;
             }
+            filled = 0;
         }
-        if (full) {
-            break;
-        }
-
-        int64_t now = esp_timer_get_time() / 1000;
-
-        /* 1. Initial silence timeout (no speech within 3.5s) */
-        if (!heard_speech && (now - start_ms >= CMD_LEAD_MS)) {
-            ESP_LOGI(TAG, "[CMD] wait-for-speech timeout (%d ms) — no speech detected", CMD_LEAD_MS);
-            tool_audio_capture_disarm();
-            telegram_send_to_last_chat("⏱️ Listening timed out (no speech heard).");
-            tool_audio_beep(BEEP_TIMEOUT_HZ, BEEP_MS, BEEP_VOL);
-            tool_audio_clear_cache();
-            s_vad_busy = false;
-            display_status_idle();
-            return;
-        }
-
-        /* 2. Trailing silence cutoff (speech ended with >= 1.2s silence) */
-        if (heard_speech && (speech_ms >= CMD_MIN_SPEECH_MS) && (now - last_speech_ms >= CMD_SILENCE_MS)) {
-            ESP_LOGI(TAG, "[CMD] speech ended with %lld ms trailing silence (speech_ms=%u)",
-                     (long long)(now - last_speech_ms), (unsigned)speech_ms);
-            break;
-        }
-
-        /* 3. Hard cap reached (15.0s) */
-        if (now - start_ms >= CMD_MAX_MS) {
-            ESP_LOGI(TAG, "[CMD] full %d ms countdown reached", CMD_MAX_MS);
-            break;
-        }
+        command_status_t status = command_endpoint_status(&endpoint, elapsed, lead_ms);
+        if (status != COMMAND_LISTEN || full || elapsed >= CMD_MAX_MS) break;
     }
 
     tool_audio_capture_disarm();
-    if (tool_audio_was_capture_preempted()) {
-        ESP_LOGI(TAG, "[CMD] preempted by speaker playback — discarding partial command capture");
+    if (!s_running || tool_audio_was_capture_preempted() || tool_audio_is_manual_active() ||
+        tool_audio_is_speaker_busy() || (parent_gen && !followup_current(parent_gen))) {
+        ESP_LOGI(TAG, "[CMD] interrupted; discarding partial capture");
+        s_vad_busy = false;
+        display_status_idle();
+        return;
+    }
+    if (!endpoint.heard_speech) {
+        ESP_LOGI(TAG, "[CMD] no speech before timeout; returning to wake listener");
+        if (!parent_gen) {
+            telegram_send_to_last_chat("⏱️ Listening timed out (no speech heard).");
+            tool_audio_beep(BEEP_TIMEOUT_HZ, BEEP_MS, BEEP_VOL);
+        }
         tool_audio_clear_cache();
         s_vad_busy = false;
         display_status_idle();
@@ -954,8 +1023,19 @@ static void voice_run_command(void)
         return;
     }
 
-    ESP_LOGI(TAG, "=== voice pipeline: STT (%u samples / %u ms) ===",
-             (unsigned)samples, (unsigned)dur);
+    /* Avoid diluting a short word with seconds of leading and trailing quiet
+     * at the backend RMS gate. Preserve 250 ms of context on both sides. */
+    size_t offset = speech_begin > VAD_PREROLL_SAMPLES ? speech_begin - VAD_PREROLL_SAMPLES : 0;
+    size_t end = speech_end + VAD_PREROLL_SAMPLES;
+    if (end > samples) end = samples;
+    if (end <= offset) {
+        s_vad_busy = false;
+        display_status_idle();
+        return;
+    }
+    pcm += offset;
+    samples = end - offset;
+    ESP_LOGI(TAG, "[CMD] sending %u samples to STT (recorded %u ms)", (unsigned)samples, (unsigned)dur);
 
     voice_stt_result_t stt_res = {0};
     bool ok = voice_client_transcribe_with_mode(pcm, samples, "command", &stt_res);
@@ -1003,6 +1083,15 @@ static void voice_run_command(void)
         return;
     }
 
+    if (parent_gen && !followup_current(parent_gen)) {
+        ESP_LOGI(TAG, "[CMD] follow-up closed");
+        free(cmd_text);
+        tool_audio_ring_flush();
+        s_vad_busy = false;
+        display_status_idle();
+        return;
+    }
+
     /* Queue agent work first so LLM processing runs in parallel with Telegram echo */
     char *you_msg = NULL;
     size_t you_sz = strlen("🗣️ You: \"\"") + strlen(cmd_text) + 1;
@@ -1011,12 +1100,20 @@ static void voice_run_command(void)
         snprintf(you_msg, you_sz, "🗣️ You: \"%s\"", cmd_text);
     }
 
-    uint32_t new_gen = voice_client_turn_begin(0);
+    uint32_t new_gen = begin_turn(0, true, parent_gen);
+    if (!new_gen) {
+        free(cmd_text);
+        free(you_msg);
+        s_vad_busy = false;
+        display_status_idle();
+        return;
+    }
     mimi_msg_t msg = {0};
     strlcpy(msg.channel, MIMI_CHAN_SYSTEM, sizeof(msg.channel));
     strlcpy(msg.chat_id, "voice", sizeof(msg.chat_id));
     msg.content = cmd_text;                    /* bus takes ownership */
     msg.turn_gen = new_gen;
+    display_status_set(MIMI_AGENT_WORKING_STATUS, "");
     esp_err_t perr = message_bus_push_inbound(&msg);
     if (perr != ESP_OK) {
         ESP_LOGE(TAG, "inbound push failed: %s", esp_err_to_name(perr));
@@ -1026,10 +1123,8 @@ static void voice_run_command(void)
         s_vad_busy = false;
         display_status_idle();
     } else {
-        ESP_LOGI(TAG, "transcript queued to agent (gen=%lu): %.60s",
-                 (unsigned long)new_gen, cmd_text);
+        ESP_LOGI(TAG, "transcript queued to agent (gen=%lu)", (unsigned long)new_gen);
         s_vad_busy = false;
-        display_status_set("Thinking...", "");
         if (you_msg) {
             telegram_send_to_last_chat(you_msg);
         }
@@ -1115,6 +1210,20 @@ static void voice_task(void *arg)
             tool_audio_clear_cache();   /* drop everything buffered during the pause */
             vad_filled = 0;
             consec_speech = 0;
+        }
+
+        int64_t deadline = 0;
+        uint32_t parent_gen = take_followup(esp_timer_get_time() / 1000, &deadline);
+        if (parent_gen && followup_current(parent_gen)) {
+            s_vad_busy = true;
+            tool_camera_stream_pause_for_voice(true);
+            voice_run_command(parent_gen, deadline);
+            /* Success installed a new generation. Timeout, stop and errors close this one. */
+            voice_client_close_followup(parent_gen);
+            tool_camera_stream_pause_for_voice(false);
+            vad_filled = 0;
+            consec_speech = 0;
+            continue;
         }
 
         /* Read one VAD chunk from the ring */
@@ -1210,8 +1319,8 @@ static void voice_task(void *arg)
                 }
                 int64_t cur_ms = esp_timer_get_time() / 1000;
                 /* Stop on trailing silence */
-                if (cur_ms - last_voice_ms >= CMD_SILENCE_MS) {
-                    ESP_LOGI(TAG, "[utterance] silence timeout (%d ms)", CMD_SILENCE_MS);
+                if (cur_ms - last_voice_ms >= WAKE_SILENCE_MS) {
+                    ESP_LOGI(TAG, "[utterance] silence timeout (%d ms)", WAKE_SILENCE_MS);
                     break;
                 }
                 /* Hard cap for utterance (15.0s) */
@@ -1283,9 +1392,9 @@ static void voice_task(void *arg)
             if (stt_res.text && strlen(stt_res.text) > 0) {
                 /* Case 1: One-shot command! E.g. "Hey Mimi turn on the LED" */
                 ESP_LOGI(TAG, "*** ONE-SHOT COMMAND: '%.60s' ***", stt_res.text);
-                display_status_set("Thinking...", "");
+                display_status_set(MIMI_AGENT_WORKING_STATUS, "");
 
-                uint32_t new_gen = voice_client_turn_begin(0);
+                uint32_t new_gen = begin_turn(0, true, 0);
                 mimi_msg_t msg = {0};
                 strlcpy(msg.channel, MIMI_CHAN_SYSTEM, sizeof(msg.channel));
                 strlcpy(msg.chat_id, "voice", sizeof(msg.chat_id));
@@ -1305,20 +1414,22 @@ static void voice_task(void *arg)
                     char notif[384];
                     snprintf(notif, sizeof(notif), "🎤 Wake word matched: %s\n🗣️ You: \"%s\"",
                              stt_res.wake_word ? stt_res.wake_word : "ESPET", stt_res.text);
-                    telegram_send_to_last_chat(notif);
+                    queue_wake_notification(notif);
                 }
                 s_vad_busy = false;
             } else {
                 /* Case 2: Wake word only! E.g. "Mimi" or "Hey Mimi" */
                 ESP_LOGI(TAG, "*** WAKE WORD ONLY — playing 'Yes?' and listening for command ***");
-                telegram_send_to_last_chat("🎤 I heard you! Listening for your command...");
+                tool_camera_stream_pause_for_voice(true);
+                queue_wake_notification("🎤 I heard you! Listening for your command...");
                 ack_play();
                 /* voice_run_command() waits out ACK_SETTLE_MS internally, which
                  * covers the ack's amp tail + room reverb. Only the ring/DMA
                  * needs flushing here. */
                 tool_audio_clear_cache();
 
-                voice_run_command();
+                voice_run_command(0, 0);
+                tool_camera_stream_pause_for_voice(false);
                 s_vad_busy = false;
             }
 
@@ -1370,7 +1481,8 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
         return false;
     }
 
-    voice_speak_internal(text, line1, line2, turn_gen);
+    if (turn_gen == 0) cancel_conversation();
+    bool played = voice_speak_internal(text, line1, line2, turn_gen);
     /* Echo guard: drop mic input for ECHO_GUARD_MS after playback. The amp
      * tail + room reverb outlive the WAV by hundreds of ms; without this the
      * VAD re-triggered 330 ms after TTS end and Whisper hallucinated the wake
@@ -1378,14 +1490,22 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
     mic_guard_start(ECHO_GUARD_MS);
     /* Clear cache so wake listener starts completely fresh */
     tool_audio_clear_cache();
+    taskENTER_CRITICAL(&s_voice_mux);
+    /* The thinking watchdog can expire during a long answer. The originating
+     * generation remains authoritative until superseded, cancelled or aborted. */
+    if (played && turn_gen && turn_gen == s_conversation_gen && s_running && s_listen_enabled &&
+        !(s_has_aborted && (int32_t)(s_aborted_gen - turn_gen) >= 0)) {
+        s_followup_deadline_ms = s_mic_guard_until_ms + FOLLOWUP_LEAD_MS;
+    }
+    taskEXIT_CRITICAL(&s_voice_mux);
     voice_client_turn_finished(turn_gen);
 
     bool aborted = (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen));
     if (!aborted) {
         display_status_idle();
-        ESP_LOGI(TAG, "voice reply complete — %d ms echo guard, listening for wake up again", ECHO_GUARD_MS);
+        ESP_LOGI(TAG, "voice reply complete — %d ms echo guard, returning to listener", ECHO_GUARD_MS);
     }
-    return !aborted;
+    return played && !aborted;
 }
 
 static void voice_tts_worker_task(void *arg)
@@ -1555,6 +1675,7 @@ esp_err_t voice_client_start(void)
 void voice_client_stop(void)
 {
     s_running = false;
+    cancel_conversation();
     tool_audio_rx_stream_stop();
 }
 
@@ -1563,6 +1684,7 @@ void voice_client_set_listen(bool enable)
     s_listen_enabled = enable;
     ESP_LOGI(TAG, "VAD real-time wake listener %s", enable ? "ENABLED" : "DISABLED");
     if (!enable) {
+        cancel_conversation();
         tool_audio_clear_cache();
     }
 }

@@ -3,6 +3,7 @@
 #include "mimi_config.h"
 
 #include <stdio.h>
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 #include <dirent.h>
@@ -97,6 +98,45 @@ esp_err_t session_append(const char *chat_id, const char *role, const char *cont
 
     free(line);
     return ESP_OK;
+}
+
+static bool read_tail(FILE *file, char *buf, size_t size)
+{
+    if (fseek(file, 0, SEEK_END) != 0) return false;
+    long end = ftell(file);
+    if (end < 0) return false;
+    size_t n = (size_t)end < size ? (size_t)end : size - 1;
+    long start = end - (long)n;
+    if (fseek(file, start ? start - 1 : 0, SEEK_SET) != 0) return false;
+    bool partial = start && fgetc(file) != '\n';
+    if (fread(buf, 1, n, file) != n) return false;
+    buf[n] = '\0';
+    if (partial) {
+        char *next = strchr(buf, '\n');
+        if (next) memmove(buf, next + 1, strlen(next + 1) + 1);
+        else buf[0] = '\0';
+    }
+    return true;
+}
+
+esp_err_t session_read_tail(const char *chat_id, char *buf, size_t size)
+{
+    if (!buf || size < 2) return ESP_ERR_INVALID_ARG;
+    buf[0] = '\0';
+    char path[64];
+    session_path(chat_id, path, sizeof(path));
+    session_lock();
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        esp_err_t err = errno == ENOENT ? ESP_OK : ESP_FAIL;
+        session_unlock();
+        return err;
+    }
+    bool ok = read_tail(f, buf, size);
+    fclose(f);
+    session_unlock();
+    if (!ok) buf[0] = '\0';
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t session_get_history_json(const char *chat_id, char *buf, size_t size, int max_msgs)

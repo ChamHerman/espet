@@ -203,8 +203,14 @@ static esp_err_t display_hw_init(void)
 static face_state_t map_status_to_face(const char *l1, const char *l2)
 {
     if (!l1 || !l1[0]) return FACE_STATE_IDLE;
+    if (strcmp(l1, MIMI_AGENT_WORKING_STATUS) == 0 && (!l2 || !l2[0])) {
+        return FACE_STATE_WORKING;
+    }
     if (strcasecmp(l1, "Say Hey ESPET") == 0 || strcasecmp(l1, "idle") == 0) {
         return FACE_STATE_IDLE;
+    }
+    if (l2 && strcmp(l2, "Say command") == 0) {
+        return FACE_STATE_TEXT;
     }
     if (strcasestr(l1, "Listening") || strcasestr(l1, "Say command")) {
         return FACE_STATE_LISTEN;

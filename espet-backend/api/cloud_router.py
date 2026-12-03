@@ -116,7 +116,7 @@ def pop_recent_photo_url() -> str | None:
 async def _broadcast_to_web_chat(chat_id: str, text: str, image: str | None = None) -> None:
     if not _web_chat_clients:
         return
-    if text == "⏳ Thinking...":
+    if text in ("ESPETing...", "ESPeting...", "⏳ Thinking..."):
         frame = json.dumps({"type": "status", "status": "thinking"})
     else:
         img_url = image or pop_recent_photo_url()
@@ -335,7 +335,10 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
                          "ok": False, "status": 0,
                          "body": json.dumps({"error": "empty llm body"})}))
                     continue
-                asyncio.create_task(_llm_relay(websocket, request_id, body_str, device_id=device_id))
+                asyncio.create_task(_llm_relay(
+                    websocket, request_id, body_str, device_id=device_id,
+                    compact=frame.get("context_mode") == "compact",
+                ))
 
             elif ftype == "ping":
                 await websocket.send_text(json.dumps({"type": "pong"}))
@@ -796,7 +799,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
 
         # --- RAG & Repair Action Context Injection ---
         messages = body.get("messages")
-        if isinstance(messages, list) and messages:
+        if not compact and isinstance(messages, list) and messages:
             user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
             expand_tool_documentation(messages, device_id)
             _add_connected_mcp_capabilities(body, user_query)
@@ -859,7 +862,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
         await _reply(resp.status_code == 200, resp.status_code, resp.text)
-        if resp.status_code == 200:
+        if resp.status_code == 200 and not compact:
             asyncio.create_task(_capture_episodic_action(device_id, resp.text))
             if user_query:
                 async def _safe_extract():

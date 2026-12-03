@@ -192,13 +192,17 @@ outbound dispatch task → agent_loop_start → backend_discovery_start (last)
 
 ### 3.2 The agent loop (`agent/agent_loop.c`) — ReAct pattern
 
+Each voice agent turn starts with the model, including greetings and follow-ups. The compact request contains the current message, excerpts of SOUL.md (512 bytes) and USER.md (384 bytes), and up to four recent messages (384 bytes each) from the final 8 KiB of the shared session. It exposes only two conversation controls. The model can answer immediately, call `request_full_context` to rerun the original request once through the full agent below, or call `end_conversation` with its own farewell to close the follow-up window. The compact relay skips memory lookup and MCP expansion. Only the final answer is delivered and saved.
+
 1. **Context build** (`context_builder.c`): system prompt = `SOUL.md` (personality) +
    `USER.md` (profile) + `MEMORY.md` (long-term memory) + recent daily notes + loaded
    skill files + the tool list (local registry + remote schemas from `GET /api/tools`)
    + recent conversation history (`session_mgr.c`).
 2. **LLM call** (`llm_proxy.c`): streams from the configured provider (cloud OpenAI-compatible
-   such as `apihub.agnes-ai.com`, local LM Studio via `HOST_IP:1234`, or Anthropic). Optionally emits a working
-   status to the caller's channel.
+   such as `apihub.agnes-ai.com`, local LM Studio via `HOST_IP:1234`, or Anthropic). The OLED shows
+   `ESPETing` with zero to three trailing dots, advancing every ~300 ms while the agent prepares
+   and waits for the model. With working notices enabled, Telegram sends `ESPETing...` once per
+   turn and the Cloud Link dashboard uses it to start its spinner.
 3. **Dispatch**: the LLM answers with either `text` (→ outbound queue → speaker/
    chat) or `tool_use`. The main model produces a single-pass `[OLED: Line 1 | Line 2]` header
    at the start of final conversational text responses; `agent_loop.c` parses and extracts this tag immediately
@@ -671,7 +675,7 @@ The ambient floor is a min-statistics estimator (instant fall, bounded rise ~750
 runs on **every** frame, so it converges even in a loud room where all frames exceed the fixed
 threshold. When speech is detected, it captures the utterance with a 250ms pre-roll (rewinding
 the I2S ring buffer by 4000 samples so the wake word prefix is preserved intact) until 700ms
-silence or 2.5 s cap, then sends it to the FastAPI backend (`POST /api/voice/transcribe`).
+silence or a 15 s cap, then sends it to the FastAPI backend (`POST /api/voice/transcribe`).
 Whisper (with a **neutral/empty** `initial_prompt` — wake words in the prompt were verified to
 bias the decoder into hallucinating the wake word from noise/echo) verifies whether the utterance
 begins with any configured wake word (e.g., `"mimi"`, `"hey mimi"`, `"expert"`, `"hey expert"`,
@@ -683,7 +687,14 @@ hallucinated wake words:
   leading wake words are also stripped, e.g. "米米 米米" → no command) and returns the command
   text; ESP32 queues it immediately to the ReAct agent loop!
 - If wake word only ("Hey Mimi"): ESP32 plays the pre-cached "Yes?" ack, waits `ACK_SETTLE_MS`
-  (450 ms) for the ack echo to decay, then opens the command window.
+  (450 ms) for the ack echo to decay, then opens the command window. A follow-up command
+  waits up to 3.5 seconds for three consecutive 32 ms speech frames and ends after two seconds of trailing silence, with a 15-second recording limit. The OLED displays “Say command” as text when follow-up capture is armed. Both spoken wake paths enqueue Telegram notices
+  without waiting for network I/O. The outbound dispatcher uses the chat ID captured at wake
+  and sends via Cloud Link or the direct bot. A full queue drops the notice and logs a warning.
+During the two-step voice interaction, the device pauses live and background-watch camera stream frames from wake acknowledgement through command transcription. Capture, timeout, and transcription error paths all release the pause. Start and stop requests still determine whether streaming resumes.
+
+After a locally initiated voice reply plays successfully, the 700 ms echo guard runs before the OLED shows “Your turn”. The user has six seconds to start a follow-up without repeating the wake word. Subsequent commands use the same voice session, camera pause and endpoint rules. The device submits the detected speech with 250 ms margins to STT. Silence closes the window quietly. When the model recognizes a sign-off it can close the follow-up window for that turn and speak its farewell. Non-voice replies and failed or aborted playback do not open the window.
+
 Agent replies are routed via `voice_client_speak()` → `POST /api/voice/tts` → MAX98357A speaker.
 
 **Generation-Scoped Wake-Word Barge-In, Speaker Serialization & Echo Guard**:
@@ -698,7 +709,7 @@ The voice client separates local VAD capture state (`s_vad_busy`) from active tu
 [LISTEN ] voice_wake task monitors mic stream via energy VAD (32 ms frames, adaptive threshold,
           floor-tracked: max(420, 1.33×ambient), cap 14000; 3 consecutive frames to trigger)
 [CAPTURE] Speech detected → arm capture with 250 ms pre-roll from ring buffer
-          Captures until 1200 ms silence (adaptive cutoff ≈1.25×ambient) or 15 s utterance cap
+          Captures until 700 ms silence (adaptive cutoff ≈1.25×ambient) or 15 s utterance cap
 [VERIFY ] POST /api/voice/transcribe ──▶ backend faster-whisper (neutral prompt)
           ├─ rms < voice_min_rms ──▶ skip STT, no wake
           ├─ Wake not matched ──▶ silent ignore, flush ring, resume listening
@@ -720,6 +731,8 @@ Configurable in `espet-backend/config.py` / `.env`: `voice_wake_words` (default:
 `voice_stt_beam_size` (default `1` — greedy fast decoding), `voice_stt_compute_type` (default `auto`),
 `voice_language` (None = auto), `voice_tts_voice`, `voice_stt_prompt` (default empty — never put wake words here),
 `voice_min_avg_logprob`, `voice_max_no_speech_prob`, `voice_min_rms`.
+The local December 2 voice trial overrides `VOICE_WAKE_WORDS` in the backend .env with “Hey ABC” / “嘿 ABC”, including spaced-letter transcripts. Reloading the backend applies it to the device.
+
 ### 7.2 Reactive (Jeff): *"Email Dr Wong a summary of my proposal doc"*
 
 ```
@@ -1487,12 +1500,14 @@ Append-only session log. Newest first. One line per change:
 - 2026-11-30 — Cleaned up README, MIT LICENSE, ESP-IDF `v5.5.4` pinning, and deleted retired 3D avatar & contributing files: deleted `espet-backend/tools/toy-entry.js`, `espet-backend/static/vendor/toy.bundle.js`, `espet-backend/static/vendor/models/robot.glb`, `espet-backend/src/components/ToyAvatar.tsx`, `espet-backend/src/views/Agent.tsx`, `espet-backend/src/views/avatar.ts`, and `CONTRIBUTING.md`; removed `/api/ui/avatar` endpoints and `config_store` avatar helpers (`get_avatar`/`update_avatar`), removed `three`/`build:vendor` from `espet-backend/package.json` and `AvatarState` from `src/{types.ts,api.ts}` and rebuilt `static/vendor/app/`; updated `README.md` (removed `Role & Focus`, FYP wording, contributing link, and 3D references; linked `@jeffwgg`), updated `LICENSE` to `ChamHerman`, and pinned ESP-IDF to `v5.5.4` across `README.md`, `AGENTS.md`, `.github/workflows/{build,release}.yml`, `scripts/*.sh`, and `skills/deploy/SKILL.md` (files: README.md, LICENSE, AGENTS.md, CONTRIBUTING.md, .github/workflows/build.yml, .github/workflows/release.yml, scripts/*.sh, skills/deploy/SKILL.md, espet-backend/package.json, espet-backend/README.md, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/src/{types.ts,api.ts}, espet-backend/static/index.html, espet-backend/static/vendor/**, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Increased the firmware's remote tool response buffer from 4 KiB to 16 KiB in PSRAM and added explicit errors for oversized HTTP responses, malformed execution responses, and results that exceed the caller's output buffer (files: main/tools/tool_registry.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Added GitHub and Lucidchart MCP connections, live access to all discovered read/write tools, and bounded tools for catalog discovery and result paging (files: espet-backend/mcp/, espet-backend/api/, espet-backend/src/, main/agent/agent_loop.c, main/tools/tool_registry.c, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Displayed `ESPETing...` as OLED text while the agent processes a request and used the same working notice for Telegram, with silent delivery and Cloud Link spinner support (files: main/mimi_config.h, main/agent/agent_loop.c, main/mimi.c, main/voice/voice_client.c, espet-backend/api/cloud_router.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Made a blank Backend URL in BLE setup clear the saved URL so ESPET can discover the backend over mDNS after joining Wi-Fi (files: docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Split the BLE provisioning form into Wi-Fi and Backend sections with a shared Save & Connect action (files: docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Added Start BLE over USB and temporary backend-only provisioning so users can save or clear the backend URL while retaining Wi-Fi credentials (files: main/onboard/wifi_onboard_ble.c, main/onboard/wifi_onboard_ble.h, main/cli/serial_cli.c, main/mimi.c, main/CMakeLists.txt, main/sync/backend_discovery.c, main/sync/backend_discovery.h, docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Replaced the USB wake button with automatic backend-only BLE recovery after startup health checks fail, retaining saved Wi-Fi and limiting recovery to one session until reset (files: main/sync/config_sync.c, main/onboard/wifi_onboard_ble.c, main/onboard/wifi_onboard_ble.h, main/mimi.c, main/cli/serial_cli.c, docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Kept the saved backend URL when Wi-Fi provisioning is submitted with a blank URL. Backend-only setup still uses blank to select automatic discovery (files: docs/ble_prov.html, espet-backend/static/ble_prov.html, docs/WIFI_BLE_PROVISIONING.md, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Added verified LAN backend fallback before automatic BLE recovery. LAN fallback is temporary and only an explicit save or clear changes the manual URL (files: main/sync/backend_discovery.c, main/sync/backend_discovery.h, main/sync/config_sync.c, docs/WIFI_BLE_PROVISIONING.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-01 — Animated the OLED's `ESPETing` ellipsis during agent processing using the existing display task (files: main/display/display_face.c, main/display/display_face.h, main/display/display_status.c, main/mimi_config.h, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Removed startup retry waits before backend-only BLE recovery. ESPET now opens recovery as soon as the current URL check and one LAN discovery pass fail (files: main/mimi.c, main/sync/backend_discovery.c, main/sync/backend_discovery.h, main/sync/config_sync.c, docs/WIFI_BLE_PROVISIONING.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Ranked MCP searches by tool-name relevance and added Lucidchart discovery guidance for creating populated diagrams and finding existing-document editing tools (files: espet-backend/mcp/agent_tools.py, espet-backend/tests/test_mcp_integrations.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-01 — Recovered from overly specific MCP searches with partial matches and Lucid diagram discovery hints (files: espet-backend/mcp/agent_tools.py, espet-backend/tests/test_mcp_integrations.py, .agent/SYSTEM_OVERVIEW.md).
@@ -1505,4 +1520,20 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-02 — Delivered complete cached tool schemas and Lucid references to the cloud model within a bounded prompt budget, avoiding tool rounds spent reading device-sized pages (files: espet-backend/mcp/agent_tools.py, espet-backend/api/cloud_router.py, espet-backend/api/mcp_router.py, espet-backend/tests/test_mcp_integrations.py).
 - 2026-12-02 — Generalized MCP reasoning and execution reliability across all connected MCP servers: replaced Lucid-only relay prompt injection with universal live catalog guidance (`_add_connected_mcp_capabilities`), added `Integrations.resolve()` auto-resolution and closest-match hints for unprefixed/misspelled `tool_id`s, added argument hints on schema/parameter errors, raised sync MCP wait/timeouts (`PENDING_WAIT_SECONDS = 25.0`, 30s general MCP call timeout, 45s firmware remote tool HTTP timeout), raised `MIMI_AGENT_MAX_TOOL_ITER` to 16, and added a final tool-free summary pass in `agent_loop.c` (files: espet-backend/mcp/integrations.py, espet-backend/mcp/agent_tools.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_mcp_integrations.py, main/mimi_config.h, main/tools/tool_registry.c, main/agent/agent_loop.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-02 — Upgraded cloud MCP execution to Dynamic Top-K Direct Tool Injection: `_add_connected_mcp_capabilities()` now scores connected MCP tools against the user query and injects up to 15 full OpenAI function schemas (within a 28 KB budget) directly into `body["tools"]`, `POST /api/mcp/execute` directly routes `provider__tool` calls through `use_tool()` without requiring the `mcp_use_tool` wrapper (keeping `mcp_find_tools`/`mcp_get_tool`/`mcp_read_result` as fallback), and expanded `llm_tool_call_t.name` from 32 to 128 bytes so long MCP tool IDs are not truncated on ESP32 (files: espet-backend/api/cloud_router.py, espet-backend/api/mcp_router.py, espet-backend/tests/test_mcp_integrations.py, main/llm/llm_proxy.h, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-02 — Moved spoken wake Telegram notices to the nonblocking outbound queue and split wake/follow-up silence thresholds for the first 700/900 ms trial (files: main/voice/voice_client.c, main/bus/message_bus.{c,h}, main/mimi.c, main/channels/telegram/telegram_bot.{c,h}).
+- 2026-12-02 — Switched the local wake trial to “嘿 ABC” / “Hey ABC” and handled Chinese sentence punctuation on wake-only transcripts (files: espet-backend/.env, espet-backend/api/voice_router.py).
+- 2026-12-02 — Displayed “Say command” as OLED text when follow-up capture is armed, keeping the listening animation during the wake acknowledgement (files: main/display/display_status.c).
+
+- 2026-12-02 — Connected saved Device names and optional spoken aliases to wake matching, with a dashboard dictionary advisory. Existing devices use the environment list until Device settings are saved (files: voice_router.py, config_router.py, config_store.py, Device.tsx).
+- 2026-12-02 — Replaced the Device settings voice-debug link and free-text pronunciation with dictionary suggestions. The selected pronunciation controls wake matching while the device display name stays intact (files: Device.tsx, config_router.py, voice_router.py, DESIGN.MD).
+- 2026-12-02 — Paused live and owner-watch camera stream frames during two-step voice capture and transcription (files: main/tools/tool_camera.{c,h}, main/voice/voice_client.c).
+- 2026-12-02 — Ended follow-up recordings after two seconds below the energy threshold and added rate-limited command RMS, threshold, and quiet-time logs (files: main/voice/voice_client.c).
 - 2026-12-03 — Added Oracle Cloud SG (2 OCPU / 8 GB ARM64) + Kiri + Host Caddy production backend deployment stack and CI/CD pipeline (#16–#19): created ARM64-cached `espet-backend/Dockerfile`, single-service loopback `espet-backend/docker-compose.yml` (with `./data`, `./db`, `./.env:ro`, `./.cache` mounts), `.dockerignore`, and STT CPU defaults in `.env.example` (#16); added `espet-backend/deploy/Caddyfile` for zero-tunnel Let's Encrypt HTTPS/WSS streaming (#17); added `.github/workflows/deploy-backend.yml` SSH auto-deploy + `/health` gate (#18); wrote `docs/ORACLE_KIRI_DEPLOYMENT.md`, added deployment contract tests in `espet-backend/tests/test_deploy_config.py`, and updated `.agent/SYSTEM_OVERVIEW.md` (#19) (files: espet-backend/Dockerfile, espet-backend/docker-compose.yml, espet-backend/.dockerignore, espet-backend/.env.example, espet-backend/deploy/Caddyfile, .github/workflows/deploy-backend.yml, espet-backend/tests/test_deploy_config.py, docs/ORACLE_KIRI_DEPLOYMENT.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-03 — Capped pre-confirmation wake audio at two seconds including pre-roll and retained the existing follow-up command timing (files: main/voice/voice_client.c).
+- 2026-12-03 — Restored the voice timing from the camera-pause release, including the original wake cap and follow-up command endpointing (files: main/voice/voice_client.c).
+
+- 2026-12-03 — Added short-command endpointing after two seconds of silence and six-second wake-free follow-ups after local voice replies (files: main/voice/voice_client.c, main/voice/command_endpoint.h, tests/voice/test_command_endpoint.c).
+
+- 2026-12-03 — Routed microphone greetings locally and standalone knowledge questions through compact requests with full-agent escalation (files: main/agent/agent_loop.c, main/agent/voice_route.{c,h}, main/llm/llm_proxy.{c,h}, main/channels/cloud_link/cloud_link.{c,h}, main/CMakeLists.txt, espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py, tests/agent/test_voice_route.c).
+
+- 2026-12-03 — Replaced fixed voice replies and phrase routing with model-directed conversation, bounded profile and recent history, and on-demand tool access (files: main/agent/agent_loop.c, main/agent/voice_context.{c,h}, main/memory/session_mgr.{c,h}, main/llm/llm_proxy.{c,h}, main/voice/voice_client.{c,h}, main/CMakeLists.txt, tests/agent/test_voice_context.c, espet-backend/tests/test_context_engineering.py).

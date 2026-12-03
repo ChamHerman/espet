@@ -56,4 +56,6 @@ void tool_camera_video_release(void);
  */
 esp_err_t tool_camera_stream_start(int fps);
 esp_err_t tool_camera_stream_stop(void);
+/* Temporarily suspend stream frames while preserving start and stop requests. */
+void tool_camera_stream_pause_for_voice(bool paused);
 bool tool_camera_stream_is_running(void);

@@ -128,6 +128,27 @@ async def put_memory(
     return {"ok": True, "versions": cfg["versions"]}
 
 
+@router.get("/ui/device/wake-name")
+async def check_wake_name(name: str = Query(max_length=31), _key: str = Depends(verify_device_key)):
+    from difflib import get_close_matches
+    import re
+    import cmudict
+
+    words = re.findall(r"[a-zA-Z]+(?:'[a-zA-Z]+)?", name)
+    dictionary = cmudict.dict()
+    known = bool(words) and bool(re.fullmatch(r"[a-zA-Z' -]+", name)) and all(
+        word.lower() in dictionary for word in words
+    )
+    if known:
+        return {"known": True, "suggestions": []}
+
+    combined = "".join(words)
+    suggestions = get_close_matches(combined.lower(), dictionary, n=4, cutoff=0.65)
+    if 2 <= len(combined) <= 8:
+        suggestions.insert(0, " ".join(combined.upper()))
+    return {"known": False, "suggestions": suggestions[:4] or ["milo", "nova", "echo"]}
+
+
 @router.put("/ui/device", summary="Update device settings")
 async def put_device(
     body: dict = Body(...),
@@ -137,6 +158,7 @@ async def put_device(
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
     cfg = store.update_device_settings(
         name=body.get("name", ""),
+        wake_pronunciation=body.get("wake_pronunciation"),
         timezone_iana=body.get("timezone", ""),
         sync_interval_s=body.get("sync_interval_s", 0),
         device_id=did,

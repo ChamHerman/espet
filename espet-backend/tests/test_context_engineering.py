@@ -1,9 +1,10 @@
 """Tests for cross-channel context engineering and STT repair helpers."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
@@ -89,6 +90,37 @@ class TestContextEngineering(unittest.TestCase):
         self.assertNotIn("mimi", low)
         self.assertNotIn("hi esp", low)
         self.assertNotIn("espet", low)
+
+
+class TestCompactVoiceRelay(unittest.IsolatedAsyncioTestCase):
+    async def test_compact_conversation_preserves_model_controls_without_enrichment(self):
+        socket = AsyncMock()
+        body = {"model": "device", "messages": [
+            {"role": "system", "content": "Brief voice reply. User prefers Chinese."},
+            {"role": "user", "content": "LED 是什么？"},
+            {"role": "assistant", "content": "发光二极管。"},
+            {"role": "user", "content": "那它为什么不烫？"},
+        ], "tools": [{"type": "function", "function": {"name": name,
+                      "parameters": {"type": "object"}}}
+                     for name in ("request_full_context", "end_conversation")]}
+        cfg = {"base_url": "https://example.invalid", "api_key": "test", "model": "configured"}
+        client = AsyncMock()
+        client.post.return_value = Mock(status_code=200, text='{"choices":[]}')
+        with (
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value=cfg),
+            patch.object(cloud_router.httpx, "AsyncClient") as factory,
+            patch.object(cloud_router, "_run_rag_and_action_lookup") as lookup,
+            patch.object(cloud_router, "expand_tool_documentation") as expand,
+            patch.object(cloud_router, "_add_connected_mcp_capabilities") as inject,
+        ):
+            factory.return_value.__aenter__.return_value = client
+            await cloud_router._llm_relay(socket, 7, json.dumps(body), compact=True)
+        lookup.assert_not_called()
+        expand.assert_not_called()
+        inject.assert_not_called()
+        sent = client.post.await_args.kwargs["json"]
+        self.assertEqual(sent, {**body, "stream": False, "model": "configured"})
+        self.assertTrue(json.loads(socket.send_text.await_args.args[0])["ok"])
 
 
 if __name__ == "__main__":

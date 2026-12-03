@@ -657,19 +657,24 @@ const char *telegram_get_last_chat_id(void)
     return s_last_chat_id;
 }
 
-esp_err_t telegram_send_to_last_chat(const char *text)
+esp_err_t telegram_send_notification(const char *chat_id, const char *text)
 {
-    if (s_last_chat_id[0] == '\0') {
+    if (!chat_id || chat_id[0] == '\0') {
         ESP_LOGW(TAG, "Skipping Telegram send: no active or bound Telegram chat ID yet");
         return ESP_OK;
     }
 #if MIMI_CLOUD_LINK_ENABLE
     if (cloud_link_is_connected()) {
-        ESP_LOGI(TAG, "Routing send_to_last_chat to cloud link for chat %s", s_last_chat_id);
-        return cloud_link_send_text(s_last_chat_id, text);
+        ESP_LOGI(TAG, "Routing send_to_last_chat to cloud link for chat %s", chat_id);
+        return cloud_link_send_text(chat_id, text);
     }
 #endif
-    return telegram_send_message(s_last_chat_id, text);
+    return telegram_send_message(chat_id, text);
+}
+
+esp_err_t telegram_send_to_last_chat(const char *text)
+{
+    return telegram_send_notification(s_last_chat_id, text);
 }
 
 esp_err_t telegram_send_photo(const char *chat_id, const uint8_t *jpeg_data, size_t jpeg_len, const char *caption)

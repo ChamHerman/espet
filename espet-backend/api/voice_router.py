@@ -641,6 +641,28 @@ def _transcribe_pcm(pcm16: np.ndarray, language: str | None) -> tuple[str, float
     return res["text"], res["avg_logprob"], res["no_speech_prob"]
 
 
+def active_wake_words(device_id: str | None = None) -> list[str]:
+    import config_store as store
+    from api.cloud_router import registry
+
+    device = store.get_config(device_id or registry.get_latest_device_id())["device"]
+    if "wake_pronunciation" not in device:
+        return [word.strip() for word in settings.voice_wake_words.split(",") if word.strip()]
+
+    spoken_name = device["wake_pronunciation"] or device.get("name", "")
+    spoken_name = " ".join(_re.sub(r"[,，:：\-—_]+", " ", spoken_name).split())
+    variants = [spoken_name] if spoken_name else []
+    if spoken_name.isascii() and spoken_name.isalpha() and spoken_name.isupper() and len(spoken_name) <= 8:
+        variants.append(" ".join(spoken_name))
+    elif len(spoken_name.split()) > 1 and all(
+        len(letter) == 1 and letter.isascii() and letter.isalpha()
+        for letter in spoken_name.split()
+    ):
+        variants.append(spoken_name.replace(" ", ""))
+    phrases = {phrase for variant in variants for phrase in (f"hey {variant}", f"嘿 {variant}", f"嘿{variant}")}
+    return sorted(phrases)
+
+
 def check_wake_word(text: str, wake_words: list[str]) -> tuple[bool, str, str]:
     """
     Check if transcript begins with any of the configured wake words.
@@ -652,7 +674,9 @@ def check_wake_word(text: str, wake_words: list[str]) -> tuple[bool, str, str]:
         return False, "", ""
 
     # Normalize Japanese Whisper hallucination for "mimi" (耳 = ear in ja)
-    if cleaned in ("耳", "耳。", "耳！", "耳？", "にみ", "ミミ"):
+    if cleaned in ("耳", "耳。", "耳！", "耳？", "にみ", "ミミ") and any(
+        w.strip().lower() == "mimi" for w in wake_words
+    ):
         return True, "mimi", ""
 
     # Normalize internal punctuation (commas, hyphens, colons) to spaces
@@ -668,9 +692,8 @@ def check_wake_word(text: str, wake_words: list[str]) -> tuple[bool, str, str]:
     while True:
         hit = None
         for w in sorted_words:
-            is_ascii = w.isascii()
-            boundary = r"\b" if is_ascii else ""
-            pat = r"^(?:(?:hey|hi|ok|hello)\s+)?" + _re.escape(w) + boundary + r"[\s!！?？.]*"
+            boundary = r"(?![a-zA-Z0-9_])" if w[-1].isascii() and w[-1].isalnum() else ""
+            pat = r"^(?:(?:hey|hi|ok|hello)\s+)?" + _re.escape(w) + boundary + r"[\s!！?？.。]*"
             m = _re.match(pat, norm, flags=_re.IGNORECASE)
             if m:
                 hit = (w, m.end())
@@ -799,7 +822,7 @@ async def transcribe(request: Request):
     avg_logprob = stt_res["avg_logprob"]
     no_speech_prob = stt_res["no_speech_prob"]
 
-    wake_list = [w.strip() for w in settings.voice_wake_words.split(",") if w.strip()]
+    wake_list = active_wake_words(request.headers.get("x-device-id"))
     wake_matched, wake_word, cmd = check_wake_word(text, wake_list)
 
     # Confidence gate: reject hallucinated wake words. Whisper invents short
@@ -978,7 +1001,7 @@ def _inspect_wav_header(wav: bytes) -> dict:
 @router.get("/debug/config", dependencies=[Depends(verify_device_key)])
 async def debug_voice_config():
     """Return active STT/TTS runtime configuration and last_capture.wav stats."""
-    wake_words = [w.strip() for w in settings.voice_wake_words.split(",") if w.strip()]
+    wake_words = active_wake_words()
     last_cap: dict = {"exists": False}
     wav_path = Path("data/last_capture.wav")
     if wav_path.exists():
@@ -1128,7 +1151,7 @@ async def debug_transcribe(
     avg_logprob = stt_res["avg_logprob"]
     no_speech_prob = stt_res["no_speech_prob"]
 
-    wake_list = [w.strip() for w in settings.voice_wake_words.split(",") if w.strip()]
+    wake_list = active_wake_words()
     wake_matched, wake_word, cmd = check_wake_word(text, wake_list)
 
     confidence_rejected = False
@@ -1240,12 +1263,12 @@ async def debug_regression(req: RegressionRequest | None = None):
             })
 
     def _case_wake_en():
-        matched, word, cmd = check_wake_word("Hey Mimi turn on the white LED", wake_list)
+        matched, word, cmd = check_wake_word("Hey Mimi turn on the white LED", ["hey mimi"])
         assert matched and word == "hey mimi" and cmd == "turn on the white LED", (matched, word, cmd)
         return f"matched='{word}', cmd='{cmd}'"
 
     def _case_wake_zh():
-        matched, word, cmd = check_wake_word("米米 你好", wake_list)
+        matched, word, cmd = check_wake_word("米米 你好", ["米米"])
         assert matched and word == "米米" and cmd == "你好", (matched, word, cmd)
         return f"matched='{word}', cmd='{cmd}'"
 

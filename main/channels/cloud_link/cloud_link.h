@@ -74,7 +74,7 @@ esp_err_t cloud_link_send_sync_report(void);
 esp_err_t cloud_link_llm_request(const char *body, size_t body_len,
                                  char *resp_buf, size_t resp_cap,
                                  size_t *resp_len, int *status,
-                                 uint32_t timeout_ms);
+                                 uint32_t timeout_ms, bool compact);
 
 #ifdef __cplusplus
 }

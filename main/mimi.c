@@ -99,7 +99,7 @@ static void snap_process_job(snap_job_t *job)
 
     if (transcript && transcript[0] != '\0') {
         ESP_LOGI(TAG, "📸 Multimodal query: '%s'", transcript);
-        display_status_set("Thinking...", transcript);
+        display_status_set(MIMI_AGENT_WORKING_STATUS, "");
     } else {
         ESP_LOGI(TAG, "📸 Rule-based snap (hold %u ms, samples %u, rms %.1f)",
                  (unsigned)hold_ms, (unsigned)samples, rms);
@@ -359,7 +359,7 @@ static void remote_tools_fetch_task(void *arg)
 static bool should_speak_reply(const char *content)
 {
     if (!content || content[0] == '\0') return false;
-    if (strncmp(content, "ESPeting", 8) == 0) return false;
+    if (strcmp(content, MIMI_AGENT_WORKING_STATUS) == 0) return false;
     if (strstr(content, "Sorry, I encountered an error") != NULL) return false;
     return true;
 }
@@ -417,7 +417,12 @@ static void outbound_dispatch_task(void *arg)
 
         ESP_LOGI(TAG, "Dispatching response to %s:%s", msg.channel, msg.chat_id);
 
-        if (strcmp(msg.channel, MIMI_CHAN_TELEGRAM) == 0) {
+        if (strcmp(msg.channel, MIMI_CHAN_TG_NOTICE) == 0) {
+            esp_err_t err = telegram_send_notification(msg.chat_id, msg.content);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Telegram wake notification failed: %s", esp_err_to_name(err));
+            }
+        } else if (strcmp(msg.channel, MIMI_CHAN_TELEGRAM) == 0) {
             /* Start speaker asynchronously first so TTS fetch/playback runs in parallel with Telegram HTTP */
             dispatch_voice_turn_async(msg.content, msg.turn_gen, false);
             if (msg.chat_id[0] == '\0') {

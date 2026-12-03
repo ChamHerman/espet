@@ -427,13 +427,16 @@ def patch_user_profile(
 
 
 def update_device_settings(
-    name: str, timezone_iana: str, sync_interval_s: int, device_id: str | None = None
+    name: str, timezone_iana: str, sync_interval_s: int, device_id: str | None = None,
+    wake_pronunciation: str | None = None
 ) -> dict:
     with _lock:
         cfg = _load_unlocked(device_id)
         dev = cfg["device"]
         if name:
             dev["name"] = name.strip()[:31]
+        if wake_pronunciation is not None:
+            dev["wake_pronunciation"] = wake_pronunciation.strip()[:63]
         if timezone_iana:
             dev["timezone"] = timezone_iana
         if sync_interval_s:

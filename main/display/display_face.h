@@ -27,6 +27,7 @@ typedef enum {
     FACE_STATE_LOOK_RIGHT,  /* Looking towards the right */
     FACE_STATE_CONFUSED,    /* Asymmetric quizzical eyes */
     FACE_STATE_TEXT,        /* Text mode for setup, BLE, or diagnostics */
+    FACE_STATE_WORKING,     /* Agent status text with animated dots */
 } face_state_t;
 
 /* Initialize face animation engine with SSD1306 handle and mutex. */
