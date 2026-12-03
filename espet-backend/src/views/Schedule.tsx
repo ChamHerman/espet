@@ -15,7 +15,7 @@ import {
   Tooltip,
 } from "antd";
 import dayjs from "dayjs";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { client } from "../api";
 import { Icon } from "../components/Icon";
 import { humanInterval, useApp } from "../store";
@@ -50,16 +50,28 @@ const emptyDraft = (): JobDraft => ({
   delete_after_run: false,
 });
 
+const INTERVAL_PRESETS = [
+  { value: 60, label: "1 minute" },
+  { value: 300, label: "5 minutes" },
+  { value: 900, label: "15 minutes" },
+  { value: 1800, label: "30 minutes" },
+  { value: 3600, label: "1 hour" },
+  { value: 21600, label: "6 hours" },
+  { value: 43200, label: "12 hours" },
+  { value: 86400, label: "1 day" },
+  { value: 604800, label: "1 week" },
+];
+
 const toDraft = (j: Job): JobDraft => ({
   name: j.name,
   kind: j.kind,
   interval_s: j.interval_s ?? 86400,
   at_local: j.at_epoch ? dayjs(j.at_epoch * 1000) : null,
   message: j.message,
-  channel: j.channel,
+  channel: j.channel === "telegram" ? "telegram" : "system",
   chat_id: j.channel === "telegram" ? j.chat_id : "",
-  enabled: j.enabled,
-  delete_after_run: j.delete_after_run ?? false,
+  enabled: Boolean(j.enabled),
+  delete_after_run: Boolean(j.delete_after_run),
 });
 
 const scheduleText = (j: Job) =>
@@ -67,7 +79,7 @@ const scheduleText = (j: Job) =>
     ? `every ${humanInterval(j.interval_s ?? 0)}`
     : `${new Date((j.at_epoch ?? 0) * 1000).toLocaleString(undefined, {
         dateStyle: "medium",
-        timeStyle: "short",
+        timeStyle: "medium",
       })}${j.delete_after_run ? " · once" : ""}`;
 
 const destText = (j: Job) =>
@@ -81,18 +93,28 @@ export function ScheduleView() {
   const [form] = Form.useForm<JobDraft>();
   const kind = Form.useWatch("kind", form);
   const channel = Form.useWatch("channel", form);
+  const intervalWatch = Form.useWatch("interval_s", form);
+
+  useEffect(() => {
+    if (open) {
+      form.setFieldsValue(editing ? toDraft(editing) : emptyDraft());
+    }
+  }, [open, editing, form]);
+
   if (!config) return null;
 
   const jobs = config.jobs;
+  const intervalOptions =
+    intervalWatch && !INTERVAL_PRESETS.some((o) => o.value === intervalWatch)
+      ? [{ value: intervalWatch, label: `${humanInterval(intervalWatch)} (custom)` }, ...INTERVAL_PRESETS]
+      : INTERVAL_PRESETS;
 
   const openNew = () => {
     setEditing(null);
-    form.setFieldsValue(emptyDraft());
     setOpen(true);
   };
   const openEdit = (j: Job) => {
     setEditing(j);
-    form.setFieldsValue(toDraft(j));
     setOpen(true);
   };
 
@@ -112,8 +134,12 @@ export function ScheduleView() {
       enabled: v.enabled,
       delete_after_run: v.kind === "at" ? v.delete_after_run : false,
     };
-    if (v.kind === "every") payload.interval_s = v.interval_s;
-    else payload.at_local = v.at_local!.toISOString().slice(0, 16);
+    if (v.kind === "every") {
+      payload.interval_s = v.interval_s;
+    } else {
+      payload.at_epoch = Math.floor(v.at_local!.valueOf() / 1000);
+      payload.at_local = v.at_local!.format("YYYY-MM-DDTHH:mm:ss");
+    }
 
     try {
       const res = editing
@@ -248,7 +274,7 @@ export function ScheduleView() {
         destroyOnClose
         width={520}
       >
-        <Form form={form} layout="vertical" preserve={false} style={{ marginTop: 8 }}>
+        <Form form={form} layout="vertical" preserve={false} initialValues={emptyDraft()} style={{ marginTop: 8 }}>
           <Form.Item
             name="name"
             label="Job name"
@@ -268,17 +294,7 @@ export function ScheduleView() {
               label="Repeat every"
               rules={[{ required: true, message: "Interval is required" }]}
             >
-              <Select
-                options={[
-                  { value: 900, label: "15 minutes" },
-                  { value: 1800, label: "30 minutes" },
-                  { value: 3600, label: "1 hour" },
-                  { value: 21600, label: "6 hours" },
-                  { value: 43200, label: "12 hours" },
-                  { value: 86400, label: "1 day" },
-                  { value: 604800, label: "1 week" },
-                ]}
-              />
+              <Select options={intervalOptions} />
             </Form.Item>
           )}
           {kind === "at" && (
@@ -322,16 +338,24 @@ export function ScheduleView() {
             )}
           </div>
           {kind === "at" && (
-            <Form.Item name="delete_after_run" valuePropName="checked">
-              <Switch />{" "}
-              <span style={{ marginLeft: 8, color: "#d4d4d4" }}>
-                One-shot: remove after running
-              </span>
+            <Form.Item>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Form.Item name="delete_after_run" valuePropName="checked" noStyle>
+                  <Switch />
+                </Form.Item>
+                <span style={{ color: "#d4d4d4" }}>
+                  One-shot: remove after running
+                </span>
+              </div>
             </Form.Item>
           )}
-          <Form.Item name="enabled" valuePropName="checked">
-            <Switch />{" "}
-            <span style={{ marginLeft: 8, color: "#d4d4d4" }}>Enabled</span>
+          <Form.Item>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Form.Item name="enabled" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+              <span style={{ color: "#d4d4d4" }}>Enabled</span>
+            </div>
           </Form.Item>
         </Form>
       </Modal>
