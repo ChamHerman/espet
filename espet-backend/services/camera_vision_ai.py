@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import urllib.request
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -9,6 +11,10 @@ logger = logging.getLogger("espet-backend.vision-ai")
 
 MODELS_DIR = Path(__file__).resolve().parent.parent / "data" / "models"
 GESTURE_MODEL_PATH = MODELS_DIR / "gesture_recognizer.task"
+GESTURE_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/"
+    "gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
+)
 
 
 def rotate_bgr_image(img: Any, rotation_deg: int) -> Any:
@@ -68,15 +74,29 @@ class CameraVisionAI:
             "gesture_error": self._gesture_error,
         }
 
+    def _download_gesture_model(self) -> None:
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_path = GESTURE_MODEL_PATH.with_suffix(".task.tmp")
+        logger.info("Downloading MediaPipe gesture model to %s ...", GESTURE_MODEL_PATH)
+        with urllib.request.urlopen(GESTURE_MODEL_URL, timeout=60) as resp:
+            data = resp.read()
+        if not data:
+            raise RuntimeError("Downloaded gesture_recognizer.task was empty")
+        tmp_path.write_bytes(data)
+        os.replace(tmp_path, GESTURE_MODEL_PATH)
+        logger.info("Downloaded gesture_recognizer.task (%d bytes)", len(data))
+
     def _ensure_gesture(self) -> bool:
         if self._gesture_rec is not None:
             return True
-        if self._gesture_error or not GESTURE_MODEL_PATH.exists():
+        if self._gesture_error:
             return False
         with self._gesture_lock:
             if self._gesture_rec is not None:
                 return True
             try:
+                if not GESTURE_MODEL_PATH.exists():
+                    self._download_gesture_model()
                 from mediapipe.tasks import python as mp_python
                 from mediapipe.tasks.python import vision as mp_vision
 
