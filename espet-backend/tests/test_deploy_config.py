@@ -18,6 +18,8 @@ def test_dockerfile_arm64_and_layer_caching():
     assert "FASTEMBED_CACHE_PATH=/root/.cache/fastembed" in dockerfile
     assert "ffmpeg" in dockerfile
     assert "curl" in dockerfile
+    assert "libgles2" in dockerfile
+    assert "libegl1" in dockerfile
 
     # Dependencies must be copied and installed before application source for layer cache reuse
     req_pos = dockerfile.index("COPY requirements.txt .")
@@ -45,6 +47,13 @@ def test_compose_single_service_loopback_and_persistence():
     assert "./db:/app/db" in volumes
     assert "./.env:/app/.env:ro" in volumes
     assert "./.cache:/root/.cache" in volumes
+    assert "./.cache/insightface:/root/.insightface" in volumes
+
+    reqs = (BACKEND_DIR / "requirements.txt").read_text(encoding="utf-8")
+    for pkg in ("insightface", "onnxruntime", "opencv-python-headless", "mediapipe"):
+        assert any(
+            line.strip().startswith(pkg) for line in reqs.splitlines()
+        ), f"{pkg} must be enabled in requirements.txt"
 
     hc_cmd = svc["healthcheck"]["test"]
     assert "http://127.0.0.1:8000/health" in hc_cmd
