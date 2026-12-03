@@ -59,10 +59,6 @@ def _clean_oled_line(s: str) -> str:
     return clean[:16].strip()
 
 
-def _check_query_key(key: str) -> None:
-    if not settings.device_api_key or key != settings.device_api_key:
-        raise HTTPException(status_code=401, detail="Invalid device key")
-
 
 async def _send_camera_control(device_id: str, frame: dict) -> bool:
     did, ws = registry.get_connection(device_id)
@@ -385,9 +381,7 @@ async def stream_camera(
     device_id: str = Query("espet_s3_01"),
     mode: str = Query("processed"),
     fps: int = Query(settings.camera_default_fps),
-    key: str = Query(""),
 ):
-    _check_query_key(key)
     fps = max(1, min(int(fps), 15))
     mode = "raw" if mode == "raw" else "processed"
     return StreamingResponse(
@@ -397,8 +391,7 @@ async def stream_camera(
 
 
 @router.get("/snapshot")
-async def snapshot(device_id: str = Query("espet_s3_01"), mode: str = Query("processed"), key: str = Query("")):
-    _check_query_key(key)
+async def snapshot(device_id: str = Query("espet_s3_01"), mode: str = Query("processed")):
     st = await camera_processor.state(device_id)
     frame = st.snapshot("raw" if mode == "raw" else "processed")
     if not frame:
@@ -643,8 +636,7 @@ async def test_owner_detection(payload: dict | None = None, device_id: str | Non
 
 
 @router.get("/owner-face/preview")
-async def owner_face_preview(device_id: str = Query("espet_s3_01"), key: str = Query("")):
-    _check_query_key(key)
+async def owner_face_preview(device_id: str = Query("espet_s3_01")):
     preview = owner_face_service.preview(device_id)
     if not preview:
         raise HTTPException(status_code=404, detail="Owner face preview not found")

@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     # --- Server ---
     host: str = "0.0.0.0"
     port: int = 8000
+    dashboard_master_password: str = ""
     device_api_key: str = "change-me-to-a-random-secret"
 
     # --- Google OAuth 2.0 ---

@@ -553,6 +553,12 @@ Rules implemented in `main/sync/config_sync.c`:
 
 ## 6. Web Dashboard (`espet-backend/`)
 
+The English-language Control Center uses `GET /login` and a server-side
+master-password session (`DASHBOARD_MASTER_PASSWORD`). The session protects
+dashboard pages, REST data, camera media, and browser chat; the footer signs out
+with `POST /logout`. Firmware REST and device WebSockets keep their device-key
+authentication. `GET /health` remains available for discovery and monitoring.
+
 **React 19 + antd 6 + `@lobehub/ui` SPA** (2026-09 redesign). Source lives in
 `espet-backend/src/` (TypeScript/TSX); esbuild bundles it to
 `static/vendor/app/` (ESM + code-splitting — the entry is ~13 KB, lobe-editor's
@@ -1559,3 +1565,5 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-03 — Removed the fixed 450 ms wake acknowledgement delay so spoken and gesture wake arm command capture and show “Say command” directly after playback and mic cleanup (files: main/voice/voice_client.c, .agent/SYSTEM_OVERVIEW.md).
 
 - 2026-12-03 — Added a persisted System speaker voice setting. Production TTS uses it for new replies, and devices refresh the cached wake acknowledgement at startup (files: config_router.py, config_store.py, voice_router.py, Device.tsx, api.ts, types.ts).
+
+- 2026-12-03 — Replaced Chinese dashboard and gateway messages with English and added master-password dashboard sessions, sign-out, and browser API authentication (files: auth/dashboard_auth.py, auth/device_auth.py, api/ui_router.py, api/cloud_router.py, api/camera_router.py, main.py, src/, static/, DESIGN.MD).

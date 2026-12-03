@@ -156,7 +156,14 @@ async def put_device(
     _key: str = Depends(verify_device_key),
 ):
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
+    tts_voice = body.get("tts_voice")
+    if tts_voice is not None:
+        from api.voice_router import DEBUG_VOICE_PRESETS
+
+        if tts_voice != "" and not any(preset["id"] == tts_voice for preset in DEBUG_VOICE_PRESETS):
+            raise HTTPException(422, "Unknown speaker voice")
     cfg = store.update_device_settings(
+        tts_voice=tts_voice,
         name=body.get("name", ""),
         wake_pronunciation=body.get("wake_pronunciation"),
         timezone_iana=body.get("timezone", ""),

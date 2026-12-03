@@ -885,7 +885,7 @@ async def _run_stt(pcm: np.ndarray) -> tuple[str, float, float]:
 
 
 @router.post("/tts", dependencies=[Depends(verify_device_key)])
-async def tts(req: TTSRequest):
+async def tts(req: TTSRequest, request: Request):
     """Synthesize speech and return 16 kHz mono 16-bit WAV (ESP32-ready)."""
     text = sanitize_tts_text(req.text.strip())
     if not text:
@@ -893,7 +893,13 @@ async def tts(req: TTSRequest):
     if len(text) > 2000:
         raise HTTPException(413, "text too long for voice playback (max 2000 chars)")
 
-    voice = req.voice or settings.voice_tts_voice
+    voice = req.voice
+    if not voice:
+        import config_store as store
+        from api.cloud_router import registry
+
+        device_id = request.headers.get("x-device-id") or registry.get_latest_device_id()
+        voice = store.get_config(device_id)["device"].get("tts_voice") or settings.voice_tts_voice
     try:
         wav = await _tts_to_wav(text, voice)
         line1, line2 = extract_oled_keywords(req.text)

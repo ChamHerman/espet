@@ -14,6 +14,7 @@ export interface DeviceSettings {
   timezone: string;
   posix_tz?: string;
   wake_pronunciation?: string;
+  tts_voice?: string;
   sync_interval_s: number;
 }
 

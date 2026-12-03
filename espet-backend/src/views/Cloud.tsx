@@ -4,32 +4,11 @@
 import { Button, Input, Segmented, Space, Typography } from "antd";
 import { createStyles } from "antd-style";
 import { useCallback, useEffect, useState } from "react";
+import { api } from "../api";
 import { Icon } from "../components/Icon";
 import { StatusChip } from "../components/StatusChips";
 import { useApp } from "../store";
 import { Badge, Card, useLayout } from "../ui";
-
-const API_KEY = "espet_secret_device_key_2026";
-
-async function fetchJSON(url: string, opts: RequestInit = {}) {
-  const res = await fetch(url, {
-    ...opts,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${API_KEY}`,
-      ...((opts.headers as Record<string, string>) || {}),
-    },
-  });
-  if (!res.ok) {
-    let err = res.statusText;
-    try {
-      const b = await res.json();
-      err = b.detail || b.error || err;
-    } catch {}
-    throw new Error(err);
-  }
-  return res.json();
-}
 
 const useS = createStyles(({ css }) => ({
   stack: css`
@@ -169,7 +148,14 @@ export function CloudView() {
 
   const loadData = useCallback(async () => {
     try {
-      const cfg = await fetchJSON("/api/cloud/gateway-config");
+      const cfg = await api<{
+        cloud_gateway_enabled: boolean;
+        telegram_bot_token: string;
+        llm_base_url: string;
+        llm_api_key: string;
+        llm_model: string;
+        poller_running: boolean;
+      }>("/api/cloud/gateway-config");
       setTgEnabled(!!cfg.cloud_gateway_enabled);
       setTgToken(cfg.telegram_bot_token || "");
       setLlmUrl(cfg.llm_base_url || "https://api.openai.com/v1");
@@ -177,10 +163,10 @@ export function CloudView() {
       setLlmModel(cfg.llm_model || "");
       setPollerRunning(!!cfg.poller_running);
 
-      const devRes = await fetchJSON("/api/cloud/devices");
+      const devRes = await api<{ connected: string[] }>("/api/cloud/devices");
       setDevices(devRes.connected || []);
 
-      const bindRes = await fetchJSON("/api/cloud/bindings");
+      const bindRes = await api<{ bindings: Record<string, string> }>("/api/cloud/bindings");
       setBindings(bindRes.bindings || {});
     } catch (err: any) {
       toast("Failed to load cloud gateway: " + err.message, "error");
@@ -201,7 +187,7 @@ export function CloudView() {
     }
     setTestingTg(true);
     try {
-      const res = await fetchJSON("/api/cloud/test-telegram", {
+      const res = await api<{ ok: boolean; bot?: { username: string; first_name: string }; error?: string }>("/api/cloud/test-telegram", {
         method: "POST",
         body: JSON.stringify({ token }),
       });
@@ -227,7 +213,7 @@ export function CloudView() {
     }
     setTestingLlm(true);
     try {
-      const res = await fetchJSON("/api/cloud/test-llm", {
+      const res = await api<{ ok: boolean; model?: string; reply?: string; error?: string; status?: number }>("/api/cloud/test-llm", {
         method: "POST",
         body: JSON.stringify({ api_key: key, base_url: url, model }),
       });
@@ -253,7 +239,7 @@ export function CloudView() {
         llm_api_key: llmKey.trim(),
         llm_model: llmModel.trim(),
       };
-      await fetchJSON("/api/cloud/gateway-config", {
+      await api("/api/cloud/gateway-config", {
         method: "PUT",
         body: JSON.stringify(payload),
       });
@@ -274,7 +260,7 @@ export function CloudView() {
       return;
     }
     try {
-      await fetchJSON("/api/cloud/bind", {
+      await api("/api/cloud/bind", {
         method: "POST",
         body: JSON.stringify({ chat_id: cid, device_id: did }),
       });
@@ -289,7 +275,7 @@ export function CloudView() {
 
   const onUnbind = async (cid: string) => {
     try {
-      await fetchJSON("/api/cloud/unbind", {
+      await api("/api/cloud/unbind", {
         method: "POST",
         body: JSON.stringify({ chat_id: String(cid) }),
       });

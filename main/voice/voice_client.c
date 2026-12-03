@@ -13,7 +13,7 @@
  *            - If one-shot command ("Hey Mimi turn on LED"):
  *                Remaining command is queued directly to agent ReAct loop!
  *            - If wake word only ("Mimi"):
- *                Plays pre-cached "Yes?" ack, opens command window, then queues follow-up.
+ *                Plays the cached "Yes?" ack and arms command capture as playback ends.
  *   SPEAK    A local voice reply plays through the speaker. After the echo guard,
  *            listen briefly for another command in the same session.
  */
@@ -86,8 +86,6 @@ static const char *TAG = "voice";
                                              * keep ringing for hundreds of ms; field showed VAD
                                              * re-triggering 330 ms after TTS end and Whisper
                                              * hallucinating the wake word from the tail. */
-#define ACK_SETTLE_MS          450          /* wait after the "Yes?" ack before opening the command
-                                             * window so the ack echo is not captured as a command */
 
 #define ACK_CACHE_BYTES        (96 * 1024)  /* "Yes?" WAV cache in PSRAM */
 
@@ -933,13 +931,7 @@ static bool voice_speak_internal(const char *text, const char *display_l1,
 
 static void voice_run_command(uint32_t parent_gen, int64_t followup_deadline_ms)
 {
-    /* Wait out the "Yes?" ack echo before opening the command window: the amp
-     * tail + room reverb outlive the ack by hundreds of ms (field: the window
-     * captured the echo and Whisper hallucinated a wake word from it →
-     * "no command given" loop). */
-    if (!parent_gen) vTaskDelay(pdMS_TO_TICKS(ACK_SETTLE_MS));
-
-    /* Clear cache right before arming so no pre-existing audio is read */
+    /* Playback has drained TX DMA. Flush stale mic samples before arming. */
     tool_audio_clear_cache();
 
     if (!tool_audio_capture_arm(CMD_MAX_SAMPLES)) {
@@ -1165,9 +1157,8 @@ static void voice_task(void *arg)
             ESP_LOGI(TAG, "*** REMOTE WAKE TRIGGERED — playing 'Yes?' and listening for command ***");
             display_status_set("Listening...", "");
             tool_camera_stream_pause_for_voice(true);
-            telegram_send_to_last_chat("👍 Gesture wake! Listening for your command...");
+            queue_wake_notification("👍 Gesture wake! Listening for your command...");
             ack_play();
-            tool_audio_clear_cache();
             voice_run_command(0, 0);
             tool_camera_stream_pause_for_voice(false);
             s_vad_busy = false;
@@ -1441,11 +1432,6 @@ static void voice_task(void *arg)
                 tool_camera_stream_pause_for_voice(true);
                 queue_wake_notification("🎤 I heard you! Listening for your command...");
                 ack_play();
-                /* voice_run_command() waits out ACK_SETTLE_MS internally, which
-                 * covers the ack's amp tail + room reverb. Only the ring/DMA
-                 * needs flushing here. */
-                tool_audio_clear_cache();
-
                 voice_run_command(0, 0);
                 tool_camera_stream_pause_for_voice(false);
                 s_vad_busy = false;

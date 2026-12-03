@@ -11,6 +11,8 @@ import argparse
 import asyncio
 import base64
 import json
+import os
+from getpass import getpass
 from urllib.parse import urlencode
 
 import httpx
@@ -25,10 +27,14 @@ JPEG_1X1 = base64.b64decode(
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:8000")
-    parser.add_argument("--key", default="espet_secret_device_key_2026")
+    parser.add_argument("--key", default=os.environ.get("DEVICE_API_KEY"))
     parser.add_argument("--device-id", default="test_camera")
     parser.add_argument("--frames", type=int, default=5)
     args = parser.parse_args()
+
+    if not args.key:
+        parser.error("set DEVICE_API_KEY or pass --key")
+    password = os.environ.get("DASHBOARD_MASTER_PASSWORD") or getpass("Dashboard master password: ")
 
     ws_base = args.base.replace("http://", "ws://").replace("https://", "wss://").rstrip("/")
     qs = urlencode({"key": args.key, "device_id": args.device_id})
@@ -39,17 +45,18 @@ async def main() -> None:
             await ws.send(JPEG_1X1)
             await asyncio.sleep(0.05)
 
-    headers = {"Authorization": f"Bearer {args.key}"}
     async with httpx.AsyncClient(base_url=args.base, timeout=10.0) as client:
-        status = (await client.get(f"/api/camera/status?device_id={args.device_id}", headers=headers)).json()
+        login = await client.post("/login", data={"password": password})
+        assert login.headers.get("location") == "/", "Dashboard sign-in failed"
+        status = (await client.get("/api/camera/status", params={"device_id": args.device_id})).json()
         assert status["frame_count"] >= args.frames, status
 
-        snap = await client.get(f"/api/camera/snapshot?device_id={args.device_id}&key={args.key}")
+        snap = await client.get(f"/api/camera/snapshot?device_id={args.device_id}")
         assert snap.status_code == 200, snap.text
         assert snap.headers.get("content-type", "").startswith("image/jpeg"), snap.headers
         assert snap.content.startswith(b"\xff\xd8"), "snapshot is not JPEG"
 
-        async with client.stream("GET", f"/api/camera/stream?device_id={args.device_id}&key={args.key}&mode=raw&fps=2") as resp:
+        async with client.stream("GET", f"/api/camera/stream?device_id={args.device_id}&mode=raw&fps=2") as resp:
             assert resp.status_code == 200, resp.status_code
             chunk = await anext(resp.aiter_bytes())
             assert b"Content-Type: image/jpeg" in chunk, chunk[:200]

@@ -174,6 +174,9 @@ action. Names can span two lines and descriptions can span three. Overflowing
 descriptions end with an ellipsis and a Read more action that opens the full
 text in a modal, keeping all card heights and Schema actions aligned.
 
+- **Sign-in**: Center a single glass card on the standard canvas, with the
+  ESPET mark, a labeled password input, and a dim-blue primary button. Show
+  sign-in errors inside the card. Place Sign out in the dashboard footer.
 - **Card** (`ui.tsx`): glass fill + hairline + radius 16; `hover` prop adds the
   lift + brighter border.
 - **Badge/Chip**: pill, 13 px, semantic tone (`ui.tsx` `Badge` tone

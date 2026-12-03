@@ -331,3 +331,40 @@ body {
   border-color: rgba(255,255,255,0.28) !important;
   background: rgba(255,255,255,0.07) !important;
 }
+
+.espet-login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.espet-login .espet-login-card {
+  width: min(100%, 400px);
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+}
+
+.espet-login-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.espet-login-card img {
+  border-radius: 12px;
+}
+
+.espet-login-card h1 {
+  margin: 4px 0 12px;
+  font-size: 1.5rem;
+}
+
+.espet-login-card label {
+  color: #a3a3a3;
+}
+
+.espet-login-card button[type="submit"] {
+  margin-top: 8px;
+}
