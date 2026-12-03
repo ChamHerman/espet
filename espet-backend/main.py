@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from config import settings
+from auth.dashboard_auth import DashboardAuthMiddleware
 from api.health import router as health_router
 from api.mcp_router import router as mcp_router
 from api.tools_router import router as tools_router
@@ -161,6 +162,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(DashboardAuthMiddleware)
 
 # Mount routers
 app.include_router(ui_router)

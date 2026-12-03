@@ -1,6 +1,4 @@
-/* REST client — same endpoints + Bearer device key as the legacy dashboard.
-   Single-user LAN scope: this page is served by the backend itself, so the
-   key is embedded (mirrors MIMI_BACKEND_API_KEY / DEVICE_API_KEY). */
+/* REST client for the authenticated dashboard. */
 
 import type {
   AuthStatus,
@@ -109,17 +107,15 @@ export interface OwnerFaceStatus {
 }
 
 
-export const API_KEY = "espet_secret_device_key_2026";
-
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     ...options,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${API_KEY}`,
       ...(options.headers || {}),
     },
   });
+  if (res.status === 401) location.replace("/login");
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -206,7 +202,8 @@ export const client = {
   saveMemory: (memory_md: string, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/memory${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { memory_md, device_id })),
   checkWakeName: (name: string) => api<{ known: boolean; suggestions: string[] }>(`/api/ui/device/wake-name?name=${encodeURIComponent(name)}`),
-  saveDevice: (d: { name: string; timezone: string; sync_interval_s: number; wake_pronunciation?: string }, device_id?: string) =>
+  speakerVoices: () => api<{ default_voice: string; voices: { id: string; label: string }[] }>("/api/voice/debug/voices"),
+  saveDevice: (d: { name: string; timezone: string; sync_interval_s: number; wake_pronunciation?: string; tts_voice?: string }, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/device${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { ...d, device_id })),
 
   createJob: (p: Partial<Job>, device_id?: string) =>
@@ -294,9 +291,9 @@ export async function uploadOwnerFace(device_id: string, file: File): Promise<Ow
   form.append("file", file);
   const res = await fetch(`/api/camera/owner-face?device_id=${encodeURIComponent(device_id)}`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${API_KEY}` },
     body: form,
   });
+  if (res.status === 401) location.replace("/login");
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -311,17 +308,17 @@ export async function uploadOwnerFace(device_id: string, file: File): Promise<Ow
 }
 
 export function cameraStreamUrl(device_id = "espet_s3_01", mode: "raw" | "processed" = "processed", fps = 8): string {
-  const q = new URLSearchParams({ device_id, mode, fps: String(fps), key: API_KEY });
+  const q = new URLSearchParams({ device_id, mode, fps: String(fps) });
   return `/api/camera/stream?${q.toString()}`;
 }
 
 export function cameraSnapshotUrl(device_id = "espet_s3_01", mode: "raw" | "processed" = "processed"): string {
-  const q = new URLSearchParams({ device_id, mode, key: API_KEY, t: String(Date.now()) });
+  const q = new URLSearchParams({ device_id, mode, t: String(Date.now()) });
   return `/api/camera/snapshot?${q.toString()}`;
 }
 
 export function ownerFacePreviewUrl(device_id = "espet_s3_01", rev = 0): string {
-  const q = new URLSearchParams({ device_id, key: API_KEY, t: String(rev || Date.now()) });
+  const q = new URLSearchParams({ device_id, t: String(rev || Date.now()) });
   return `/api/camera/owner-face/preview?${q.toString()}`;
 }
 

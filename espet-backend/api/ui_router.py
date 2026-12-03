@@ -8,8 +8,10 @@ touching Python.
 
 from pathlib import Path
 
-from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, RedirectResponse
+
+from auth.dashboard_auth import has_session, sign_in, sign_out
 
 router = APIRouter(tags=["dashboard"])
 
@@ -44,3 +46,14 @@ async def cloud_dashboard():
 )
 async def stt_dashboard():
     return FileResponse(_STATIC_DIR / "stt.html")
+
+
+@router.get("/login", include_in_schema=False, response_model=None)
+async def login_page(request: Request):
+    if has_session(request):
+        return RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
+    return FileResponse(_STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+
+router.add_api_route("/login", sign_in, methods=["POST"], include_in_schema=False)
+router.add_api_route("/logout", sign_out, methods=["POST"], include_in_schema=False)

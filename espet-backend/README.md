@@ -50,7 +50,7 @@ pip install -r requirements.txt
 
 # Configure environment
 cp .env.example .env
-# Edit .env with your Google OAuth credentials and device API key
+# Set DASHBOARD_MASTER_PASSWORD, DEVICE_API_KEY, and your Google OAuth credentials in .env.
 ```
 
 ### 3. Run
@@ -60,6 +60,11 @@ python main.py
 # or
 uvicorn main:app --reload --port 8000
 ```
+
+Open the dashboard at `http://localhost:8000/` and sign in with
+`DASHBOARD_MASTER_PASSWORD`. Browser sessions last up to 12 hours and end on
+sign-out or backend restart. The ESP32 continues to use `DEVICE_API_KEY`.
+Use HTTPS when accessing the dashboard remotely.
 
 ### 4. Authenticate with Google (One-Time)
 

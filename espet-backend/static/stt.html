@@ -381,7 +381,6 @@
             <button class="chip tts-preset" data-text="Yes?" type="button">Yes?</button>
             <button class="chip tts-preset" data-text="Hello, ESPET speaker hardware test." type="button">EN Speaker Test</button>
             <button class="chip tts-preset" data-text="Hey Mimi, turn on the white LED." type="button">Wake + Command</button>
-            <button class="chip tts-preset" data-text="你好，这是硬件扬声器测试。" type="button">ZH Speaker Test</button>
             <button class="chip tts-preset" data-text="Test complete! 🎉🔥✅" type="button">Emoji Strip Test</button>
           </div>
         </div>
@@ -478,7 +477,7 @@
 
   <script>
     const KEY_STORAGE = "espet_api_key";
-    const DEFAULT_KEY = "espet_secret_device_key_2026";
+    const DEFAULT_KEY = "";
     const $ = (id) => document.getElementById(id);
 
     const inputApiKey = $("input-api-key");
@@ -489,7 +488,8 @@
     }
 
     function authHeaders(extra = {}) {
-      return { "Authorization": `Bearer ${getApiKey()}`, ...extra };
+      const key = getApiKey();
+      return key ? { "Authorization": `Bearer ${key}`, ...extra } : extra;
     }
 
     function log(msg, level = "INFO") {

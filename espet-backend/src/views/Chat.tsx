@@ -350,7 +350,7 @@ export function ChatView() {
           style={{ marginBottom: 8 }}
           type="warning"
           showIcon
-          message="ESP32 硬件设备未连接。本地网关已就绪，请为 ESP32 通电并确保其连上 Wi-Fi。"
+          message="ESP32 is offline. Turn it on and make sure it is connected to Wi-Fi."
         />
       )}
       {status !== "open" && (
@@ -360,8 +360,8 @@ export function ChatView() {
           showIcon
           message={
             status === "connecting"
-              ? "正在连接到本地云网关…"
-              : "与本地网关断开连接，正在尝试重新连接…"
+              ? "Connecting to the local gateway…"
+              : "Disconnected from the local gateway. Reconnecting…"
           }
         />
       )}
@@ -369,7 +369,7 @@ export function ChatView() {
       <div className={styles.list} ref={listRef}>
         {msgs.length === 0 && (
           <div className={styles.system}>
-            桌面端主控台已就绪。消息将通过 Cloud Link 专属通道发送给 ESP32 Agent。
+            Messages are sent to ESP32 through Cloud Link.
           </div>
         )}
         {msgs.map((m) =>
@@ -450,7 +450,7 @@ export function ChatView() {
         <Input.TextArea
           value={draft}
           autoSize={{ minRows: 1, maxRows: 5 }}
-          placeholder={status === "open" ? (deviceOnline ? "Message ESPET…" : "ESP32 离线中，消息将在设备连上后重传…") : "连接中…"}
+          placeholder={status === "open" ? (deviceOnline ? "Message ESPET…" : "Messages will be sent when ESP32 reconnects…") : "Connecting…"}
           disabled={status !== "open"}
           onChange={(e) => setDraft(e.target.value)}
           onPressEnter={(e) => {

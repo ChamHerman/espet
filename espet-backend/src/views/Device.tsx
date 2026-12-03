@@ -18,6 +18,8 @@ export function DeviceView() {
   const { styles } = useLayout();
   const dev = config?.device;
   const [name, setName] = useState(dev?.name ?? "");
+  const [speakerVoice, setSpeakerVoice] = useState(dev?.tts_voice ?? "");
+  const [speakerVoices, setSpeakerVoices] = useState<{ value: string; label: string }[]>([]);
   const [pronunciation, setPronunciation] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [tz, setTz] = useState(dev?.timezone ?? "");
@@ -28,6 +30,7 @@ export function DeviceView() {
   useEffect(() => {
     if (config?.device) {
       setName(config.device.name ?? "");
+      setSpeakerVoice(config.device.tts_voice ?? "");
       setPronunciation(config.device.wake_pronunciation ?? "");
       setTz(config.device.timezone ?? "");
       setIntervalS(config.device.sync_interval_s ?? 300);
@@ -46,12 +49,26 @@ export function DeviceView() {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [name]);
 
+  useEffect(() => {
+    let active = true;
+    client.speakerVoices().then(({ default_voice, voices }) => {
+      if (active) setSpeakerVoices([
+        { value: "", label: `Backend default (${default_voice})` },
+        ...voices.map(({ id, label }) => ({ value: id, label })),
+      ]);
+    }).catch(() => {
+      if (active) toast("Could not load speaker voices", "error");
+    });
+    return () => { active = false; };
+  }, [toast]);
+
   if (!config || !dev) return null;
 
   const dirty =
     dev.wake_pronunciation === undefined || pronunciation.trim() !== dev.wake_pronunciation ||
     name.trim() !== dev.name ||
     tz !== dev.timezone ||
+    speakerVoice !== (dev.tts_voice ?? "") ||
     interval !== dev.sync_interval_s;
 
   const save = async () => {
@@ -59,6 +76,7 @@ export function DeviceView() {
       const res = await client.saveDevice({
         name: name.trim(),
         wake_pronunciation: pronunciation.trim(),
+        tts_voice: speakerVoice,
         timezone: tz,
         sync_interval_s: interval,
       });
@@ -144,6 +162,7 @@ export function DeviceView() {
                 setDirty(
                   "device",
                   e.target.value.trim() !== dev.name ||
+                    speakerVoice !== (dev.tts_voice ?? "") ||
                     tz !== dev.timezone ||
                     interval !== dev.sync_interval_s
                 );
@@ -186,7 +205,7 @@ export function DeviceView() {
                 setTz(v);
                 setDirty(
                   "device",
-                  name.trim() !== dev.name || v !== dev.timezone || interval !== dev.sync_interval_s
+                  speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || v !== dev.timezone || interval !== dev.sync_interval_s
                 );
               }}
               options={[
@@ -213,7 +232,7 @@ export function DeviceView() {
               setIntervalS(v);
               setDirty(
                 "device",
-                name.trim() !== dev.name || tz !== dev.timezone || v !== dev.sync_interval_s
+                speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || tz !== dev.timezone || v !== dev.sync_interval_s
               );
             }}
             options={[
@@ -230,6 +249,23 @@ export function DeviceView() {
           />
           <div style={{ fontSize: 12, color: "#737373", marginTop: 4 }}>
             How often the ESP32 pulls this config (it also pulls once at boot).
+          </div>
+        </div>
+        <div style={{ marginTop: 14, maxWidth: 420 }}>
+          <div className={styles.meta}>Speaker voice</div>
+          <Select
+            aria-label="Speaker voice"
+            style={{ width: "100%", marginTop: 4 }}
+            value={speakerVoice}
+            options={speakerVoices}
+            disabled={speakerVoices.length === 0}
+            onChange={(value) => {
+              setSpeakerVoice(value);
+              setDirty("device", true);
+            }}
+          />
+          <div className={styles.meta} style={{ marginTop: 4 }}>
+            Voice replies use this setting after saving. Restart ESPET to refresh the “Yes?” wake prompt.
           </div>
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>

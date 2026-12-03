@@ -3,7 +3,7 @@
    Suspense-lazy view outlet. Views are code-split so editor/chart chunks load
    only when opened. */
 
-import { App as AntdApp, Card as AntdCard, Flex, Spin } from "antd";
+import { App as AntdApp, Button, Card as AntdCard, Flex, Spin } from "antd";
 import { createStyles } from "antd-style";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { GradientBackground } from "./components/GradientBackground";
@@ -69,9 +69,6 @@ const useS = createStyles(({ css }) => ({
   `,
   footSep: css`
     color: #3f3f46;
-  `,
-  footCredit: css`
-    color: #737373;
   `,
 }));
 
@@ -143,7 +140,9 @@ function Shell() {
       <footer className={styles.footer}>
         <span className={styles.footBrand}>ESPET Control Center</span>
         <span className={styles.footSep}>·</span>
-        <span className={styles.footCredit}>powered by ESPET</span>
+        <form action="/logout" method="post">
+          <Button type="text" size="small" htmlType="submit">Sign out</Button>
+        </form>
       </footer>
       <StatusDock />
     </div>

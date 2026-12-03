@@ -23,6 +23,7 @@ import httpx
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
+from auth.dashboard_auth import has_session, same_origin
 from auth.device_auth import verify_device_key
 from config import settings
 from mcp.agent_tools import expand_tool_documentation
@@ -408,6 +409,9 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
 
 @router.websocket("/ws/chat")
 async def ws_chat(websocket: WebSocket):
+    if not has_session(websocket) or not same_origin(websocket):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     _web_chat_clients.add(websocket)
     try:
@@ -419,8 +423,13 @@ async def ws_chat(websocket: WebSocket):
             "history": _web_chat_history,
         }))
 
-        while True:
-            raw = await websocket.receive_text()
+        while has_session(websocket):
+            try:
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+            except asyncio.TimeoutError:
+                continue
+            if not has_session(websocket):
+                break
             try:
                 data = json.loads(raw)
             except json.JSONDecodeError:
@@ -477,7 +486,7 @@ async def ws_chat(websocket: WebSocket):
                     sys_msg = {
                         "id": f"{int(time.time() * 1000)}-sys",
                         "role": "system",
-                        "text": "⚠️ ESP32 设备当前未连接。请确保设备已开机并已连接到 Wi-Fi。",
+                        "text": "⚠️ ESP32 is offline. Turn it on and make sure it is connected to Wi-Fi.",
                         "ts": int(time.time() * 1000),
                     }
                     await websocket.send_text(json.dumps({
@@ -492,7 +501,7 @@ async def ws_chat(websocket: WebSocket):
                 if dws is None:
                     await websocket.send_text(json.dumps({
                         "type": "response",
-                        "content": "⚠️ 设备连接异常断开。",
+                        "content": "⚠️ The ESP32 disconnected unexpectedly.",
                         "role": "system",
                     }))
                     continue
@@ -507,9 +516,10 @@ async def ws_chat(websocket: WebSocket):
                     logger.warning("Failed to forward chat to device %s: %s", dev_id, e)
                     await websocket.send_text(json.dumps({
                         "type": "response",
-                        "content": f"⚠️ 发送失败: {e}",
+                        "content": f"⚠️ Could not send the message ({e}).",
                         "role": "system",
                     }))
+        await websocket.close(code=1008)
     except WebSocketDisconnect:
         pass
     finally:

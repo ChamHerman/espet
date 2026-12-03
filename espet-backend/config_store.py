@@ -428,7 +428,7 @@ def patch_user_profile(
 
 def update_device_settings(
     name: str, timezone_iana: str, sync_interval_s: int, device_id: str | None = None,
-    wake_pronunciation: str | None = None
+    wake_pronunciation: str | None = None, tts_voice: str | None = None
 ) -> dict:
     with _lock:
         cfg = _load_unlocked(device_id)
@@ -437,6 +437,8 @@ def update_device_settings(
             dev["name"] = name.strip()[:31]
         if wake_pronunciation is not None:
             dev["wake_pronunciation"] = wake_pronunciation.strip()[:63]
+        if tts_voice is not None:
+            dev["tts_voice"] = tts_voice
         if timezone_iana:
             dev["timezone"] = timezone_iana
         if sync_interval_s:
@@ -846,6 +848,7 @@ def device_bundle(cfg: dict) -> dict:
             "name": dev["name"],
             "timezone": dev["timezone"],
             "posix_tz": posix_tz_from_iana(dev["timezone"]),
+            "tts_voice": dev.get("tts_voice", ""),
             "sync_interval_s": dev["sync_interval_s"],
         },
         "jobs": [device_job_shape(j) for j in cfg["jobs"]],
