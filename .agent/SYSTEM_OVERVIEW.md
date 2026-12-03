@@ -386,26 +386,6 @@ Auth model: one shared **device API key** (`Bearer`, set in `.env` and
 `main/mimi_config.h`) for everything — single-user scope by design. CORS open
 on LAN; put TLS in front before leaving the local network.
 
-### 4.4 Production Deployment (Oracle Cloud SG + Kiri + Host Caddy)
-
-For 24/7 low-latency access from Malaysia (~5–15 ms RTT), `espet-backend` runs
-containerized on **Oracle Cloud Infrastructure (OCI) Always Free** (`ap-singapore-1`,
-2 OCPU / 8 GB ARM64 `aarch64`):
-
-- **Container Runtime (`Dockerfile`, `docker-compose.yml`, `.dockerignore`)**:
-  Single container (`espet-backend`) managed via **Kiri** (`kiri compose up -d --build`,
-  Docker Engine API compatible), bound strictly to loopback `127.0.0.1:8000` with
-  persistent mounts for `./data`, `./db`, `./.env:ro`, and `./.cache` (preserving
-  `faster-whisper` `base` and `fastembed` weights across rebuilds).
-- **TLS & Ingress (`deploy/Caddyfile`)**: Native Host **Caddy** terminates automatic
-  Let's Encrypt HTTPS/WSS on port `443` behind a **Cloudflare DNS-only (Grey Cloud)**
-  `A` record, proxying directly to `127.0.0.1:8000` (`flush_interval -1`) with zero
-  tunnel proxy hop.
-- **Auto-Deploy (`.github/workflows/deploy-backend.yml`)**: Pushes to `main` touching
-  `espet-backend/**` SSH into the Oracle VPS, reset to `origin/main`, rebuild via
-  `kiri compose up -d --build`, and verify `http://127.0.0.1:8000/health`.
-- **Full Runbook**: See [`docs/ORACLE_KIRI_DEPLOYMENT.md`](../docs/ORACLE_KIRI_DEPLOYMENT.md).
-
 ### 4.3 What the device-pull bundle looks like
 
 `GET /api/config` (≈1–5 KB, fits the 32 KB device buffer with headroom):
@@ -431,6 +411,27 @@ separately from `GET /api/skills/sync` (`{version, skills:[{id, name,
 filename, content}]}`, enabled only) so the 32 KB config buffer is never at
 risk. Limits mirrored on both ends: max 16 skills, 8192 bytes content each,
 filename slug `skills/<name>.md`.
+
+### 4.4 Production Deployment (Oracle Cloud SG + Kiri + Host Caddy)
+
+For 24/7 low-latency access from Malaysia (~5–15 ms RTT), `espet-backend` runs
+containerized on **Oracle Cloud Infrastructure (OCI) Always Free** (`ap-singapore-1`,
+2 OCPU / 8 GB ARM64 `aarch64`):
+
+- **Container Runtime (`Dockerfile`, `docker-compose.yml`, `.dockerignore`)**:
+  Single container (`espet-backend`) managed via **Kiri** (`kiri compose up -d --build`,
+  Docker Engine API compatible), bound strictly to loopback `127.0.0.1:8000` with
+  persistent mounts for `./data`, `./db`, `./.env:ro`, and `./.cache` (with
+  `HF_HOME` and `FASTEMBED_CACHE_PATH` pointing inside `/root/.cache` so
+  `faster-whisper` `base` and `fastembed` weights persist across rebuilds).
+- **TLS & Ingress (`deploy/Caddyfile`)**: Native Host **Caddy** terminates automatic
+  Let's Encrypt HTTPS/WSS on port `443` behind a **Cloudflare DNS-only (Grey Cloud)**
+  `A` record, proxying directly to `127.0.0.1:8000` (`flush_interval -1`) with zero
+  tunnel proxy hop.
+- **Auto-Deploy (`.github/workflows/deploy-backend.yml`)**: Pushes to `main` touching
+  `espet-backend/**` SSH into the Oracle VPS, reset to `origin/main`, rebuild via
+  `kiri compose up -d --build`, and verify `http://127.0.0.1:8000/health`.
+- **Full Runbook**: See [`docs/ORACLE_KIRI_DEPLOYMENT.md`](../docs/ORACLE_KIRI_DEPLOYMENT.md).
 
 ---
 

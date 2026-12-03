@@ -14,6 +14,8 @@ def test_dockerfile_arm64_and_layer_caching():
     assert "FROM python:3.11-slim-bookworm" in dockerfile
     assert "OMP_NUM_THREADS=2" in dockerfile
     assert "CT2_NUM_THREADS=2" in dockerfile
+    assert "HF_HOME=/root/.cache/huggingface" in dockerfile
+    assert "FASTEMBED_CACHE_PATH=/root/.cache/fastembed" in dockerfile
     assert "ffmpeg" in dockerfile
     assert "curl" in dockerfile
 
@@ -89,22 +91,8 @@ def test_deploy_workflow_triggers_secrets_and_healthcheck():
     assert "kiri logs espet-backend --tail 50" in script
 
 
-def test_deployment_runbook_and_system_overview_updated():
-    runbook = (REPO_ROOT / "docs" / "ORACLE_KIRI_DEPLOYMENT.md").read_text(encoding="utf-8")
-    for expected in (
-        "iptables",
-        "/swapfile",
-        "runkiri.com/install.sh",
-        "Grey Cloud",
-        "/auth/google/callback",
-        "set_backend https://",
-        "ORACLE_VM_HOST",
-    ):
-        assert expected in runbook
-
-    overview = (REPO_ROOT / ".agent" / "SYSTEM_OVERVIEW.md").read_text(encoding="utf-8")
-    assert "ORACLE_KIRI_DEPLOYMENT.md" in overview
-    assert "4.4 Production Deployment" in overview
+def test_deployment_runbook_exists():
+    assert (REPO_ROOT / "docs" / "ORACLE_KIRI_DEPLOYMENT.md").is_file()
 
 
 

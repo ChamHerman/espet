@@ -247,9 +247,9 @@ sudo systemctl status caddy --no-pager
 
 2. **Measure Round-Trip Latency (TTFB)**:
    ```bash
-   curl -o /dev/null -s -w "DNS: %{time_namelookup}s | TLS: %{time_appconnect}s | Total: %{time_total}s\n" https://espet.yourdomain.com/health
+   curl -o /dev/null -s -w "DNS: %{time_namelookup}s | TLS: %{time_appconnect}s | TTFB: %{time_starttransfer}s | Total: %{time_total}s\n" https://espet.yourdomain.com/health
    ```
-   Expected: ~10–30 ms warm total time after DNS/TLS handshake.
+   Expected: ~10–30 ms warm TTFB/total time after DNS/TLS handshake.
 
 3. **Verify ESP32 Cloud Link & Voice**:
    - In Serial Monitor (`idf.py monitor`), verify `cloud: connected to cloud gateway` over `wss://`.

@@ -5,7 +5,9 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     DEBIAN_FRONTEND=noninteractive \
     OMP_NUM_THREADS=2 \
-    CT2_NUM_THREADS=2
+    CT2_NUM_THREADS=2 \
+    HF_HOME=/root/.cache/huggingface \
+    FASTEMBED_CACHE_PATH=/root/.cache/fastembed
 
 WORKDIR /app
 
@@ -13,8 +15,6 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ffmpeg \
-    libsm6 \
-    libxext6 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
@@ -27,7 +27,7 @@ RUN pip install --upgrade pip && \
 COPY . .
 
 # Ensure persistent mount points exist
-RUN mkdir -p /app/data /app/db /app/static /root/.cache
+RUN mkdir -p /app/data /app/db /app/static /root/.cache/huggingface /root/.cache/fastembed
 
 EXPOSE 8000
 
