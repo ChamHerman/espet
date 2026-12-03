@@ -12,27 +12,31 @@
 #include "esp_attr.h"
 #include "esp_system.h"
 #include "esp_netif_sntp.h"
-#include "esp_timer.h"
+#include "freertos/task.h"
 
 static const char *TAG = "wifi";
 
-static EventGroupHandle_t s_wifi_event_group;
-static int s_retry_count = 0;
-static char s_ip_str[16] = "0.0.0.0";
-static bool s_connected = false;
-static bool s_reconnect_enabled = true;
-static RTC_DATA_ATTR bool s_ble_prov_requested = false;
-static bool s_runtime_connected = false;
-static esp_timer_handle_t s_reconnect_timer = NULL;
+#define RECONN_EVT_STA_START  BIT0
+#define RECONN_EVT_LOST       BIT1
+#define RECONN_EVT_IP_LOST    BIT2
+#define RECONN_EVT_GOT_IP     BIT3
+#define RECONN_EVT_STOP       BIT4
+#define WIFI_RECONN_TASK_STACK 4096
+#define WIFI_RECONN_TASK_PRIO  4
 
-static void on_reconnect_timer(void *arg)
-{
-    if (s_reconnect_enabled) {
-        ESP_LOGI(TAG, "Reconnecting to Wi-Fi...");
-        esp_wifi_disconnect();
-        esp_wifi_connect();
-    }
-}
+static EventGroupHandle_t s_wifi_event_group;
+static EventGroupHandle_t s_reconn_events;
+static TaskHandle_t s_reconn_task = NULL;
+static uint32_t s_retry_count = 0;
+static char s_ip_str[16] = "0.0.0.0";
+static volatile bool s_connected = false;
+static volatile bool s_reconnect_enabled = true;
+static RTC_DATA_ATTR bool s_ble_prov_requested = false;
+static volatile bool s_runtime_connected = false;
+static volatile bool s_driver_cycling = false;
+static volatile bool s_reconn_loop_active = false;
+static bool s_lost_banner_shown = false;
+static wifi_config_t s_sta_cfg = {0};
 
 static const char *wifi_reason_to_str(wifi_err_reason_t reason)
 {
@@ -47,7 +51,194 @@ static const char *wifi_reason_to_str(wifi_err_reason_t reason)
     case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: return "4WAY_HANDSHAKE_TIMEOUT";
     case WIFI_REASON_MIC_FAILURE: return "MIC_FAILURE";
     case WIFI_REASON_CONNECTION_FAIL: return "CONNECTION_FAIL";
+    case WIFI_REASON_ASSOC_LEAVE: return "ASSOC_LEAVE";
     default: return "UNKNOWN";
+    }
+}
+
+static void wifi_reset_link_state(void)
+{
+    s_driver_cycling = true;
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(250));
+    xEventGroupClearBits(s_reconn_events, RECONN_EVT_LOST | RECONN_EVT_IP_LOST);
+    s_driver_cycling = false;
+}
+
+static void wifi_cycle_driver(void)
+{
+    ESP_LOGW(TAG, "Cycling Wi-Fi STA driver to clear stale state...");
+    s_driver_cycling = true;
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    esp_wifi_stop();
+    vTaskDelay(pdMS_TO_TICKS(300));
+    if (s_reconnect_enabled) {
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        if (s_sta_cfg.sta.ssid[0] != '\0') {
+            esp_wifi_set_config(WIFI_IF_STA, &s_sta_cfg);
+        }
+        esp_wifi_start();
+        esp_wifi_set_ps(WIFI_PS_NONE);
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
+    xEventGroupClearBits(s_reconn_events, RECONN_EVT_STA_START | RECONN_EVT_LOST | RECONN_EVT_IP_LOST);
+    s_driver_cycling = false;
+}
+
+static void wifi_reconnect_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        EventBits_t wake = xEventGroupWaitBits(
+            s_reconn_events,
+            RECONN_EVT_STA_START | RECONN_EVT_LOST | RECONN_EVT_GOT_IP | RECONN_EVT_STOP,
+            pdTRUE, pdFALSE, portMAX_DELAY);
+
+        if (wake & RECONN_EVT_STOP) {
+            continue;
+        }
+        if (wake & RECONN_EVT_GOT_IP) {
+            if (s_lost_banner_shown) {
+                s_lost_banner_shown = false;
+                display_status_set_text_timed("WiFi Connected", s_ip_str, 3000);
+            }
+        }
+        if (!s_reconnect_enabled || s_connected) {
+            continue;
+        }
+
+        s_reconn_loop_active = true;
+        uint32_t delay_ms = 0;
+        uint32_t consecutive_fails = 0;
+
+        if (wake & RECONN_EVT_IP_LOST) {
+            wifi_reset_link_state();
+        }
+
+        if (!(wake & RECONN_EVT_STA_START)) {
+            if (s_runtime_connected) {
+                if (!s_lost_banner_shown) {
+                    display_status_set("WiFi lost", "Reconnecting...");
+                    s_lost_banner_shown = true;
+                }
+                delay_ms = MIMI_WIFI_RETRY_BASE_MS;
+                s_retry_count = 1;
+                ESP_LOGW(TAG, "Disconnected, runtime reconnect #1 in %" PRIu32 "ms", delay_ms);
+            } else if (s_retry_count < MIMI_WIFI_MAX_RETRY) {
+                uint32_t shift = (s_retry_count < 6) ? s_retry_count : 6U;
+                delay_ms = (uint32_t)MIMI_WIFI_RETRY_BASE_MS << shift;
+                if (delay_ms > MIMI_WIFI_RETRY_MAX_MS) {
+                    delay_ms = MIMI_WIFI_RETRY_MAX_MS;
+                }
+                s_retry_count++;
+                ESP_LOGW(TAG, "Disconnected, boot retry %" PRIu32 "/%d in %" PRIu32 "ms",
+                         s_retry_count, MIMI_WIFI_MAX_RETRY, delay_ms);
+            } else {
+                ESP_LOGE(TAG, "Failed to connect on boot after %d retries", MIMI_WIFI_MAX_RETRY);
+                display_status_set("WiFi FAILED", "Starting BLE...");
+                xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+                s_reconn_loop_active = false;
+                continue;
+            }
+        }
+
+        while (s_reconnect_enabled && !s_connected) {
+            if (delay_ms > 0) {
+                EventBits_t wait_res = xEventGroupWaitBits(
+                    s_reconn_events,
+                    RECONN_EVT_GOT_IP | RECONN_EVT_STOP,
+                    pdTRUE, pdFALSE,
+                    pdMS_TO_TICKS(delay_ms));
+                if (wait_res & RECONN_EVT_GOT_IP) {
+                    break;
+                }
+                if ((wait_res & RECONN_EVT_STOP) || !s_reconnect_enabled || s_connected) {
+                    break;
+                }
+            }
+
+            if (s_runtime_connected && !s_lost_banner_shown) {
+                display_status_set("WiFi lost", "Reconnecting...");
+                s_lost_banner_shown = true;
+            }
+
+            xEventGroupClearBits(s_reconn_events,
+                                 RECONN_EVT_STA_START | RECONN_EVT_LOST | RECONN_EVT_IP_LOST | RECONN_EVT_GOT_IP);
+
+            ESP_LOGI(TAG, "Connecting to Wi-Fi (attempt #%" PRIu32 ")...", s_retry_count + 1);
+            esp_err_t err = esp_wifi_connect();
+            if (err == ESP_ERR_WIFI_CONN) {
+                ESP_LOGW(TAG, "esp_wifi_connect returned ESP_ERR_WIFI_CONN; resetting link");
+                wifi_reset_link_state();
+                if (s_reconnect_enabled && !s_connected) {
+                    err = esp_wifi_connect();
+                }
+            }
+
+            if (err == ESP_OK) {
+                EventBits_t attempt_res = xEventGroupWaitBits(
+                    s_reconn_events,
+                    RECONN_EVT_GOT_IP | RECONN_EVT_LOST | RECONN_EVT_STOP,
+                    pdTRUE, pdFALSE,
+                    pdMS_TO_TICKS(MIMI_WIFI_CONNECT_TIMEOUT_MS));
+
+                if ((attempt_res & RECONN_EVT_GOT_IP) || s_connected) {
+                    break;
+                }
+                if ((attempt_res & RECONN_EVT_STOP) || !s_reconnect_enabled) {
+                    break;
+                }
+                if (attempt_res == 0) {
+                    ESP_LOGW(TAG, "Wi-Fi connect attempt timed out (%d ms); resetting link",
+                             MIMI_WIFI_CONNECT_TIMEOUT_MS);
+                    wifi_reset_link_state();
+                } else if (attempt_res & RECONN_EVT_IP_LOST) {
+                    wifi_reset_link_state();
+                }
+            } else {
+                ESP_LOGW(TAG, "esp_wifi_connect failed: %s", esp_err_to_name(err));
+            }
+
+            if (!s_reconnect_enabled || s_connected) {
+                break;
+            }
+
+            if (!s_runtime_connected && s_retry_count >= MIMI_WIFI_MAX_RETRY) {
+                ESP_LOGE(TAG, "Failed to connect on boot after %d retries", MIMI_WIFI_MAX_RETRY);
+                display_status_set("WiFi FAILED", "Starting BLE...");
+                xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+                break;
+            }
+
+            consecutive_fails++;
+            if (s_runtime_connected && (err == ESP_ERR_WIFI_STATE || err == ESP_ERR_WIFI_NOT_STARTED ||
+                                        (consecutive_fails % 5U) == 0U)) {
+                wifi_cycle_driver();
+            }
+
+            uint32_t shift = (s_retry_count < 6) ? s_retry_count : 6U;
+            delay_ms = (uint32_t)MIMI_WIFI_RETRY_BASE_MS << shift;
+            uint32_t max_ms = s_runtime_connected ? MIMI_WIFI_RUNTIME_RETRY_MAX_MS : MIMI_WIFI_RETRY_MAX_MS;
+            if (delay_ms > max_ms) {
+                delay_ms = max_ms;
+            }
+            s_retry_count++;
+
+            if (s_runtime_connected) {
+                ESP_LOGW(TAG, "Runtime Wi-Fi reconnect #%" PRIu32 " in %" PRIu32 "ms",
+                         s_retry_count, delay_ms);
+            } else {
+                ESP_LOGW(TAG, "Boot Wi-Fi retry %" PRIu32 "/%d in %" PRIu32 "ms",
+                         s_retry_count, MIMI_WIFI_MAX_RETRY, delay_ms);
+            }
+        }
+
+        if (s_connected && s_lost_banner_shown) {
+            s_lost_banner_shown = false;
+            display_status_set_text_timed("WiFi Connected", s_ip_str, 3000);
+        }
+        s_reconn_loop_active = false;
     }
 }
 
@@ -55,53 +246,28 @@ static void event_handler(void *arg, esp_event_base_t event_base,
                           int32_t event_id, void *event_data)
 {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        if (s_reconnect_enabled) {
-            esp_wifi_connect();
+        if (s_reconnect_enabled && !s_driver_cycling && !s_reconn_loop_active && s_reconn_events) {
+            xEventGroupSetBits(s_reconn_events, RECONN_EVT_STA_START);
         }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         s_connected = false;
-        if (!s_reconnect_enabled) {
-            return;
-        }
+        xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
         wifi_event_sta_disconnected_t *disc = (wifi_event_sta_disconnected_t *)event_data;
         if (disc) {
             ESP_LOGW(TAG, "Disconnected (reason=%d:%s)", disc->reason, wifi_reason_to_str(disc->reason));
         }
-        if (s_runtime_connected || s_retry_count < MIMI_WIFI_MAX_RETRY) {
-            /* Exponential backoff: 1s, 2s, 4s, 8s, ... capped at 10s on boot
-             * and 30s during continuous runtime recovery. */
-            uint32_t shift = (s_retry_count < 6) ? (uint32_t)s_retry_count : 6U;
-            uint32_t delay_ms = (uint32_t)MIMI_WIFI_RETRY_BASE_MS << shift;
-            uint32_t max_ms = s_runtime_connected ? MIMI_WIFI_RUNTIME_RETRY_MAX_MS : MIMI_WIFI_RETRY_MAX_MS;
-            if (delay_ms > max_ms) {
-                delay_ms = max_ms;
-            }
-            if (s_runtime_connected) {
-                ESP_LOGW(TAG, "Disconnected, runtime reconnect #%d in %" PRIu32 "ms",
-                         s_retry_count + 1, delay_ms);
-            } else {
-                ESP_LOGW(TAG, "Disconnected, retry %d/%d in %" PRIu32 "ms",
-                         s_retry_count + 1, MIMI_WIFI_MAX_RETRY, delay_ms);
-            }
-            s_retry_count++;
-            if (s_runtime_connected) {
-                display_status_set("WiFi lost", "Reconnecting...");
-            }
-            if (s_reconnect_timer) {
-                esp_timer_stop(s_reconnect_timer);
-                esp_timer_start_once(s_reconnect_timer, (uint64_t)delay_ms * 1000);
-            } else {
-                esp_wifi_connect();
-            }
-        } else {
-            ESP_LOGE(TAG, "Failed to connect on boot after %d retries", MIMI_WIFI_MAX_RETRY);
-            xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
-            display_status_set("WiFi FAILED", "Starting BLE...");
+        if (s_reconnect_enabled && !s_driver_cycling && s_reconn_events) {
+            xEventGroupSetBits(s_reconn_events, RECONN_EVT_LOST);
+        }
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_LOST_IP) {
+        s_connected = false;
+        strlcpy(s_ip_str, "0.0.0.0", sizeof(s_ip_str));
+        xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+        ESP_LOGW(TAG, "IP address lost; scheduling Wi-Fi reconnect");
+        if (s_reconnect_enabled && !s_driver_cycling && s_reconn_events) {
+            xEventGroupSetBits(s_reconn_events, RECONN_EVT_IP_LOST | RECONN_EVT_LOST);
         }
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
-        if (s_reconnect_timer) {
-            esp_timer_stop(s_reconnect_timer);
-        }
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         snprintf(s_ip_str, sizeof(s_ip_str), IPSTR, IP2STR(&event->ip_info.ip));
         ESP_LOGI(TAG, "Connected! IP: %s", s_ip_str);
@@ -133,13 +299,19 @@ static void event_handler(void *arg, esp_event_base_t event_base,
             ESP_LOGI(TAG, "SNTP fallback client initialized");
         }
 
+        xEventGroupClearBits(s_wifi_event_group, WIFI_FAIL_BIT);
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+        if (s_reconn_events) {
+            xEventGroupSetBits(s_reconn_events, RECONN_EVT_GOT_IP);
+        }
     }
 }
 
 esp_err_t wifi_manager_init(void)
 {
     s_wifi_event_group = xEventGroupCreate();
+    s_reconn_events = xEventGroupCreate();
+    ESP_ERROR_CHECK((s_wifi_event_group && s_reconn_events) ? ESP_OK : ESP_ERR_NO_MEM);
 
     ESP_ERROR_CHECK(esp_netif_init());
     esp_netif_create_default_wifi_sta();
@@ -147,21 +319,17 @@ esp_err_t wifi_manager_init(void)
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
-    esp_timer_create_args_t timer_args = {
-        .callback = on_reconnect_timer,
-        .arg = NULL,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "wifi_reconn",
-    };
-    esp_err_t timer_err = esp_timer_create(&timer_args, &s_reconnect_timer);
-    if (timer_err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create reconnect timer: %s", esp_err_to_name(timer_err));
-    }
-
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
         WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, NULL, NULL));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
         IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, NULL, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(
+        IP_EVENT, IP_EVENT_STA_LOST_IP, &event_handler, NULL, NULL));
+
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        wifi_reconnect_task, "wifi_reconn", WIFI_RECONN_TASK_STACK,
+        NULL, WIFI_RECONN_TASK_PRIO, &s_reconn_task, 0);
+    ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_FAIL);
 
     ESP_LOGI(TAG, "WiFi manager initialized");
     return ESP_OK;
@@ -201,6 +369,10 @@ esp_err_t wifi_manager_start(void)
     }
 
     s_reconnect_enabled = true;
+    s_retry_count = 0;
+    s_lost_banner_shown = false;
+    s_sta_cfg = wifi_cfg;
+    xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
     ESP_LOGI(TAG, "Connecting to SSID: '%s' (pass_len=%d)",
              wifi_cfg.sta.ssid, (int)strlen((char *)wifi_cfg.sta.password));
 
@@ -257,6 +429,8 @@ esp_err_t wifi_manager_clear_credentials(void)
         nvs_close(nvs);
         ESP_LOGI(TAG, "WiFi credentials cleared from NVS");
     }
+    s_runtime_connected = false;
+    memset(&s_sta_cfg, 0, sizeof(s_sta_cfg));
     return ESP_OK;
 }
 
@@ -276,7 +450,9 @@ void wifi_manager_scan_and_print(void)
 
     ESP_LOGI(TAG, "Scanning nearby APs...");
 
-    /* Pause auto-connect to allow scan */
+    /* Pause auto-reconnect while blocking scan runs */
+    bool prev_reconnect = s_reconnect_enabled;
+    wifi_manager_set_reconnect_enabled(false);
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(200));
 
@@ -291,7 +467,8 @@ void wifi_manager_scan_and_print(void)
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Scan failed: %s", esp_err_to_name(err));
-        esp_wifi_connect();
+        s_reconnect_enabled = prev_reconnect;
+        if (prev_reconnect && s_reconn_events) xEventGroupSetBits(s_reconn_events, RECONN_EVT_LOST);
         return;
     }
 
@@ -299,13 +476,16 @@ void wifi_manager_scan_and_print(void)
     esp_wifi_scan_get_ap_num(&ap_count);
     if (ap_count == 0) {
         ESP_LOGW(TAG, "No APs found");
-        esp_wifi_connect();
+        s_reconnect_enabled = prev_reconnect;
+        if (prev_reconnect && s_reconn_events) xEventGroupSetBits(s_reconn_events, RECONN_EVT_LOST);
         return;
     }
 
     wifi_ap_record_t *ap_list = calloc(ap_count, sizeof(wifi_ap_record_t));
     if (!ap_list) {
         ESP_LOGE(TAG, "Out of memory for AP list");
+        s_reconnect_enabled = prev_reconnect;
+        if (prev_reconnect && s_reconn_events) xEventGroupSetBits(s_reconn_events, RECONN_EVT_LOST);
         return;
     }
 
@@ -313,7 +493,8 @@ void wifi_manager_scan_and_print(void)
     if (esp_wifi_scan_get_ap_records(&ap_max, ap_list) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to get AP records");
         free(ap_list);
-        esp_wifi_connect();
+        s_reconnect_enabled = prev_reconnect;
+        if (prev_reconnect && s_reconn_events) xEventGroupSetBits(s_reconn_events, RECONN_EVT_LOST);
         return;
     }
 
@@ -325,7 +506,10 @@ void wifi_manager_scan_and_print(void)
     }
 
     free(ap_list);
-    esp_wifi_connect();
+    s_reconnect_enabled = prev_reconnect;
+    if (prev_reconnect && s_reconn_events) {
+        xEventGroupSetBits(s_reconn_events, RECONN_EVT_LOST);
+    }
 }
 
 bool wifi_manager_has_credentials(void)
@@ -346,13 +530,15 @@ bool wifi_manager_has_credentials(void)
 esp_err_t wifi_manager_stop(void)
 {
     s_reconnect_enabled = false;
-    if (s_reconnect_timer) {
-        esp_timer_stop(s_reconnect_timer);
+    if (s_reconn_events) {
+        xEventGroupSetBits(s_reconn_events, RECONN_EVT_STOP);
     }
     esp_wifi_disconnect();
     esp_wifi_stop();
     s_connected = false;
+    s_lost_banner_shown = false;
     s_retry_count = 0;
+    strlcpy(s_ip_str, "0.0.0.0", sizeof(s_ip_str));
     xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
     ESP_LOGI(TAG, "WiFi stopped");
     return ESP_OK;
@@ -363,8 +549,8 @@ void wifi_manager_set_reconnect_enabled(bool enabled)
     s_reconnect_enabled = enabled;
     if (!enabled) {
         s_retry_count = 0;
-        if (s_reconnect_timer) {
-            esp_timer_stop(s_reconnect_timer);
+        if (s_reconn_events) {
+            xEventGroupSetBits(s_reconn_events, RECONN_EVT_STOP);
         }
     }
 }
