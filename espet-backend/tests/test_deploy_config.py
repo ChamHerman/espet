@@ -56,3 +56,13 @@ def test_dockerignore_excludes_local_state_and_secrets():
     }
     for required in {".env", "venv/", ".venv/", "node_modules/", "tests/", "db/*.db", "data/", ".cache/"}:
         assert required in ignore_lines
+
+
+def test_caddyfile_reverse_proxy_and_streaming():
+    caddyfile = (BACKEND_DIR / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+
+    assert "encode zstd gzip" in caddyfile
+    assert "reverse_proxy 127.0.0.1:8000" in caddyfile
+    assert "flush_interval -1" in caddyfile
+    assert "header_up X-Real-IP {remote_host}" in caddyfile
+
