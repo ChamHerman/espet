@@ -48,7 +48,7 @@ def test_compose_single_service_loopback_and_persistence():
     assert "./.cache/insightface:/root/.insightface" in volumes
 
     reqs = (BACKEND_DIR / "requirements.txt").read_text(encoding="utf-8")
-    for pkg in ("insightface", "onnxruntime", "opencv-python-headless"):
+    for pkg in ("insightface", "onnxruntime", "opencv-python-headless", "mediapipe"):
         assert any(
             line.strip().startswith(pkg) for line in reqs.splitlines()
         ), f"{pkg} must be enabled in requirements.txt"
