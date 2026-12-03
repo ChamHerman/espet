@@ -261,6 +261,141 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(res["jobs"]), 1)
             bcast.assert_awaited_once_with("ESP-HTTP01")
 
+    def test_pop_due_jobs_fires_at_job_once_and_guards_stale_report(self):
+        now0 = 1796300000
+        cfg, err = store.add_job(
+            {
+                "name": "Wake alert",
+                "kind": "at",
+                "at_epoch": now0 + 60,
+                "message": "Wake up!",
+                "channel": "system",
+                "chat_id": "cron",
+                "delete_after_run": False,
+            },
+            device_id="ESP-SCHED1",
+        )
+        self.assertIsNone(err)
+        jid = cfg["jobs"][0]["id"]
+
+        due, changed = store.pop_due_jobs("ESP-SCHED1", now_epoch=now0 + 59)
+        self.assertEqual(due, [])
+        self.assertFalse(changed)
+
+        due, changed = store.pop_due_jobs("ESP-SCHED1", now_epoch=now0 + 60)
+        self.assertEqual(len(due), 1)
+        self.assertTrue(changed)
+        self.assertEqual(due[0]["id"], jid)
+        self.assertEqual(due[0]["message"], "Wake up!")
+
+        job_after = store.get_config("ESP-SCHED1")["jobs"][0]
+        self.assertFalse(job_after["enabled"])
+        self.assertEqual(job_after["last_run"], now0 + 60)
+        self.assertEqual(job_after["next_run"], 0)
+
+        due2, changed2 = store.pop_due_jobs("ESP-SCHED1", now_epoch=now0 + 62)
+        self.assertEqual(due2, [])
+        self.assertFalse(changed2)
+
+        updated = store.apply_device_report(
+            "ESP-SCHED1",
+            None,
+            [{
+                "id": jid,
+                "name": "Wake alert",
+                "enabled": True,
+                "kind": "at",
+                "at_epoch": now0 + 60,
+                "message": "Wake up!",
+                "channel": "system",
+                "chat_id": "cron",
+                "last_run": 0,
+            }],
+        )
+        self.assertFalse(updated["jobs"][0]["enabled"])
+        self.assertEqual(updated["jobs"][0]["last_run"], now0 + 60)
+
+    def test_pop_due_jobs_drops_stale_at_and_advances_every(self):
+        now0 = 1796300000
+        with patch("config_store.time.time", return_value=now0):
+            store.add_job(
+                {
+                    "name": "Stale one-shot",
+                    "kind": "at",
+                    "at_epoch": now0 - 1000,
+                    "message": "Too late",
+                    "delete_after_run": True,
+                },
+                device_id="ESP-SCHED2",
+            )
+            store.add_job(
+                {
+                    "name": "Heartbeat ping",
+                    "kind": "every",
+                    "interval_s": 60,
+                    "message": "Check status",
+                },
+                device_id="ESP-SCHED2",
+            )
+
+        due, changed = store.pop_due_jobs("ESP-SCHED2", now_epoch=now0)
+        self.assertEqual(due, [])
+        self.assertTrue(changed)
+        jobs = store.get_config("ESP-SCHED2")["jobs"]
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["name"], "Heartbeat ping")
+
+        due, changed = store.pop_due_jobs("ESP-SCHED2", now_epoch=now0 + 60)
+        self.assertEqual(len(due), 1)
+        self.assertTrue(changed)
+        self.assertEqual(due[0]["name"], "Heartbeat ping")
+        job_after = store.get_config("ESP-SCHED2")["jobs"][0]
+        self.assertEqual(job_after["last_run"], now0 + 60)
+        self.assertEqual(job_after["next_run"], now0 + 120)
+
+    async def test_run_cron_scheduler_tick_pushes_cron_fire_and_sync_now(self):
+        now0 = 1796300100
+        cfg, err = store.add_job(
+            {
+                "name": "Calendar ping",
+                "kind": "at",
+                "at_epoch": now0,
+                "message": "Check calendar",
+                "channel": "telegram",
+                "chat_id": "cron",
+            },
+            device_id="ESP-WSCRON",
+        )
+        self.assertIsNone(err)
+        jid = cfg["jobs"][0]["id"]
+
+        ws = AsyncMock()
+        orig_conns = dict(cloud_router.registry.connections)
+        try:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections["ESP-WSCRON"] = ws
+            with (
+                patch.object(cloud_router.registry, "primary_chat_for_device", return_value="99887766"),
+                patch.object(cloud_router, "broadcast_config_updated", AsyncMock()) as bcast,
+            ):
+                fired = await cloud_router.run_cron_scheduler_tick(now_epoch=now0)
+        finally:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections.update(orig_conns)
+
+        self.assertEqual(fired, 1)
+        bcast.assert_awaited_once_with("ESP-WSCRON")
+        frames = [json.loads(call.args[0]) for call in ws.send_text.await_args_list]
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(frames[0]["type"], "cron_fire")
+        self.assertEqual(frames[0]["job_id"], jid)
+        self.assertEqual(frames[0]["channel"], "telegram")
+        self.assertEqual(frames[0]["chat_id"], "99887766")
+        self.assertEqual(frames[0]["message"], "Check calendar")
+        self.assertEqual(frames[1], {"type": "sync_now", "device_id": "ESP-WSCRON"})
+
 
 if __name__ == "__main__":
     unittest.main()

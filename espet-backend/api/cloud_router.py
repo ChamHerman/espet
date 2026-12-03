@@ -1436,3 +1436,80 @@ async def trigger_tts_say(
     except Exception as e:
         _pending_tts_say.pop(did, None)
         return {"ok": False, "device_id": did, "error": str(e)}
+
+
+_cron_scheduler_task: asyncio.Task | None = None
+
+
+async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
+    """Trigger any due jobs for currently connected ESP32 devices over /ws/device."""
+    now = int(now_epoch if now_epoch is not None else time.time())
+    with registry._lock:
+        conns = list(registry.connections.items())
+
+    fired_total = 0
+    for device_id, ws in conns:
+        due_jobs, changed = store.pop_due_jobs(device_id, now)
+        for job in due_jobs:
+            channel = str(job.get("channel") or "system")
+            chat_id = str(job.get("chat_id") or "cron")
+            if channel == "telegram" and (not chat_id or chat_id in ("cron", "voice", "dashboard")):
+                chat_id = registry.primary_chat_for_device(device_id) or ""
+                if not chat_id:
+                    channel = "system"
+                    chat_id = "cron"
+            frame = {
+                "type": "cron_fire",
+                "job_id": job.get("id", ""),
+                "name": job.get("name", ""),
+                "message": job.get("message", ""),
+                "channel": channel,
+                "chat_id": chat_id,
+            }
+            try:
+                await ws.send_text(json.dumps(frame))
+                fired_total += 1
+                logger.info(
+                    "Cron job triggered on backend for %s: '%s' (%s) -> %s:%s",
+                    device_id, job.get("name", ""), job.get("id", ""), channel, chat_id,
+                )
+            except Exception as e:
+                logger.warning("Failed pushing cron_fire to %s: %s", device_id, e)
+        if changed:
+            await broadcast_config_updated(device_id)
+            if ws:
+                try:
+                    await ws.send_text(json.dumps({"type": "sync_now", "device_id": device_id}))
+                except Exception:
+                    pass
+    return fired_total
+
+
+async def _cron_scheduler_loop() -> None:
+    logger.info("Backend cron scheduler loop started (2s interval)")
+    try:
+        while True:
+            try:
+                await run_cron_scheduler_tick()
+            except Exception as e:
+                logger.warning("Backend cron scheduler tick failed: %r", e)
+            await asyncio.sleep(2.0)
+    except asyncio.CancelledError:
+        logger.info("Backend cron scheduler loop stopped")
+
+
+def start_cron_scheduler() -> None:
+    global _cron_scheduler_task
+    if _cron_scheduler_task is None or _cron_scheduler_task.done():
+        _cron_scheduler_task = asyncio.create_task(_cron_scheduler_loop())
+
+
+async def stop_cron_scheduler() -> None:
+    global _cron_scheduler_task
+    if _cron_scheduler_task is not None and not _cron_scheduler_task.done():
+        _cron_scheduler_task.cancel()
+        try:
+            await _cron_scheduler_task
+        except asyncio.CancelledError:
+            pass
+    _cron_scheduler_task = None
