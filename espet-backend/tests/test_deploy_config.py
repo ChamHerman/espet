@@ -66,3 +66,26 @@ def test_caddyfile_reverse_proxy_and_streaming():
     assert "flush_interval -1" in caddyfile
     assert "header_up X-Real-IP {remote_host}" in caddyfile
 
+
+def test_deploy_workflow_triggers_secrets_and_healthcheck():
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "deploy-backend.yml").read_text(encoding="utf-8"))
+
+    # PyYAML 1.1 parses unquoted `on:` key as True
+    triggers = workflow.get("on") or workflow.get(True)
+    assert "workflow_dispatch" in triggers
+    assert triggers["push"]["branches"] == ["main"]
+    assert "espet-backend/**" in triggers["push"]["paths"]
+    assert ".github/workflows/deploy-backend.yml" in triggers["push"]["paths"]
+
+    step = workflow["jobs"]["deploy"]["steps"][0]
+    with_cfg = step["with"]
+    assert with_cfg["host"] == "${{ secrets.ORACLE_VM_HOST }}"
+    assert with_cfg["username"] == "${{ secrets.ORACLE_VM_USER }}"
+    assert with_cfg["key"] == "${{ secrets.ORACLE_VM_SSH_KEY }}"
+
+    script = with_cfg["script"]
+    assert "kiri compose up -d --build" in script
+    assert "http://127.0.0.1:8000/health" in script
+    assert "kiri logs espet-backend --tail 50" in script
+
+
