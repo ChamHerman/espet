@@ -208,6 +208,123 @@ body {
 }
 .espet-mini-btn:hover { color: #fff; border-color: rgba(255,255,255,0.3); background: rgba(255,255,255,0.09); }
 
+/* MCP Marketplace controls share the dashboard card and button tokens. */
+.espet-marketplace-toolbar,
+.espet-marketplace-toolbar-actions,
+.espet-marketplace-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.espet-marketplace-search { flex: 1 1 13rem; max-width: 20rem; }
+.espet-marketplace-card { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.espet-marketplace-actions { margin-top: auto; }
+.espet-marketplace-heading { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+.espet-marketplace-source { color: #a3a3a3; font-size: 0.8125rem; }
+.espet-marketplace-source a { color: inherit; text-decoration: underline; }
+.espet-registry-card { gap: 10px; }
+.espet-registry-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.espet-registry-mark {
+  display: grid;
+  flex: 0 0 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 10px;
+  background: rgba(255,255,255,0.06);
+  color: #e5e5e5;
+}
+.espet-registry-names { min-width: 0; }
+.espet-registry-names strong, .espet-registry-names .espet-mono {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.espet-registry-names .espet-mono { color: #a3a3a3; font-size: 0.75rem; }
+.espet-registry-description {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: #a3a3a3;
+  font-size: 0.875rem;
+}
+.espet-registry-modal { display: grid; gap: 14px; }
+.espet-registry-modal-results {
+  max-height: min(62vh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.espet-registry-more { display: flex; justify-content: center; }
+
+.espet-tool-provider { max-width: 45%; min-width: 0; }
+.espet-tool-provider svg { flex-shrink: 0; }
+.espet-tool-provider span { overflow: hidden; text-overflow: ellipsis; }
+
+/* Fixed rows keep tool previews and actions aligned across the catalog. */
+.espet-tool-card {
+  display: grid;
+  grid-template-rows: 2.25rem 3.5625rem 1.625rem;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255,255,255,0.07);
+  background: rgba(255,255,255,0.03);
+}
+.espet-tool-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.espet-tool-card-name {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.125rem;
+  color: #e5e5e5;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ant-typography.espet-tool-description {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #a3a3a3;
+  font-size: 0.8125rem;
+  line-height: 1.1875rem;
+}
+.espet-tool-description .ant-typography-expand {
+  color: #d4d4d4;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.espet-tool-description .ant-typography-expand:hover { color: #f5f5f5; }
+.espet-tool-description .ant-typography-expand:focus-visible {
+  outline: 2px solid #d4d4d4;
+  outline-offset: 2px;
+}
+.espet-tool-card-actions {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+.espet-tool-detail-title, .espet-tool-full-description { overflow-wrap: anywhere; }
+.espet-tool-full-description {
+  margin: 0;
+  max-height: 60vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
 .espet-glass-hover { transition: transform .18s ease, border-color .18s ease, background .18s ease; }
 .espet-glass-hover:hover {
   transform: translateY(-2px);

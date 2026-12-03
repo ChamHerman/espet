@@ -18,6 +18,8 @@ export function DeviceView() {
   const { styles } = useLayout();
   const dev = config?.device;
   const [name, setName] = useState(dev?.name ?? "");
+  const [pronunciation, setPronunciation] = useState("");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [tz, setTz] = useState(dev?.timezone ?? "");
   const [interval, setIntervalS] = useState(dev?.sync_interval_s ?? 300);
   const [addr, setAddr] = useState(getDeviceAddr());
@@ -26,14 +28,28 @@ export function DeviceView() {
   useEffect(() => {
     if (config?.device) {
       setName(config.device.name ?? "");
+      setPronunciation(config.device.wake_pronunciation ?? "");
       setTz(config.device.timezone ?? "");
       setIntervalS(config.device.sync_interval_s ?? 300);
     }
   }, [config?.device]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setSuggestions([]);
+    const value = name.trim();
+    const timer = window.setTimeout(() => {
+      if (value) client.checkWakeName(value).then(({ suggestions }) => {
+        if (!cancelled) setSuggestions(suggestions);
+      }).catch(() => {});
+    }, 300);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [name]);
+
   if (!config || !dev) return null;
 
   const dirty =
+    dev.wake_pronunciation === undefined || pronunciation.trim() !== dev.wake_pronunciation ||
     name.trim() !== dev.name ||
     tz !== dev.timezone ||
     interval !== dev.sync_interval_s;
@@ -42,6 +58,7 @@ export function DeviceView() {
     try {
       const res = await client.saveDevice({
         name: name.trim(),
+        wake_pronunciation: pronunciation.trim(),
         timezone: tz,
         sync_interval_s: interval,
       });
@@ -122,6 +139,8 @@ export function DeviceView() {
               value={name}
               onChange={(e) => {
                 setName(e.target.value);
+                setPronunciation(e.target.value.trim() === dev.name ? dev.wake_pronunciation ?? "" : "");
+                setSuggestions([]);
                 setDirty(
                   "device",
                   e.target.value.trim() !== dev.name ||
@@ -131,8 +150,30 @@ export function DeviceView() {
               }}
             />
             <div style={{ fontSize: 12, color: "#737373", marginTop: 4 }}>
-              Shown in the dashboard header cards. Max 31 chars.
+              Wake phrase after saving: Hey {pronunciation || name.trim() || "…"}
             </div>
+            {(suggestions.length > 0 || pronunciation) && (
+              <div style={{ marginTop: 8 }}>
+                <div className={styles.meta}>
+                  {suggestions.length > 0
+                    ? "No English dictionary entry. Choose what to say to wake the device."
+                    : "Wake pronunciation"}
+                </div>
+                <Select
+                  aria-label="Wake pronunciation"
+                  style={{ width: "100%", marginTop: 4 }}
+                  placeholder="Choose a wake pronunciation"
+                  value={pronunciation || undefined}
+                  allowClear
+                  onChange={(value) => {
+                    setPronunciation(value ?? "");
+                    setDirty("device", true);
+                  }}
+                  options={[...new Set([...suggestions, ...(pronunciation ? [pronunciation] : [])])]
+                    .map((value) => ({ value, label: value }))}
+                />
+              </div>
+            )}
           </div>
           <div>
             <div style={{ fontSize: 12, color: "#a3a3a3", marginBottom: 4 }}>
@@ -194,7 +235,7 @@ export function DeviceView() {
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
           <Button
             type="primary"
-            disabled={!dirty}
+            disabled={!dirty || !name.trim()}
             icon={<Icon name="save" size={15} />}
             onClick={save}
           >

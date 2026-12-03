@@ -22,6 +22,20 @@ export interface DeviceInfo {
   is_latest?: boolean;
 }
 
+export interface CameraDetection {
+  label?: string;
+  confidence?: number;
+  bbox?: number[];
+  bbox_norm?: number[];
+  owner_match?: boolean;
+}
+
+export interface CameraGesture {
+  gesture: string;
+  confidence: number;
+  bbox_norm?: number[];
+}
+
 export interface CameraStatus {
   device_id: string;
   streaming: boolean;
@@ -30,9 +44,12 @@ export interface CameraStatus {
   viewer_count: number;
   frame_count: number;
   frame_ts: number;
+  frame_width?: number;
+  frame_height?: number;
   last_frame_age_ms: number;
   inference_ms: number;
-  detections: { label?: string; confidence?: number; bbox?: number[] }[];
+  detections: CameraDetection[];
+  gestures?: CameraGesture[];
   cv_backend: string;
   mode: "raw" | "processed" | string;
   has_frame: boolean;
@@ -42,6 +59,20 @@ export interface CameraStatus {
   owner_face_enrolled: boolean;
   owner_face_error?: string | null;
   owner_welcome_last_ts: number;
+  last_gesture_event?: { gesture: string; ts: number } | null;
+  last_stranger_event?: { ts: number; count: number } | null;
+  demo_mode?: boolean;
+  gesture_control?: boolean;
+  stranger_alert?: boolean;
+  rotation_deg?: number;
+  watch_interval_s?: number;
+  absence_s?: number;
+  cooldown_s?: number;
+  stranger_cooldown_s?: number;
+  welcome_cooldown_remaining_s?: number;
+  absence_remaining_s?: number;
+  stranger_cooldown_remaining_s?: number;
+  welcome_ready?: boolean;
 }
 
 export interface OwnerFaceStatus {
@@ -54,10 +85,26 @@ export interface OwnerFaceStatus {
   image_sha256?: string | null;
   has_preview?: boolean;
   threshold: number;
+  demo_mode?: boolean;
+  gesture_control?: boolean;
+  stranger_alert?: boolean;
+  rotation_deg?: number;
   watch_enabled: boolean;
   watch_interval_s: number;
   watch_sample_s: number;
   watch_fps: number;
+  absence_s?: number;
+  cooldown_s?: number;
+  stranger_cooldown_s?: number;
+  confirm_count?: number;
+  welcome_ready?: boolean;
+  welcome_cooldown_remaining_s?: number;
+  absence_remaining_s?: number;
+  stranger_cooldown_remaining_s?: number;
+  vision_ai?: {
+    gesture_model_present?: boolean;
+    gesture_ready?: boolean;
+  };
   error?: string | null;
 }
 
@@ -91,6 +138,37 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+export type IntegrationId = "github" | "lucid" | `custom-${string}`;
+
+export interface IntegrationStatus {
+  id: IntegrationId;
+  name: string;
+  kind: "featured" | "custom";
+  host: string | null;
+  registry_name?: string | null;
+  connected: boolean;
+  tool_count: number;
+  error: string | null;
+}
+
+type IntegrationList = { integrations: IntegrationStatus[] };
+
+export interface RegistryServer {
+  name: string;
+  title: string;
+  description: string;
+  availability: "remote" | "local" | "setup" | "unsupported";
+  endpoints: string[];
+  details_url: string | null;
+}
+
+export interface RegistryPage {
+  servers: RegistryServer[];
+  next_cursor: string | null;
+  stale: boolean;
+}
+
+
 export const client = {
   // reads
   devices: () => api<{ devices: DeviceInfo[]; latest_device_id: string }>("/api/devices"),
@@ -104,7 +182,19 @@ export const client = {
     ),
   health: () => api<Health>("/health"),
   auth: () => api<AuthStatus>("/auth/status"),
-  tools: () => api<{ tools: McpTool[] }>("/api/tools"),
+  tools: () => api<{ tools: McpTool[] }>("/api/tools?catalog=true"),
+  integrations: () => api<IntegrationList>("/api/integrations"),
+  registry: (search: string, cursor?: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ search });
+    if (cursor) params.set("cursor", cursor);
+    return api<RegistryPage>(`/api/integrations/registry?${params}`, { signal });
+  },
+  connectCustomMcp: (connection: { name: string; endpoint: string; token: string; registry_name?: string }) =>
+    api<IntegrationList>("/api/integrations/custom/connect", json("POST", connection)),
+  connectGithub: (token: string) => api<IntegrationList>("/api/integrations/github/connect", json("POST", { token })),
+  authorizeLucid: () => api<{ url: string }>("/api/integrations/lucid/authorize", json("POST", {})),
+  refreshIntegration: (id: IntegrationId) => api<IntegrationList>(`/api/integrations/${id}/refresh`, json("POST", {})),
+  disconnectIntegration: (id: IntegrationId) => api<IntegrationList>(`/api/integrations/${id}`, { method: "DELETE" }),
   skills: (device_id?: string) =>
     api<{ skills: Skill[] }>(`/api/ui/skills${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`),
 
@@ -115,7 +205,8 @@ export const client = {
     api<ConfigBundle>(`/api/ui/soul${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { soul_md, device_id })),
   saveMemory: (memory_md: string, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/memory${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { memory_md, device_id })),
-  saveDevice: (d: { name: string; timezone: string; sync_interval_s: number }, device_id?: string) =>
+  checkWakeName: (name: string) => api<{ known: boolean; suggestions: string[] }>(`/api/ui/device/wake-name?name=${encodeURIComponent(name)}`),
+  saveDevice: (d: { name: string; timezone: string; sync_interval_s: number; wake_pronunciation?: string }, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/device${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { ...d, device_id })),
 
   createJob: (p: Partial<Job>, device_id?: string) =>
@@ -181,6 +272,17 @@ export const client = {
     api<CameraStatus & { ok: boolean }>("/api/camera/config", json("PUT", p)),
   ownerFaceStatus: (device_id = "espet_s3_01") =>
     api<OwnerFaceStatus>(`/api/camera/owner-face/status?device_id=${encodeURIComponent(device_id)}`),
+  setOwnerFacePolicy: (p: {
+    device_id?: string;
+    demo_mode?: boolean;
+    gesture_control?: boolean;
+    stranger_alert?: boolean;
+    rotation_deg?: number;
+    scan_now?: boolean;
+  }) =>
+    api<OwnerFaceStatus>("/api/camera/owner-face/policy", json("POST", p)),
+  rearmOwnerWelcome: (p: { device_id?: string; scan_now?: boolean }) =>
+    api<OwnerFaceStatus>("/api/camera/owner-face/rearm", json("POST", p)),
   deleteOwnerFace: (device_id = "espet_s3_01") =>
     api<OwnerFaceStatus & { deleted: boolean }>(`/api/camera/owner-face?device_id=${encodeURIComponent(device_id)}`, { method: "DELETE" }),
   testOwnerDetection: (device_id = "espet_s3_01") =>
