@@ -15,6 +15,7 @@
 #include "heartbeat/heartbeat.h"
 #include "skills/skill_loader.h"
 #include "sync/backend_discovery.h"
+#include "onboard/wifi_onboard_ble.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -70,6 +71,18 @@ static int cmd_wifi_prov(int argc, char **argv)
     wifi_manager_clear_credentials();
     vTaskDelay(pdMS_TO_TICKS(500));
     esp_restart();
+    return 0;
+}
+
+static int cmd_backend_ble(int argc, char **argv)
+{
+    if (argc != 1) {
+        printf("Usage: %s\n", argv[0]);
+        return 1;
+    }
+    printf("Restarting into BLE backend setup...\n");
+    fflush(stdout);
+    wifi_onboard_ble_request_backend_setup();
     return 0;
 }
 
@@ -905,6 +918,13 @@ esp_err_t serial_cli_init(void)
         .func = &cmd_wifi_prov,
     };
     esp_console_cmd_register(&wifi_prov_cmd);
+
+    esp_console_cmd_t backend_ble_cmd = {
+        .command = "backend_ble",
+        .help = "Restart in BLE backend setup mode using saved Wi-Fi credentials",
+        .func = &cmd_backend_ble,
+    };
+    esp_console_cmd_register(&backend_ble_cmd);
 
     /* set_backend */
     backend_args.url = arg_str1(NULL, NULL, "<url|clear>", "Backend URL (http://<PC_LAN_IP>:8000) or 'clear'");

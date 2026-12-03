@@ -26,6 +26,13 @@ extern "C" {
 void backend_discovery_start(void);
 
 /**
+ * Try verified mDNS candidates after the active URL fails.
+ * A successful candidate becomes the active URL. A saved manual URL is
+ * retained and takes priority again on the next boot.
+ */
+bool backend_discovery_try_lan_fallback(const char *failed_url, bool (*verify)(const char *));
+
+/**
  * @brief Initialize discovery caches from NVS safely on DRAM stack (app_main).
  *
  * Primes in-memory caches so subsequent calls to backend_discovery_base_url()
@@ -50,8 +57,7 @@ void backend_discovery_set_url(const char *url);
 /**
  * @brief Copy the current backend base URL (with no trailing slash) into @p out.
  *
- * Returns the discovered URL when available, otherwise the compile-time
- * MIMI_BACKEND_URL fallback.
+ * Returns the active saved or discovered URL, or the compile-time fallback.
  */
 void backend_discovery_base_url(char *out, size_t out_sz);
 

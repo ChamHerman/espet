@@ -4,25 +4,33 @@ ESPET uses **BLE Wi-Fi Provisioning** (Apache NimBLE + ESP-IDF `wifi_prov_mgr` /
 
 ## How It Works
 
-When no valid Wi-Fi credentials exist in NVS—or when Wi-Fi fails after boot retries—the device starts NimBLE provisioning (`wifi_onboard_ble_start()` in `main/onboard/wifi_onboard_ble.c`):
+When no valid Wi-Fi credentials exist in NVS or Wi-Fi fails after boot retries, the device starts NimBLE provisioning (`wifi_onboard_ble_start(false)` in `main/onboard/wifi_onboard_ble.c`).
 
 - **BLE Device Name**: `PROV_ESPET_XXXX` (last 2 bytes of STA MAC in uppercase hex, configured by `MIMI_BLE_PROV_PREFIX`).
 - **OLED Status**: Shows `WiFi Setup (BLE)` / `PROV_ESPET_XXXX`.
 - **Security**: `WIFI_PROV_SECURITY_0` (no PoP required for local companion setup).
-- **Custom Config Endpoint**: `custom-config` accepts JSON `{"backend_url": "http://<LAN_IP>:8000"}` and persists it to NVS (`MIMI_NVS_BACKEND`), automatically rejecting loopback hosts (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`).
+- The BLE `custom-config` endpoint saves a supplied backend URL to NVS (`MIMI_NVS_BACKEND`). An empty URL clears the saved setting. The endpoint rejects loopback addresses such as `localhost` and `127.0.0.1`.
 - **Clean Handoff & Reboot**: Saves Wi-Fi credentials to NVS (`MIMI_NVS_WIFI`), cleanly disconnects/stops Wi-Fi (`esp_wifi_disconnect()` + `esp_wifi_stop()`), frees BLE controller RAM, and restarts into Station mode after `MIMI_BLE_PROV_RESTART_DELAY_MS` (2000 ms).
 
 ## Setup Steps (Web Bluetooth — No Mobile App Required)
 
 1. Power on the ESP32-S3 board and verify the OLED displays `WiFi Setup (BLE)` / `PROV_ESPET_XXXX` (or trigger pairing manually via `espet> wifi_prov` or the `forget_wifi` agent tool).
-2. Open Chrome or Edge (desktop or Android) to:
-   - `http://localhost:8000/static/ble_prov.html` (served by `espet-backend`), or open `docs/ble_prov.html`.
-3. Click **Scan / Pair ESPET**, select `PROV_ESPET_XXXX`, and complete Web Bluetooth pairing.
-4. Select or enter your 2.4 GHz Wi-Fi **SSID** and **Password**.
-5. Optionally enter your companion backend LAN URL (e.g., `http://192.168.1.50:8000`). Leave blank to rely on mDNS (`_espet._tcp`) or CMake-detected `BACKEND_IP`.
-6. Submit and wait ~2 seconds for ESPET to reboot and join your Wi-Fi network.
+2. Open `docs/ble_prov.html` in Chrome or Edge on a device within Bluetooth range. On the computer running the backend, you can also use `http://localhost:8000/static/ble_prov.html`. Web Bluetooth requires a secure context, such as localhost or HTTPS.
+3. Click **Search & Pair ESPET (BLE)**, select `PROV_ESPET_XXXX`, and complete Web Bluetooth pairing.
+4. In **Wi-Fi**, select or enter your 2.4 GHz Wi-Fi **SSID** and **Password**. If ESPET reports saved Wi-Fi, leave both fields blank to reuse it.
+5. In **Backend**, enter a URL to replace the saved setting, for example `http://192.168.1.50:8000`. Leave it blank to keep the saved setting when changing Wi-Fi. Select **Use automatic LAN discovery** to clear a manual URL. On a first setup with no saved URL, ESPET uses mDNS (`_espet._tcp`) after joining Wi-Fi. Keep ESPET and the backend on the same local network with multicast available for discovery.
+6. Click **Save & Connect** and wait for ESPET to reboot and join your Wi-Fi network.
 
 > You can also use Espressif's **ESP BLE Provisioning** mobile app (select BLE transport, connect to `PROV_ESPET_XXXX`, and supply Wi-Fi credentials).
+
+## Change Wi-Fi or backend during recovery
+
+1. Start ESPET with its saved Wi-Fi credentials. ESPET checks the current backend URL once and, if it fails, checks mDNS-discovered LAN backends. If both checks fail, it immediately restarts into Bluetooth **Backend Setup**. Wait for that message on the OLED.
+2. Open the BLE setup page in Chrome or Edge and click **Search & Pair ESPET (BLE)**. Select the device. To change only the backend, leave SSID and password blank and enter the new backend URL. To switch networks, enter the new SSID and password. Click **Save & Connect**.
+
+ESPET reconnects with its saved credentials after a backend-only change or a three-minute recovery timeout. When new Wi-Fi credentials are submitted, ESPET tests the connection before saving them. A verified LAN fallback is used for the current boot and leaves the saved URL intact. Saving a new manual URL replaces the old one. Selecting **Use automatic LAN discovery** clears the saved URL for subsequent boots.
+If ESPET remains offline after the session, power-cycle it to allow another automatic setup attempt.
+While running on Wi-Fi, ESPET also retries LAN discovery if the backend is unreachable. It waits 10 seconds between failed recovery cycles and uses a discovered backend only after its health check passes.
 
 ## Serial CLI Alternative & Recovery (`115200` baud UART)
 
@@ -31,6 +39,7 @@ Connect to the external UART COM port (GPIO 43/44) at `115200` baud:
 ```text
 espet> wifi_set <SSID> <PASSWORD>       # Save Wi-Fi credentials directly to NVS
 espet> set_backend http://192.168.1.50:8000
+espet> backend_ble                     # Reopen BLE to edit either setting with saved Wi-Fi available
 espet> wifi_prov                        # Erase/re-enter BLE provisioning mode immediately
 espet> config_show                      # Inspect effective NVS/default settings
 espet> config_reset                     # Wipe all saved runtime NVS namespaces
