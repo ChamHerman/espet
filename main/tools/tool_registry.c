@@ -34,6 +34,7 @@
 static const char *TAG = "tools";
 
 #define MAX_TOOLS 128
+#define MIMI_REMOTE_TOOL_RESPONSE_SIZE (16 * 1024)
 
 static mimi_tool_t s_tools[MAX_TOOLS];
 static int s_tool_count = 0;
@@ -552,22 +553,22 @@ typedef struct {
     char *buf;
     size_t len;
     size_t max_len;
+    bool overflowed;
 } http_resp_buf_t;
 
 static esp_err_t http_event_handler(esp_http_client_event_t *evt)
 {
     if (evt->event_id == HTTP_EVENT_ON_DATA) {
         http_resp_buf_t *r = (http_resp_buf_t *)evt->user_data;
-        if (r && r->buf && evt->data_len > 0) {
-            size_t copy_len = evt->data_len;
-            if (r->len + copy_len >= r->max_len) {
-                copy_len = r->max_len - r->len - 1;
+        if (r && r->buf && !r->overflowed && evt->data_len > 0) {
+            size_t chunk_len = (size_t)evt->data_len;
+            if (chunk_len >= r->max_len - r->len) {
+                r->overflowed = true;
+                return ESP_OK;
             }
-            if (copy_len > 0) {
-                memcpy(r->buf + r->len, evt->data, copy_len);
-                r->len += copy_len;
-                r->buf[r->len] = '\0';
-            }
+            memcpy(r->buf + r->len, evt->data, chunk_len);
+            r->len += chunk_len;
+            r->buf[r->len] = '\0';
         }
     }
     return ESP_OK;
@@ -595,7 +596,8 @@ static esp_err_t tool_remote_execute(const char *name, const char *input_json,
         return ESP_ERR_NO_MEM;
     }
 
-    char *response_buf = calloc(1, 4096);
+    char *response_buf = heap_caps_calloc(1, MIMI_REMOTE_TOOL_RESPONSE_SIZE,
+                                         MALLOC_CAP_SPIRAM);
     if (!response_buf) {
         free(post_data);
         snprintf(output, output_size, "Error: out of memory");
@@ -605,7 +607,7 @@ static esp_err_t tool_remote_execute(const char *name, const char *input_json,
     http_resp_buf_t resp_ctx = {
         .buf = response_buf,
         .len = 0,
-        .max_len = 4096,
+        .max_len = MIMI_REMOTE_TOOL_RESPONSE_SIZE,
     };
 
     char auth_hdr[128];
@@ -626,11 +628,17 @@ static esp_err_t tool_remote_execute(const char *name, const char *input_json,
         .url = url,
         .event_handler = http_event_handler,
         .user_data = &resp_ctx,
-        .timeout_ms = 15000,
+        .timeout_ms = 45000,
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
 
     esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        free(post_data);
+        free(response_buf);
+        snprintf(output, output_size, "Error: could not initialize backend HTTP client");
+        return ESP_FAIL;
+    }
     esp_http_client_set_method(client, HTTP_METHOD_POST);
     esp_http_client_set_header(client, "Content-Type", "application/json");
     esp_http_client_set_header(client, "Authorization", auth_hdr);
@@ -649,28 +657,48 @@ static esp_err_t tool_remote_execute(const char *name, const char *input_json,
         return ESP_FAIL;
     }
 
-    /* Parse JSON response: {"success": true, "result": {...}, "error": "..."} */
-    cJSON *resp_json = cJSON_Parse(response_buf);
-    if (!resp_json) {
-        snprintf(output, output_size, "%s", response_buf);
+    if (resp_ctx.overflowed) {
+        snprintf(output, output_size, "Error: remote tool response exceeds %u bytes",
+                 (unsigned)(resp_ctx.max_len - 1));
         free(response_buf);
-        return ESP_OK;
+        return ESP_ERR_INVALID_SIZE;
     }
-    free(response_buf);
 
+    /* Parse JSON response: {"success": true, "result": {...}, "error": "..."} */
+    cJSON *resp_json = cJSON_ParseWithLengthOpts(response_buf, resp_ctx.len + 1,
+                                               NULL, true);
+    free(response_buf);
+    if (!resp_json) {
+        snprintf(output, output_size, "Error: invalid JSON from remote tool");
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    cJSON *success = cJSON_GetObjectItem(resp_json, "success");
     cJSON *error = cJSON_GetObjectItem(resp_json, "error");
     cJSON *result = cJSON_GetObjectItem(resp_json, "result");
 
-    if (error && error->valuestring) {
-        snprintf(output, output_size, "Error: %s", error->valuestring);
-    } else if (result) {
+    if (cJSON_IsFalse(success) || cJSON_IsString(error)) {
+        snprintf(output, output_size, "Error: %s",
+                 cJSON_IsString(error) ? error->valuestring : "remote tool failed");
+        cJSON_Delete(resp_json);
+        return ESP_FAIL;
+    }
+    if (result) {
         char *printed = cJSON_PrintUnformatted(result);
-        if (printed) {
-            snprintf(output, output_size, "%s", printed);
-            free(printed);
-        } else {
-            snprintf(output, output_size, "Success");
+        if (!printed) {
+            cJSON_Delete(resp_json);
+            snprintf(output, output_size, "Error: could not encode remote tool result");
+            return ESP_ERR_NO_MEM;
         }
+        size_t result_len = strlen(printed);
+        if (result_len >= output_size) {
+            free(printed);
+            cJSON_Delete(resp_json);
+            snprintf(output, output_size, "Error: remote tool result exceeds the output buffer");
+            return ESP_ERR_INVALID_SIZE;
+        }
+        memcpy(output, printed, result_len + 1);
+        free(printed);
     } else {
         snprintf(output, output_size, "Tool executed successfully.");
     }
@@ -738,6 +766,11 @@ esp_err_t tool_registry_fetch_remote_tools(void)
         ESP_LOGW(TAG, "Failed to fetch remote tools: HTTP %d (err %d)", status_code, err);
         free(response_buf);
         return ESP_FAIL;
+    }
+    if (resp_ctx.overflowed) {
+        ESP_LOGW(TAG, "Remote tool catalog exceeds %u bytes", (unsigned)(resp_ctx.max_len - 1));
+        free(response_buf);
+        return ESP_ERR_INVALID_SIZE;
     }
 
     ESP_LOGI(TAG, "Fetched remote tools response: len=%u bytes", (unsigned)resp_ctx.len);

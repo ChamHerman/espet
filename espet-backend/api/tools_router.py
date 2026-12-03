@@ -15,42 +15,11 @@ from fastapi import APIRouter, Depends
 from auth.device_auth import verify_device_key
 from mcp.client import mcp_client_manager
 from api.custom_tools import CUSTOM_TOOLS
+from mcp.agent_tools import AGENT_TOOLS
+from mcp.integrations import integrations
 
 router = APIRouter(prefix="/api", tags=["tools"])
 logger = logging.getLogger("espet-backend.api.tools")
-
-# Low-value, overly complex, or administrative tools excluded from LLM prompt
-EXCLUDED_MCP_TOOLS = {
-    # Gmail spam & sensitive labels
-    "mark_thread_spam",
-    "unmark_thread_spam",
-    "mark_message_spam",
-    "unmark_message_spam",
-    "apply_sensitive_thread_label",
-    "apply_sensitive_message_label",
-    # Gmail label administrative management
-    "create_label",
-    "list_labels",
-    "label_message",
-    "unlabel_message",
-    "update_message_labels",
-    "label_thread",
-    "unlabel_thread",
-    # Gmail trash & fine-grained drafts (clean sending is handled by gmail_send_email)
-    "trash_thread",
-    "untrash_thread",
-    "trash_message",
-    "untrash_message",
-    "create_draft",
-    "list_drafts",
-    "get_draft",
-    # Google Drive & Docs overly complex / binary / ACL tools
-    "get_file_permissions",
-    "download_file_content",
-    "update_doc",
-    "copy_file",
-}
-
 
 @router.get(
     "/tools",
@@ -62,6 +31,7 @@ EXCLUDED_MCP_TOOLS = {
     ),
 )
 async def list_tools(
+    catalog: bool = False,
     _key: str = Depends(verify_device_key),
 ):
     """
@@ -75,7 +45,7 @@ async def list_tools(
     raw_mcp_tools = mcp_client_manager.registry.get_all_tools()
     filtered_mcp = [
         t for t in raw_mcp_tools
-        if t.get("name") not in custom_names and t.get("name") not in EXCLUDED_MCP_TOOLS
+        if t.get("name") not in custom_names
     ]
 
     tools = []
@@ -90,11 +60,18 @@ async def list_tools(
             "server": tool["server"]
         })
 
+    for name, (parameters, description) in AGENT_TOOLS.items():
+        tools.append({"name": name, "description": description,
+                      "input_schema": parameters.model_json_schema(), "server": "mcp"})
+
+    if catalog:
+        tools.extend(integrations.catalog())
+
     # Add discovered MCP tools with cleaned/truncated descriptions
     for t in filtered_mcp:
         desc = (t.get("description") or "").strip()
         # Truncate overly verbose descriptions (e.g. update_doc has 36KB documentation)
-        if len(desc) > 300:
+        if not catalog and len(desc) > 300:
             cut = desc[:300].rsplit(". ", 1)[0]
             desc = (cut + ".") if len(cut) > 50 else desc[:297] + "..."
 

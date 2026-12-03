@@ -19,6 +19,7 @@ from config import settings
 from api.health import router as health_router
 from api.mcp_router import router as mcp_router
 from api.tools_router import router as tools_router
+from api.integrations_router import router as integrations_router
 from api.auth_router import router as auth_router
 from api.config_router import router as config_router
 from api.voice_router import router as voice_router
@@ -27,7 +28,7 @@ from api.cloud_router import router as cloud_router
 from api.camera_router import router as camera_router
 from api.memory_router import router as memory_router
 from mcp.client import mcp_client_manager
-from config import settings
+from mcp.integrations import integrations
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -48,8 +49,8 @@ logger = logging.getLogger("espet-backend")
 async def lifespan(app: FastAPI):
     """
     On startup:
-      - Connect to all configured Google MCP servers
-      - Build unified tool registry via auto-discovery
+      - Discover statically configured MCP tools
+      - Restore Dashboard-managed GitHub and Lucidchart connections
     On shutdown:
       - Gracefully disconnect MCP servers
     """
@@ -65,6 +66,8 @@ async def lifespan(app: FastAPI):
                     f"{len(mcp_client_manager.servers)} server(s)")
     except Exception as e:
         logger.warning(f"MCP initialization failed (will retry on first request): {e}")
+
+    await integrations.restore()
 
     logger.info(f"Server listening on {settings.host}:{settings.port}")
     logger.info("=" * 60)
@@ -164,6 +167,7 @@ app.include_router(ui_router)
 app.include_router(health_router)
 app.include_router(mcp_router)
 app.include_router(tools_router)
+app.include_router(integrations_router)
 app.include_router(auth_router)
 app.include_router(config_router)
 app.include_router(voice_router)
