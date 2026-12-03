@@ -35,6 +35,7 @@
 
 #include "channels/telegram/telegram_bot.h"
 #include "bus/message_bus.h"
+#include "display/display_face.h"
 
 static const char *TAG = "cloud";
 
@@ -423,6 +424,23 @@ static void handle_frame(char *json_str)
                  "{\"type\":\"camera_stream_status\",\"streaming\":false,\"ok\":%s}",
                  (err == ESP_OK) ? "true" : "false");
         send_json(resp);
+    } else if (strcmp(type_str, "face_state") == 0) {
+        const cJSON *st_item = cJSON_GetObjectItem(root, "state");
+        const char *st = cJSON_IsString(st_item) ? st_item->valuestring : "";
+        face_state_t cur = display_face_get_state();
+        if (cur != FACE_STATE_TEXT && cur != FACE_STATE_WORKING && cur != FACE_STATE_SPEAK) {
+            if (strcmp(st, "look_left") == 0) display_face_set_state(FACE_STATE_LOOK_LEFT);
+            else if (strcmp(st, "look_right") == 0) display_face_set_state(FACE_STATE_LOOK_RIGHT);
+            else if (strcmp(st, "happy") == 0) display_face_set_state(FACE_STATE_HAPPY);
+            else if (strcmp(st, "confused") == 0) display_face_set_state(FACE_STATE_CONFUSED);
+            else if (strcmp(st, "think") == 0) display_face_set_state(FACE_STATE_THINK);
+            else if (strcmp(st, "listen") == 0) display_face_set_state(FACE_STATE_LISTEN);
+            else if (strcmp(st, "idle") == 0) display_face_set_state(FACE_STATE_IDLE);
+        }
+    } else if (strcmp(type_str, "wake_trigger") == 0) {
+        bool ok = voice_client_trigger_wake();
+        send_json(ok ? "{\"type\":\"wake_trigger_status\",\"ok\":true}"
+                     : "{\"type\":\"wake_trigger_status\",\"ok\":false,\"error\":\"busy\"}");
     } else if (strcmp(type_str, "hello_ack") == 0) {
         ESP_LOGI(TAG, "cloud gateway accepted this device");
         sync_bound_chat(root);

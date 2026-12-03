@@ -27,8 +27,16 @@ from pathlib import Path
 
 from auth.device_auth import verify_device_key
 from config import settings
-from services.camera_processor import camera_processor, set_owner_welcome_callback
+from services.camera_processor import (
+    camera_processor,
+    camera_watch_policy,
+    set_gesture_action_callback,
+    set_owner_welcome_callback,
+    set_stranger_alert_callback,
+)
+from services.camera_vision_ai import rotate_jpeg_bytes
 from services.gateway_settings import gateway_settings
+from services.owner_briefing import build_owner_welcome_briefing
 from services.owner_face_service import owner_face_service
 from services.telegram_gateway import get_gateway
 from api.cloud_router import registry, record_new_photo
@@ -36,6 +44,8 @@ from api.cloud_router import registry, record_new_photo
 logger = logging.getLogger("espet-backend.camera")
 router = APIRouter(prefix="/api/camera", tags=["camera"])
 _owner_watch_task: asyncio.Task | None = None
+_stream_task: asyncio.Task | None = None
+_watch_wakeup_event: asyncio.Event | None = None
 LAST_PHOTO_PATH = Path(__file__).parent.parent / "data" / "last_photo.jpg"
 
 
@@ -56,7 +66,7 @@ def _check_query_key(key: str) -> None:
 
 async def _send_camera_control(device_id: str, frame: dict) -> bool:
     did, ws = registry.get_connection(device_id)
-    if not did or not ws:
+    if not did or did != device_id or not ws:
         return False
     try:
         await ws.send_text(json.dumps(frame))
@@ -66,29 +76,128 @@ async def _send_camera_control(device_id: str, frame: dict) -> bool:
         return False
 
 
-async def _send_tts_say(device_id: str, text: str) -> bool:
+def _resolve_chat_id(device_id: str) -> str | None:
+    chat_id = registry.primary_chat_for_device(device_id) if device_id else None
+    if not chat_id and registry.chat_to_device:
+        chat_id = next(iter(registry.chat_to_device.keys()))
+    return chat_id
+
+
+async def _send_tts_say(
+    device_id: str,
+    text: str,
+    display_title: str = "Owner Detected",
+    display_body: str = "Welcome Back",
+) -> bool:
     return await _send_camera_control(device_id, {
         "type": "tts_say",
         "text": text,
-        "display_title": "Owner Detected",
-        "display_body": "Welcome Back",
+        "display_title": _clean_oled_line(display_title),
+        "display_body": _clean_oled_line(display_body),
     })
 
 
-set_owner_welcome_callback(_send_tts_say)
+async def _send_owner_welcome(device_id: str, fallback_text: str) -> bool:
+    briefing = await build_owner_welcome_briefing(fallback_text)
+    return await _send_tts_say(
+        device_id,
+        briefing["text"],
+        display_title=briefing["display_title"],
+        display_body=briefing["display_body"],
+    )
+
+
+async def _publish_snap_to_telegram(device_id: str, jpeg: bytes, caption: str) -> bool:
+    try:
+        LAST_PHOTO_PATH.parent.mkdir(parents=True, exist_ok=True)
+        LAST_PHOTO_PATH.write_bytes(jpeg)
+        record_new_photo()
+    except Exception as exc:
+        logger.warning("Failed saving snap: %r", exc)
+
+    gw = get_gateway()
+    chat_id = _resolve_chat_id(device_id)
+    if gw and chat_id and chat_id != "dashboard":
+        try:
+            await gw.send_photo(chat_id, jpeg, caption=caption)
+            return True
+        except Exception as exc:
+            logger.warning("Failed sending snap to Telegram: %r", exc)
+    return False
+
+
+async def _handle_gesture_action(device_id: str, gesture: str, jpeg: bytes) -> bool:
+    if gesture == "Victory":
+        tg_sent = await _publish_snap_to_telegram(
+            device_id,
+            jpeg,
+            "✌️ [Gesture Snap] Say cheese! Captured by ESPET.",
+        )
+        spoken = "Cheese! Photo sent to Telegram." if tg_sent else "Cheese! Photo captured."
+        await _send_tts_say(
+            device_id,
+            spoken,
+            display_title="Gesture: Peace",
+            display_body="Photo Sent!" if tg_sent else "Photo Captured!",
+        )
+        return True
+
+    if gesture == "Thumb_Up":
+        return await _send_camera_control(device_id, {"type": "wake_trigger"})
+
+    return False
+
+
+async def _handle_stranger_alert(device_id: str, jpeg: bytes, unknown_count: int) -> bool:
+    who = f"{unknown_count} unknown people" if unknown_count > 1 else "Unknown person"
+    tg_sent = await _publish_snap_to_telegram(
+        device_id,
+        jpeg,
+        f"⚠️ [Stranger Alert] {who} detected at your desk!",
+    )
+    await _send_tts_say(
+        device_id,
+        f"Warning! {who} detected at your desk.",
+        display_title="Stranger Alert",
+        display_body="Unknown Person" if unknown_count == 1 else f"{unknown_count} Strangers",
+    )
+    return tg_sent or True
+
+
+set_owner_welcome_callback(_send_owner_welcome)
+set_gesture_action_callback(_handle_gesture_action)
+set_stranger_alert_callback(_handle_stranger_alert)
+
+
+def _wakeup_owner_watch() -> None:
+    if _watch_wakeup_event is not None:
+        _watch_wakeup_event.set()
+
+
+async def _sleep_or_wakeup(seconds: float) -> None:
+    global _watch_wakeup_event
+    if _watch_wakeup_event is None:
+        _watch_wakeup_event = asyncio.Event()
+    _watch_wakeup_event.clear()
+    try:
+        await asyncio.wait_for(_watch_wakeup_event.wait(), timeout=max(0.5, seconds))
+    except asyncio.TimeoutError:
+        pass
 
 
 async def _owner_watch_loop() -> None:
     logger.info("Owner camera watch loop started")
     try:
         while True:
-            interval_s = max(10, int(settings.camera_owner_watch_interval_s))
-            if not settings.camera_owner_watch_enabled:
-                await asyncio.sleep(interval_s)
+            policy = camera_watch_policy.get()
+            interval_s = max(5, int(policy["watch_interval_s"]))
+            if not policy["watch_enabled"]:
+                await _sleep_or_wakeup(interval_s)
                 continue
 
             devices = registry.connected_devices()
             for device_id in devices:
+                policy = camera_watch_policy.get()
                 face_status = owner_face_service.status(device_id)
                 if not face_status.get("enrolled") or face_status.get("error"):
                     continue
@@ -96,56 +205,115 @@ async def _owner_watch_loop() -> None:
                 if st.viewer_count > 0:
                     continue
 
-                fps = max(1, min(int(settings.camera_owner_watch_fps), 5))
-                sample_s = max(2, min(int(settings.camera_owner_watch_sample_s), 15))
-                pushed = await _request_start(device_id, fps)
-                if not pushed:
-                    continue
-                logger.info("Owner watch sampling %s for %ds at %d fps", device_id, sample_s, fps)
-                await asyncio.sleep(sample_s)
-                st = await camera_processor.state(device_id)
-                if st.viewer_count == 0:
-                    st.streaming_requested = False
-                    await _send_camera_control(device_id, {"type": "camera_stream_stop"})
+                fps = max(1, min(int(policy["watch_fps"]), 5))
+                sample_s = max(2, min(int(policy["watch_sample_s"]), 15))
+                sample_start = time.time()
+                st.watch_sampling += 1
+                st.sample_fps = fps
+                try:
+                    pushed = await _sync_stream(device_id)
+                    if not pushed:
+                        continue
+                    logger.info(
+                        "Owner watch sampling %s for up to %ds at %d fps (demo=%s)",
+                        device_id,
+                        sample_s,
+                        fps,
+                        policy["demo_mode"],
+                    )
+                    deadline = time.time() + sample_s
+                    while time.time() < deadline:
+                        st = await camera_processor.state(device_id)
+                        if st.viewer_count > 0:
+                            break
+                        if (
+                            st.owner_detected
+                            and st.owner_last_seen_ts >= sample_start
+                            and st._owner_confirm_count >= policy["confirm_count"]
+                        ):
+                            break
+                        if st.stranger_alert_last_ts >= sample_start:
+                            break
+                        remaining = max(0.05, min(0.5, deadline - time.time()))
+                        async with st.frame_event:
+                            try:
+                                await asyncio.wait_for(st.frame_event.wait(), timeout=remaining)
+                            except asyncio.TimeoutError:
+                                pass
+                finally:
+                    st = await camera_processor.state(device_id)
+                    st.watch_sampling -= 1
+                    if not st.viewer_count and not st.watch_sampling:
+                        st.latest_detections = []
+                    await _sync_stream(device_id)
 
-            await asyncio.sleep(interval_s)
+            await _sleep_or_wakeup(interval_s)
     except asyncio.CancelledError:
         logger.info("Owner camera watch loop stopped")
         raise
 
 
 def start_owner_watch_loop() -> None:
-    global _owner_watch_task
+    global _owner_watch_task, _stream_task, _watch_wakeup_event
+    if _watch_wakeup_event is None:
+        _watch_wakeup_event = asyncio.Event()
     if _owner_watch_task and not _owner_watch_task.done():
         return
     _owner_watch_task = asyncio.create_task(_owner_watch_loop())
+    _stream_task = asyncio.create_task(_background_stream_loop())
 
 
 async def stop_owner_watch_loop() -> None:
-    global _owner_watch_task
-    if not _owner_watch_task:
-        return
-    _owner_watch_task.cancel()
-    try:
-        await _owner_watch_task
-    except asyncio.CancelledError:
-        pass
-    _owner_watch_task = None
+    global _owner_watch_task, _stream_task
+    tasks = [task for task in (_stream_task, _owner_watch_task) if task]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    _owner_watch_task = _stream_task = None
+    for device_id in registry.connected_devices():
+        st = await camera_processor.state(device_id)
+        if st.streaming_requested:
+            await _send_camera_control(device_id, {"type": "camera_stream_stop"})
+            st.streaming_requested = False
+            st.target_fps = 0
 
 
-async def _request_start(device_id: str, fps: int) -> bool:
+async def _sync_stream(device_id: str) -> bool:
+    """Share one physical stream between viewers, owner samples and gesture detection."""
     st = await camera_processor.state(device_id)
-    st.streaming_requested = True
-    st.target_fps = fps
-    return await _send_camera_control(device_id, {"type": "camera_stream_start", "fps": fps})
+    async with st.stream_lock:
+        if not registry.is_connected(device_id):
+            return False
+        policy = camera_watch_policy.get()
+        fps = st.live_fps if st.viewer_count else st.manual_fps
+        if not fps and st.watch_sampling:
+            fps = st.sample_fps or policy["watch_fps"]
+        if not fps and policy["gesture_control"]:
+            fps = policy["watch_fps"]
+
+        now = time.time()
+        stale = fps and now - max(st.frame_ts, st.last_stream_request_ts) >= 8.0
+        if st.target_fps == fps and not stale:
+            return True
+        frame = {"type": "camera_stream_start", "fps": fps} if fps else {"type": "camera_stream_stop"}
+        if not await _send_camera_control(device_id, frame):
+            return False
+        st.target_fps = fps
+        st.streaming_requested = bool(fps)
+        st.last_stream_request_ts = now
+        if not fps:
+            st.clear_detections()
+        return True
 
 
-async def _request_stop_after_grace(device_id: str, grace_s: float = 2.0) -> None:
-    await asyncio.sleep(grace_s)
-    st = await camera_processor.state(device_id)
-    if st.viewer_count <= 0:
-        st.streaming_requested = False
-        await _send_camera_control(device_id, {"type": "camera_stream_stop"})
+async def _background_stream_loop() -> None:
+    while True:
+        for device_id in registry.connected_devices():
+            try:
+                await _sync_stream(device_id)
+            except Exception:
+                logger.exception("Camera stream reconciliation failed for %s", device_id)
+        await asyncio.sleep(2)
 
 
 @router.websocket("/ws/device")
@@ -174,11 +342,12 @@ async def _mjpeg_frames(device_id: str, mode: str, fps: int) -> AsyncIterator[by
     st = await camera_processor.state(device_id)
     first_viewer = st.viewer_count == 0
     st.viewer_count += 1
-    if first_viewer:
-        await _request_start(device_id, fps)
-
     last_count = -1
     try:
+        if first_viewer:
+            st.live_fps = fps
+            st.manual_fps = 0
+            await _sync_stream(device_id)
         while True:
             timed_out = False
             async with st.frame_event:
@@ -192,7 +361,7 @@ async def _mjpeg_frames(device_id: str, mode: str, fps: int) -> AsyncIterator[by
                     timed_out = True
             if timed_out:
                 logger.warning("Camera stream stale for %s; nudging device start", device_id)
-                await _request_start(device_id, fps)
+                await _sync_stream(device_id)
                 continue
             frame = st.snapshot(mode)
             if not frame:
@@ -207,7 +376,8 @@ async def _mjpeg_frames(device_id: str, mode: str, fps: int) -> AsyncIterator[by
     finally:
         st.viewer_count = max(0, st.viewer_count - 1)
         if st.viewer_count == 0:
-            asyncio.create_task(_request_stop_after_grace(device_id))
+            st.live_fps = 0
+            await _sync_stream(device_id)
 
 
 @router.get("/stream")
@@ -268,7 +438,12 @@ async def start_stream(payload: dict | None = None, device_id: str | None = Quer
     data = payload or {}
     did = str(data.get("device_id") or device_id or "espet_s3_01")
     fps = max(1, min(int(data.get("fps") or settings.camera_default_fps), 15))
-    pushed = await _request_start(did, fps)
+    st = await camera_processor.state(did)
+    if st.viewer_count:
+        st.live_fps = fps
+    else:
+        st.manual_fps = fps
+    pushed = await _sync_stream(did)
     return {"ok": pushed, "device_id": did, "fps": fps, "pushed": pushed}
 
 
@@ -277,8 +452,8 @@ async def stop_stream(payload: dict | None = None, device_id: str | None = Query
     data = payload or {}
     did = str(data.get("device_id") or device_id or "espet_s3_01")
     st = await camera_processor.state(did)
-    st.streaming_requested = False
-    pushed = await _send_camera_control(did, {"type": "camera_stream_stop"})
+    st.manual_fps = 0
+    pushed = await _sync_stream(did)
     return {"ok": pushed, "device_id": did, "pushed": pushed}
 
 
@@ -288,14 +463,77 @@ async def camera_config(payload: dict, _key: str = Depends(verify_device_key)):
     st = await camera_processor.state(did)
     if payload.get("mode") in ("raw", "processed"):
         st.mode = payload["mode"]
+        if st.mode == "raw":
+            st.clear_detections()
     if payload.get("cv_backend") in ("none", "opencv", "mediapipe", "yolo"):
         st.cv_backend = payload["cv_backend"]
     return {"ok": True, **st.status()}
 
 
+async def _merged_owner_face_status(device_id: str) -> dict:
+    base = owner_face_service.status(device_id)
+    policy = camera_watch_policy.get()
+    st = await camera_processor.state(device_id)
+    st_snap = st.status()
+    return {
+        **base,
+        "demo_mode": policy["demo_mode"],
+        "gesture_control": policy["gesture_control"],
+        "stranger_alert": policy["stranger_alert"],
+        "rotation_deg": policy["rotation_deg"],
+        "watch_enabled": policy["watch_enabled"],
+        "watch_interval_s": policy["watch_interval_s"],
+        "watch_sample_s": policy["watch_sample_s"],
+        "watch_fps": policy["watch_fps"],
+        "absence_s": policy["absence_s"],
+        "cooldown_s": policy["cooldown_s"],
+        "stranger_cooldown_s": policy["stranger_cooldown_s"],
+        "confirm_count": policy["confirm_count"],
+        "welcome_ready": st_snap["welcome_ready"],
+        "welcome_cooldown_remaining_s": st_snap["welcome_cooldown_remaining_s"],
+        "absence_remaining_s": st_snap["absence_remaining_s"],
+        "stranger_cooldown_remaining_s": st_snap["stranger_cooldown_remaining_s"],
+    }
+
+
 @router.get("/owner-face/status")
 async def owner_face_status(device_id: str = Query("espet_s3_01"), _key: str = Depends(verify_device_key)):
-    return owner_face_service.status(device_id)
+    return await _merged_owner_face_status(device_id)
+
+
+@router.post("/owner-face/policy")
+async def set_owner_face_policy(payload: dict, _key: str = Depends(verify_device_key)):
+    did = str(payload.get("device_id") or "espet_s3_01")
+    kwargs: dict = {}
+    if "demo_mode" in payload:
+        kwargs["demo_mode"] = bool(payload["demo_mode"])
+    if "gesture_control" in payload:
+        kwargs["gesture_control"] = bool(payload["gesture_control"])
+    if "stranger_alert" in payload:
+        kwargs["stranger_alert"] = bool(payload["stranger_alert"])
+    if "rotation_deg" in payload:
+        kwargs["rotation_deg"] = int(payload["rotation_deg"])
+    if kwargs:
+        camera_watch_policy.update(**kwargs)
+        if "gesture_control" in kwargs or "demo_mode" in kwargs:
+            for connected_id in registry.connected_devices():
+                await _sync_stream(connected_id)
+        if "demo_mode" in kwargs:
+            _wakeup_owner_watch()
+    if payload.get("scan_now"):
+        _wakeup_owner_watch()
+    return {"ok": True, **(await _merged_owner_face_status(did))}
+
+
+@router.post("/owner-face/rearm")
+async def rearm_owner_welcome(payload: dict | None = None, device_id: str | None = Query(None), _key: str = Depends(verify_device_key)):
+    data = payload or {}
+    did = str(data.get("device_id") or device_id or "espet_s3_01")
+    st = await camera_processor.state(did)
+    st.rearm_welcome()
+    if data.get("scan_now", True):
+        _wakeup_owner_watch()
+    return {"ok": True, **(await _merged_owner_face_status(did))}
 
 
 @router.post("/owner-face")
@@ -308,7 +546,8 @@ async def enroll_owner_face(
     if not data:
         raise HTTPException(status_code=400, detail="Owner photo is empty")
     try:
-        return {"ok": True, **owner_face_service.enroll(device_id, data, file.content_type or "image/jpeg")}
+        owner_face_service.enroll(device_id, data, file.content_type or "image/jpeg")
+        return {"ok": True, **(await _merged_owner_face_status(device_id))}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -319,12 +558,11 @@ async def enroll_owner_face(
 async def delete_owner_face(device_id: str = Query("espet_s3_01"), _key: str = Depends(verify_device_key)):
     deleted = owner_face_service.delete(device_id)
     st = await camera_processor.state(device_id)
-    st.owner_detected = False
-    st.owner_last_seen_ts = 0.0
+    st.rearm_welcome()
     st.owner_similarity = 0.0
     st.owner_face_enrolled = False
     st.latest_detections = []
-    return {"ok": True, "deleted": deleted, **owner_face_service.status(device_id)}
+    return {"ok": True, "deleted": deleted, **(await _merged_owner_face_status(device_id))}
 
 
 @router.post("/owner-face/test-welcome")
@@ -349,41 +587,48 @@ async def test_owner_detection(payload: dict | None = None, device_id: str | Non
     if face_status.get("error"):
         return {"ok": False, "device_id": did, "detected": False, "action_sent": False, "error": face_status.get("error")}
 
-    sample_s = max(2, min(int(data.get("sample_s") or settings.camera_owner_watch_sample_s), 15))
-    fps = max(1, min(int(data.get("fps") or settings.camera_owner_watch_fps), 5))
+    policy = camera_watch_policy.get()
+    sample_s = max(2, min(int(data.get("sample_s") or policy["watch_sample_s"]), 15))
+    fps = max(1, min(int(data.get("fps") or policy["watch_fps"]), 5))
     start_ts = time.time()
-    pushed = await _request_start(did, fps)
-    if not pushed:
-        return {"ok": False, "device_id": did, "detected": False, "action_sent": False, "error": "device_offline"}
-
-    detected = False
-    deadline = time.time() + sample_s
     st = await camera_processor.state(did)
-    while time.time() < deadline:
+    st.watch_sampling += 1
+    st.sample_fps = fps
+    try:
+        pushed = await _sync_stream(did)
+        if not pushed:
+            return {"ok": False, "device_id": did, "detected": False, "action_sent": False, "error": "device_offline"}
+
+        detected = False
+        deadline = time.time() + sample_s
+        while time.time() < deadline:
+            st = await camera_processor.state(did)
+            if st.owner_detected and st.owner_last_seen_ts >= start_ts:
+                detected = True
+                break
+            async with st.frame_event:
+                try:
+                    await asyncio.wait_for(st.frame_event.wait(), timeout=0.4)
+                except asyncio.TimeoutError:
+                    pass
+
+        action_sent = False
+        if detected:
+            if st.owner_welcome_last_ts >= start_ts:
+                action_sent = True
+            else:
+                custom_text = str(data.get("text") or "").strip()
+                action_sent = (
+                    await _send_tts_say(did, custom_text)
+                    if custom_text
+                    else await _send_owner_welcome(did, settings.camera_owner_welcome_text or "Hi owner, welcome back.")
+                )
+                if action_sent:
+                    st.owner_welcome_last_ts = time.time()
+    finally:
         st = await camera_processor.state(did)
-        if st.owner_detected and st.owner_last_seen_ts >= start_ts:
-            detected = True
-            break
-        async with st.frame_event:
-            try:
-                await asyncio.wait_for(st.frame_event.wait(), timeout=0.5)
-            except asyncio.TimeoutError:
-                pass
-
-    action_sent = False
-    if detected:
-        if st.owner_welcome_last_ts >= start_ts:
-            action_sent = True
-        else:
-            text = str(data.get("text") or settings.camera_owner_welcome_text or "Hi owner, welcome back.")
-            action_sent = await _send_tts_say(did, text)
-            if action_sent:
-                st.owner_welcome_last_ts = time.time()
-
-    st = await camera_processor.state(did)
-    if st.viewer_count == 0:
-        st.streaming_requested = False
-        await _send_camera_control(did, {"type": "camera_stream_stop"})
+        st.watch_sampling -= 1
+        await _sync_stream(did)
 
     return {
         "ok": detected and action_sent,
@@ -423,6 +668,10 @@ async def vision_query(
     image_bytes = await request.body()
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Empty image body")
+
+    rot = int(camera_watch_policy.get().get("rotation_deg", 0))
+    if rot:
+        image_bytes = await asyncio.to_thread(rotate_jpeg_bytes, image_bytes, rot)
 
     # Persist the latest captured photo for web chat display
     try:

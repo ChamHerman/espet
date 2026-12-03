@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Lock
 
 from config import settings
+from services.camera_vision_ai import camera_vision_ai
 
 
 class OwnerFaceService:
@@ -26,6 +27,16 @@ class OwnerFaceService:
     def _preview_path(self, device_id: str) -> Path:
         return self.data_dir / f"{self._safe_device_id(device_id)}.preview"
 
+    def _select_providers(self) -> list[str]:
+        try:
+            import onnxruntime as ort
+            available = set(ort.get_available_providers())
+            if "CUDAExecutionProvider" in available:
+                return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        except Exception:
+            pass
+        return ["CPUExecutionProvider"]
+
     def _ensure_model(self) -> None:
         if self._app is not None:
             return
@@ -39,7 +50,15 @@ class OwnerFaceService:
             )
             raise RuntimeError(self._model_error) from exc
         try:
-            app = FaceAnalysis(name="buffalo_l", providers=["CPUExecutionProvider"])
+            providers = self._select_providers()
+            try:
+                app = FaceAnalysis(
+                    name="buffalo_l",
+                    providers=providers,
+                    allowed_modules=["detection", "recognition"],
+                )
+            except TypeError:
+                app = FaceAnalysis(name="buffalo_l", providers=providers)
             app.prepare(ctx_id=-1, det_size=(320, 320))
             self._app = app
         except Exception as exc:
@@ -58,10 +77,24 @@ class OwnerFaceService:
             raise ValueError("Image is not a readable JPEG/PNG")
         return img
 
-    def _faces(self, image_bytes: bytes):
+    def _faces_with_size(self, image_bytes: bytes) -> tuple[list, int, int]:
         self._ensure_model()
         img = self._decode(image_bytes)
-        return self._app.get(img)
+        h, w = img.shape[:2]
+        return self._app.get(img), int(w), int(h)
+
+    def _faces(self, image_bytes: bytes):
+        faces, _, _ = self._faces_with_size(image_bytes)
+        return faces
+
+    def _norm_bbox(self, bbox: list[int], width: int, height: int) -> list[float]:
+        if width <= 0 or height <= 0 or len(bbox) < 4:
+            return [0.0, 0.0, 0.0, 0.0]
+        x1 = max(0.0, min(1.0, bbox[0] / width))
+        y1 = max(0.0, min(1.0, bbox[1] / height))
+        x2 = max(0.0, min(1.0, bbox[2] / width))
+        y2 = max(0.0, min(1.0, bbox[3] / height))
+        return [round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)]
 
     def _load(self, device_id: str) -> dict | None:
         path = self._path(device_id)
@@ -96,6 +129,7 @@ class OwnerFaceService:
             "watch_interval_s": settings.camera_owner_watch_interval_s,
             "watch_sample_s": settings.camera_owner_watch_sample_s,
             "watch_fps": settings.camera_owner_watch_fps,
+            "vision_ai": camera_vision_ai.status(),
             "error": dep_error,
         }
 
@@ -143,27 +177,53 @@ class OwnerFaceService:
             return None
         return path.read_bytes(), str(enrolled.get("content_type") or "image/jpeg")
 
-    def detect_owner(self, device_id: str, image_bytes: bytes) -> dict:
+    def detect_owner(
+        self,
+        device_id: str,
+        image_bytes: bytes,
+        detect_unregistered: bool = False,
+        include_gestures: bool = True,
+    ) -> dict:
         start = time.time()
         enrolled = self._load(device_id)
-        if not enrolled:
+        if not enrolled and not detect_unregistered:
             return {
                 "available": self._model_error is None,
                 "enrolled": False,
                 "owner_detected": False,
+                "frame_width": 0,
+                "frame_height": 0,
                 "detections": [],
+                "gestures": [],
                 "inference_ms": 0.0,
                 "error": self._model_error,
             }
 
         try:
             import numpy as np
-            faces = self._faces(image_bytes)
-            owner = np.array(enrolled["embedding"], dtype="float32")
+            self._ensure_model()
+            img = self._decode(image_bytes)
+            frame_h, frame_w = int(img.shape[0]), int(img.shape[1])
+            faces = self._app.get(img)
+            owner = np.array(enrolled["embedding"], dtype="float32") if enrolled else None
             detections: list[dict] = []
             owner_detected = False
             best_similarity = 0.0
             for face in faces:
+                bbox = [int(v) for v in getattr(face, "bbox", [0, 0, 0, 0]).tolist()]
+                bbox_norm = self._norm_bbox(bbox, frame_w, frame_h)
+
+                if owner is None:
+                    det_score = float(getattr(face, "det_score", 0.0) or 0.0)
+                    detections.append({
+                        "label": "Face",
+                        "confidence": round(det_score, 3),
+                        "bbox": bbox,
+                        "bbox_norm": bbox_norm,
+                        "owner_match": False,
+                    })
+                    continue
+
                 embedding = getattr(face, "normed_embedding", None)
                 if embedding is None:
                     continue
@@ -172,29 +232,38 @@ class OwnerFaceService:
                 matched = similarity >= settings.camera_owner_match_threshold
                 if matched:
                     owner_detected = True
-                bbox = [int(v) for v in getattr(face, "bbox", [0, 0, 0, 0]).tolist()]
                 detections.append({
                     "label": "Owner" if matched else "Unknown Face",
                     "confidence": round(similarity, 3),
                     "bbox": bbox,
+                    "bbox_norm": bbox_norm,
                     "owner_match": matched,
                 })
+
+            gestures = camera_vision_ai.detect_gestures(img) if include_gestures else []
+
             return {
                 "available": True,
-                "enrolled": True,
+                "enrolled": enrolled is not None,
                 "owner_detected": owner_detected,
                 "best_similarity": round(best_similarity, 3),
+                "frame_width": frame_w,
+                "frame_height": frame_h,
                 "detections": detections,
+                "gestures": gestures or [],
                 "inference_ms": round((time.time() - start) * 1000.0, 2),
                 "error": None,
             }
         except Exception as exc:
             return {
                 "available": False,
-                "enrolled": True,
+                "enrolled": enrolled is not None,
                 "owner_detected": False,
                 "best_similarity": 0.0,
+                "frame_width": 0,
+                "frame_height": 0,
                 "detections": [],
+                "gestures": [],
                 "inference_ms": round((time.time() - start) * 1000.0, 2),
                 "error": f"{type(exc).__name__}: {exc}",
             }
