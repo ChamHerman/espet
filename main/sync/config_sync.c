@@ -641,6 +641,7 @@ static bool sync_once(const char *base_url)
         if (s_epoch > MIMI_MIN_VALID_EPOCH) {
             struct timeval tv = { .tv_sec = s_epoch, .tv_usec = 0 };
             settimeofday(&tv, NULL);
+            wifi_manager_on_server_clock_synced();
             ESP_LOGI(TAG, "Clock synced from backend server: epoch %lld", (long long)s_epoch);
         }
     }

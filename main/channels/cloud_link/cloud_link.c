@@ -29,6 +29,7 @@
 #include "mimi_config.h"
 #include "sync/backend_discovery.h"
 #include "sync/config_sync.h"
+#include "wifi/wifi_manager.h"
 #include "tools/tool_audio.h"
 #include "tools/tool_camera.h"
 #include "voice/voice_client.h"
@@ -472,6 +473,7 @@ static void handle_frame(char *json_str)
         if (ep && cJSON_IsNumber(ep) && ep->valuedouble > MIMI_MIN_VALID_EPOCH) {
             struct timeval tv = { .tv_sec = (time_t)ep->valuedouble, .tv_usec = 0 };
             settimeofday(&tv, NULL);
+            wifi_manager_on_server_clock_synced();
             ESP_LOGI(TAG, "Clock synced from hello_ack: epoch %lld", (long long)tv.tv_sec);
         }
     } else if (strcmp(type_str, "time_sync") == 0) {
@@ -479,7 +481,37 @@ static void handle_frame(char *json_str)
         if (ep && cJSON_IsNumber(ep) && ep->valuedouble > MIMI_MIN_VALID_EPOCH) {
             struct timeval tv = { .tv_sec = (time_t)ep->valuedouble, .tv_usec = 0 };
             settimeofday(&tv, NULL);
+            wifi_manager_on_server_clock_synced();
             ESP_LOGI(TAG, "Clock synced from time_sync frame: epoch %lld", (long long)tv.tv_sec);
+        }
+    } else if (strcmp(type_str, "cron_fire") == 0) {
+        const cJSON *message = cJSON_GetObjectItem(root, "message");
+        const cJSON *channel = cJSON_GetObjectItem(root, "channel");
+        const cJSON *chat_id = cJSON_GetObjectItem(root, "chat_id");
+        const cJSON *job_id = cJSON_GetObjectItem(root, "job_id");
+        if (cJSON_IsString(message) && message->valuestring && message->valuestring[0]) {
+            const char *chan_str = (cJSON_IsString(channel) && channel->valuestring && channel->valuestring[0])
+                                       ? channel->valuestring
+                                       : MIMI_CHAN_SYSTEM;
+            const char *chat_str = (cJSON_IsString(chat_id) && chat_id->valuestring && chat_id->valuestring[0])
+                                       ? chat_id->valuestring
+                                       : "cron";
+            if (strcmp(chan_str, MIMI_CHAN_TELEGRAM) == 0 && strcmp(chat_str, "cron") == 0) {
+                chan_str = MIMI_CHAN_SYSTEM;
+            }
+            mimi_msg_t msg = {0};
+            strlcpy(msg.channel, chan_str, sizeof(msg.channel));
+            strlcpy(msg.chat_id, chat_str, sizeof(msg.chat_id));
+            msg.content = strdup(message->valuestring);
+            if (msg.content) {
+                ESP_LOGI(TAG, "Backend cron_fire job=%s -> %s:%s",
+                         (cJSON_IsString(job_id) && job_id->valuestring) ? job_id->valuestring : "?",
+                         msg.channel, msg.chat_id);
+                if (message_bus_push_inbound(&msg) != ESP_OK) {
+                    ESP_LOGW(TAG, "Inbound queue full, dropping cron_fire");
+                    free(msg.content);
+                }
+            }
         }
     } else if (strcmp(type_str, "bind_sync") == 0) {
         sync_bound_chat(root);

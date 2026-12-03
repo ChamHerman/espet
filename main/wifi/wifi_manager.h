@@ -80,3 +80,9 @@ bool wifi_manager_is_ble_prov_requested(void);
  */
 void wifi_manager_trigger_ble_prov(void);
 void wifi_manager_set_reconnect_enabled(bool enabled);
+
+/**
+ * Notify Wi-Fi manager that the authoritative backend server clock has synced.
+ * Stops/suppresses the public pool.ntp.org SNTP fallback so it does not overwrite server time.
+ */
+void wifi_manager_on_server_clock_synced(void);

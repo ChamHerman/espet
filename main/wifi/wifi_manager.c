@@ -36,6 +36,8 @@ static volatile bool s_runtime_connected = false;
 static volatile bool s_driver_cycling = false;
 static volatile bool s_reconn_loop_active = false;
 static bool s_lost_banner_shown = false;
+static bool s_sntp_initialized = false;
+static volatile bool s_server_clock_synced = false;
 static wifi_config_t s_sta_cfg = {0};
 
 static const char *wifi_reason_to_str(wifi_err_reason_t reason)
@@ -291,8 +293,7 @@ static void event_handler(void *arg, esp_event_base_t event_base,
             ESP_LOGI(TAG, "Public DNS fallback set (8.8.8.8, 1.1.1.1)");
         }
 
-        static bool s_sntp_initialized = false;
-        if (!s_sntp_initialized) {
+        if (!s_server_clock_synced && !s_sntp_initialized) {
             esp_sntp_config_t sntp_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
             esp_netif_sntp_init(&sntp_cfg);
             s_sntp_initialized = true;
@@ -570,4 +571,14 @@ bool wifi_manager_is_ble_prov_requested(void)
     bool req = s_ble_prov_requested;
     s_ble_prov_requested = false;
     return req;
+}
+
+void wifi_manager_on_server_clock_synced(void)
+{
+    s_server_clock_synced = true;
+    if (s_sntp_initialized) {
+        s_sntp_initialized = false;
+        esp_netif_sntp_deinit();
+        ESP_LOGI(TAG, "SNTP fallback stopped (authoritative server clock synced)");
+    }
 }

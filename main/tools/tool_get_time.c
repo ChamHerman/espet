@@ -39,19 +39,29 @@ static bool parse_and_set_time(const char *date_str, char *out, size_t out_size)
         .tm_mday = day, .tm_mon = mon, .tm_year = year - 1900,
     };
 
+    /* Preserve caller's timezone (set by config_sync or MIMI_TIMEZONE) */
+    const char *cur_tz = getenv("TZ");
+    char prev_tz[64];
+    snprintf(prev_tz, sizeof(prev_tz), "%s", (cur_tz && cur_tz[0]) ? cur_tz : MIMI_TIMEZONE);
+
     /* Convert UTC to epoch — mktime expects local, so temporarily set UTC */
     setenv("TZ", "UTC0", 1);
     tzset();
     time_t t = mktime(&tm);
 
     /* Restore timezone */
-    setenv("TZ", MIMI_TIMEZONE, 1);
+    setenv("TZ", prev_tz, 1);
     tzset();
 
     if (t < 0) return false;
 
-    struct timeval tv = { .tv_sec = t };
-    settimeofday(&tv, NULL);
+    /* Only seed system clock if not already calibrated by authoritative backend/NTP */
+    if (time(NULL) < MIMI_MIN_VALID_EPOCH) {
+        struct timeval tv = { .tv_sec = t };
+        settimeofday(&tv, NULL);
+    } else {
+        t = time(NULL);
+    }
 
     /* Format in local time */
     struct tm local;
@@ -159,7 +169,18 @@ static esp_err_t fetch_time_direct(char *out, size_t out_size)
 
 esp_err_t tool_get_time_execute(const char *input_json, char *output, size_t output_size)
 {
-    ESP_LOGI(TAG, "Fetching current time...");
+    /* Use the calibrated system clock when available (authoritative backend server_epoch)
+       so public HTTP Date headers never fight or skew scheduled cron deadlines. */
+    time_t now = time(NULL);
+    if (now >= MIMI_MIN_VALID_EPOCH) {
+        struct tm local;
+        localtime_r(&now, &local);
+        strftime(output, output_size, "%Y-%m-%d %H:%M:%S %Z (%A)", &local);
+        ESP_LOGI(TAG, "Time (system clock): %s", output);
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG, "Fetching current time (clock uncalibrated)...");
 
     esp_err_t err;
     if (http_proxy_is_enabled()) {
