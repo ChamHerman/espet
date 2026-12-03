@@ -691,7 +691,7 @@ esp_err_t cloud_link_send_text(const char *chat_id, const char *text)
 esp_err_t cloud_link_llm_request(const char *body, size_t body_len,
                                  char *resp_buf, size_t resp_cap,
                                  size_t *resp_len, int *status,
-                                 uint32_t timeout_ms)
+                                 uint32_t timeout_ms, bool compact)
 {
     if (resp_len) *resp_len = 0;
     if (status) *status = 0;
@@ -717,6 +717,7 @@ esp_err_t cloud_link_llm_request(const char *body, size_t body_len,
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "type", "llm.request");
     cJSON_AddNumberToObject(root, "request_id", req_id);
+    if (compact) cJSON_AddStringToObject(root, "context_mode", "compact");
     /* body is the NUL-terminated request JSON built by llm_proxy */
     (void)body_len;
     cJSON_AddItemToObject(root, "body", cJSON_CreateString(body));

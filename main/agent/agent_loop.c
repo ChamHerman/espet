@@ -1,5 +1,6 @@
 #include "agent_loop.h"
 #include "agent/context_builder.h"
+#include "agent/voice_context.h"
 #include "bus/message_bus.h"
 #include "channels/telegram/telegram_bot.h"
 #include "display/display_status.h"
@@ -461,8 +462,6 @@ static void agent_loop_task(void *arg) {
 
     ESP_LOGI(TAG, "Processing message from %s:%s (session=%s gen=%lu)",
              msg.channel, msg.chat_id, session_id, (unsigned long)msg.turn_gen);
-    display_status_set("Msg received", msg.channel);
-
     /* Check for /clear or /reset command */
     if (msg.content && (strcmp(msg.content, "/clear") == 0 || strcmp(msg.content, "/reset") == 0)) {
       session_clear(session_id);
@@ -479,33 +478,16 @@ static void agent_loop_task(void *arg) {
       continue;
     }
 
-    /* 1. Build system prompt */
-    /* Refresh tools_json every turn so remote tools fetched after boot are included */
-    const char *tools_json = tool_registry_get_tools_json();
-    context_build_system_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE);
-    append_turn_context_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE, &msg);
-    ESP_LOGI(TAG, "LLM turn context: channel=%s chat_id=%s session=%s, tools=%d bytes",
-             msg.channel, msg.chat_id, session_id,
-             tools_json ? (int)strlen(tools_json) : 0);
+    display_status_set(MIMI_AGENT_WORKING_STATUS, "");
 
-    /* 2. Load unified session history into cJSON array */
-    session_get_history_json(session_id, history_json,
-                             MIMI_LLM_STREAM_BUF_SIZE, MIMI_AGENT_MAX_HISTORY);
+    bool compact_voice = strcmp(msg.channel, MIMI_CHAN_SYSTEM) == 0 &&
+                         strcmp(msg.chat_id, "voice") == 0;
 
-    cJSON *messages = cJSON_Parse(history_json);
-    if (!messages)
-      messages = cJSON_CreateArray();
-
-    /* 3. Tag and append current user message */
     char *tagged_user_msg = build_tagged_user_text(&msg);
     const char *effective_user_msg = tagged_user_msg ? tagged_user_msg : msg.content;
-    cJSON *user_msg = cJSON_CreateObject();
-    cJSON_AddStringToObject(user_msg, "role", "user");
-    cJSON_AddStringToObject(user_msg, "content", effective_user_msg);
-    cJSON_AddItemToArray(messages, user_msg);
-
-    /* 4. ReAct loop */
     char *final_text = NULL;
+    const char *tools_json = NULL;
+    cJSON *messages = NULL;
     int iteration = 0;
     bool sent_working_status = false;
     bool turn_aborted = false;
@@ -516,13 +498,44 @@ static void agent_loop_task(void *arg) {
         break;
       }
 
-      /* Send "working" indicator before each API call */
+      if (!messages) {
+        if (compact_voice) {
+          voice_context_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE, MIMI_SOUL_FILE, MIMI_USER_FILE);
+          _Static_assert(VOICE_HISTORY_TAIL_BYTES + 1 <= MIMI_LLM_STREAM_BUF_SIZE, "voice history buffer");
+          if (session_read_tail(session_id, history_json, VOICE_HISTORY_TAIL_BYTES + 1) != ESP_OK) {
+            ESP_LOGW(TAG, "Recent conversation unavailable");
+          }
+          messages = voice_context_messages(history_json);
+          ESP_LOGI(TAG, "Voice: compact prompt %u bytes, %d recent messages",
+                   (unsigned)strlen(system_prompt), cJSON_GetArraySize(messages));
+        } else {
+          tools_json = tool_registry_get_tools_json();
+          context_build_system_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE);
+          append_turn_context_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE, &msg);
+          session_get_history_json(session_id, history_json, MIMI_LLM_STREAM_BUF_SIZE,
+                                   MIMI_AGENT_MAX_HISTORY);
+          messages = cJSON_Parse(history_json);
+          if (!messages) messages = cJSON_CreateArray();
+          ESP_LOGI(TAG, "Agent route: channel=%s session=%s tools=%u bytes", msg.channel,
+                   session_id, tools_json ? (unsigned)strlen(tools_json) : 0);
+        }
+        cJSON *user_msg = cJSON_CreateObject();
+        if (!messages || !user_msg || !cJSON_AddStringToObject(user_msg, "role", "user") ||
+            !cJSON_AddStringToObject(user_msg, "content", effective_user_msg) ||
+            !cJSON_AddItemToArray(messages, user_msg)) {
+          cJSON_Delete(user_msg);
+          ESP_LOGE(TAG, "Cannot build user message");
+          break;
+        }
+      }
+
+      /* Queue the working notice once per turn. */
 #if MIMI_AGENT_SEND_WORKING_STATUS
       if (!sent_working_status && msg.chat_id[0] != '\0' && strcmp(msg.channel, MIMI_CHAN_SYSTEM) != 0) {
         mimi_msg_t status = {0};
         strncpy(status.channel, msg.channel, sizeof(status.channel) - 1);
         strncpy(status.chat_id, msg.chat_id, sizeof(status.chat_id) - 1);
-        status.content = strdup("ESPeting...");
+        status.content = strdup(MIMI_AGENT_WORKING_STATUS);
         if (status.content) {
           if (message_bus_push_outbound(&status) != ESP_OK) {
             ESP_LOGW(TAG, "Outbound queue full, drop working status");
@@ -534,9 +547,15 @@ static void agent_loop_task(void *arg) {
       }
 #endif
 
-      display_status_set("Thinking...", "");
+      if (iteration > 0) {
+        display_status_set(MIMI_AGENT_WORKING_STATUS, "");
+      }
       llm_response_t resp;
-      err = llm_chat_tools(system_prompt, messages, tools_json, &resp);
+      if (compact_voice) {
+        err = llm_chat_compact_voice(system_prompt, messages, &resp);
+      } else {
+        err = llm_chat_tools(system_prompt, messages, tools_json, &resp);
+      }
 
       if (voice_client_is_turn_aborted(msg.turn_gen)) {
         if (err == ESP_OK) {
@@ -550,6 +569,28 @@ static void agent_loop_task(void *arg) {
         ESP_LOGE(TAG, "LLM call failed: %s", esp_err_to_name(err));
         display_status_set("LLM error", "");
         break;
+      }
+
+      if (compact_voice && resp.call_count == 1 &&
+          strcmp(resp.calls[0].name, "end_conversation") == 0) {
+        cJSON *args = cJSON_Parse(resp.calls[0].input);
+        const char *farewell = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(args, "farewell"));
+        if (farewell && farewell[0]) final_text = strdup(farewell);
+        cJSON_Delete(args);
+        if (final_text) {
+          voice_client_close_followup(msg.turn_gen);
+          llm_response_free(&resp);
+          break;
+        }
+      }
+
+      if (compact_voice && (resp.tool_use || !resp.text_len)) {
+        ESP_LOGI(TAG, "Voice: expanding to full agent context");
+        llm_response_free(&resp);
+        cJSON_Delete(messages);
+        messages = NULL;
+        compact_voice = false;
+        continue;
       }
 
       if (!resp.tool_use) {

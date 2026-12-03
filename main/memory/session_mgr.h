@@ -40,6 +40,9 @@ esp_err_t session_append(const char *chat_id, const char *role, const char *cont
  */
 esp_err_t session_get_history_json(const char *chat_id, char *buf, size_t size, int max_msgs);
 
+/* Copy at most size-1 trailing JSONL bytes, starting at a record boundary. */
+esp_err_t session_read_tail(const char *chat_id, char *buf, size_t size);
+
 /**
  * Clear a session (delete the file).
  */

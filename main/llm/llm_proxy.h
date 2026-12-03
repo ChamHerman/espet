@@ -64,3 +64,6 @@ esp_err_t llm_chat_tools(const char *system_prompt,
                          cJSON *messages,
                          const char *tools_json,
                          llm_response_t *resp);
+
+/* The compact model can answer immediately or request the regular ReAct path. */
+esp_err_t llm_chat_compact_voice(const char *system_prompt, cJSON *messages, llm_response_t *resp);

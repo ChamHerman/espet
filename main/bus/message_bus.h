@@ -6,6 +6,7 @@
 
 /* Channel identifiers */
 #define MIMI_CHAN_TELEGRAM   "telegram"
+#define MIMI_CHAN_TG_NOTICE  "telegram_notice"
 #define MIMI_CHAN_FEISHU     "feishu"
 #define MIMI_CHAN_WEBSOCKET  "websocket"
 #define MIMI_CHAN_CLI        "cli"
@@ -42,6 +43,9 @@ esp_err_t message_bus_pop_inbound(mimi_msg_t *msg, uint32_t timeout_ms);
  * The bus takes ownership of msg->content.
  */
 esp_err_t message_bus_push_outbound(const mimi_msg_t *msg);
+
+/* Best-effort notification. Transfers content ownership only on success. */
+esp_err_t message_bus_try_push_outbound(const mimi_msg_t *msg);
 
 /**
  * Pop a message from the outbound queue (blocking).

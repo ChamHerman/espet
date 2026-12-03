@@ -92,6 +92,9 @@ uint32_t voice_client_turn_begin(uint32_t turn_gen);
  */
 void voice_client_turn_finished(uint32_t turn_gen);
 
+/* Let this reply play without opening another microphone window afterward. */
+void voice_client_close_followup(uint32_t turn_gen);
+
 /**
  * @brief Request abort of the specified active turn generation.
  */

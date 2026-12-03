@@ -45,3 +45,5 @@ pydantic>=2.9.0
 pydantic-settings>=2.5.0
 # mDNS/Bonjour advertisement so the ESP32 can discover this backend at runtime
 zeroconf>=0.131.0
+
+cmudict>=1.1,<2

@@ -10,6 +10,7 @@ idf_component_register(
         "channels/feishu/feishu_bot.c"
         "llm/llm_proxy.c"
         "agent/agent_loop.c"
+        "agent/voice_context.c"
         "agent/context_builder.c"
         "memory/memory_store.c"
         "memory/session_mgr.c"

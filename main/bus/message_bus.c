@@ -49,6 +49,11 @@ esp_err_t message_bus_push_outbound(const mimi_msg_t *msg)
     return ESP_OK;
 }
 
+esp_err_t message_bus_try_push_outbound(const mimi_msg_t *msg)
+{
+    return xQueueSend(s_outbound_queue, msg, 0) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
 esp_err_t message_bus_pop_outbound(mimi_msg_t *msg, uint32_t timeout_ms)
 {
     TickType_t ticks = (timeout_ms == UINT32_MAX) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);

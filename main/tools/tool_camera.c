@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -135,6 +136,13 @@ void tool_camera_return_picture(camera_fb_t *fb)
  * --------------------------------------------------------------------- */
 
 static volatile bool s_stream_running = false;
+static atomic_bool s_stream_voice_paused = false;
+
+void tool_camera_stream_pause_for_voice(bool paused)
+{
+    atomic_store(&s_stream_voice_paused, paused);
+    ESP_LOGI(TAG, "Camera stream %s by voice command window", paused ? "paused" : "released");
+}
 static int s_stream_fps = MIMI_CAM_STREAM_FPS_DEFAULT;
 static TaskHandle_t s_stream_task = NULL;
 static StackType_t *s_stream_stack = NULL;
@@ -167,6 +175,10 @@ static void camera_stream_task(void *arg)
     ESP_LOGI(TAG, "Camera stream task started");
 
     while (s_stream_running) {
+        if (atomic_load(&s_stream_voice_paused)) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
         char url[256];
         build_camera_ws_url(url, sizeof(url));
 
@@ -207,11 +219,17 @@ static void camera_stream_task(void *arg)
         int consecutive_send_failures = 0;
 
         while (s_stream_running && esp_websocket_client_is_connected(ws)) {
+            if (atomic_load(&s_stream_voice_paused)) {
+                vTaskDelay(pdMS_TO_TICKS(50));
+                continue;
+            }
             TickType_t start = xTaskGetTickCount();
             camera_fb_t *fb = NULL;
             if (!s_cam_mutex || xSemaphoreTake(s_cam_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-                fb = esp_camera_fb_get();
-                if (fb) {
+                if (!atomic_load(&s_stream_voice_paused)) {
+                    fb = esp_camera_fb_get();
+                }
+                if (fb && !atomic_load(&s_stream_voice_paused)) {
                     int sent = esp_websocket_client_send_bin(ws, (const char *)fb->buf,
                                                              (int)fb->len, pdMS_TO_TICKS(1500));
                     if (sent <= 0) {
@@ -222,6 +240,8 @@ static void camera_stream_task(void *arg)
                     } else {
                         consecutive_send_failures = 0;
                     }
+                }
+                if (fb) {
                     esp_camera_fb_return(fb);
                 }
                 if (s_cam_mutex) {

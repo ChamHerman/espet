@@ -30,6 +30,9 @@ esp_err_t telegram_set_token(const char *token);
  */
 esp_err_t telegram_send_to_last_chat(const char *text);
 
+/* Route a notification for a captured chat ID through Cloud Link or the bot. */
+esp_err_t telegram_send_notification(const char *chat_id, const char *text);
+
 /**
  * Set and persist the last active or bound Telegram chat ID.
  */

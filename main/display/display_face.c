@@ -17,12 +17,14 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "mimi_config.h"
 #include "ssd1306.h"
 
 static const char *TAG = "face";
 
 #define SCREEN_W 128
 #define SCREEN_H 64
+#define WORKING_FRAME_INTERVAL_US 300000
 
 #define REF_EYE_W 40
 #define REF_EYE_H 40
@@ -51,6 +53,8 @@ static TaskHandle_t s_anim_task_handle = NULL;
 static volatile face_state_t s_face_state = FACE_STATE_IDLE;
 static eye_state_t s_left_eye;
 static eye_state_t s_right_eye;
+static int64_t s_next_working_frame_us;
+static unsigned s_working_dots;
 
 /* Blink and saccade animation control */
 static volatile bool s_blink_active = false;
@@ -407,9 +411,28 @@ static void update_animation_frame(void)
     }
 }
 
+static void render_working_frame(void)
+{
+    int64_t now_us = esp_timer_get_time();
+    if (now_us < s_next_working_frame_us) return;
+
+    uint8_t label[] = MIMI_AGENT_WORKING_STATUS;
+    label[sizeof(MIMI_AGENT_WORKING_LABEL) - 1 + s_working_dots] = '\0';
+    ssd1306_clear_screen(s_dev, 0x00);
+    ssd1306_draw_string(s_dev, 0, 8, label, 16, 1);
+    ssd1306_refresh_gram(s_dev);
+
+    s_working_dots = (s_working_dots + 1) % 4;
+    s_next_working_frame_us = now_us + WORKING_FRAME_INTERVAL_US;
+}
+
 void display_face_render_frame(void)
 {
     if (!s_dev || s_face_state == FACE_STATE_TEXT) return;
+    if (s_face_state == FACE_STATE_WORKING) {
+        render_working_frame();
+        return;
+    }
 
     update_animation_frame();
 
@@ -495,6 +518,10 @@ void display_face_set_state(face_state_t state)
     if (s_face_state == state) return;
 
     ESP_LOGI(TAG, "Face state transition: %d -> %d", (int)s_face_state, (int)state);
+    if (state == FACE_STATE_WORKING) {
+        s_working_dots = 0;
+        s_next_working_frame_us = 0;
+    }
     s_face_state = state;
     s_saccade_offset_x = 0;
     s_saccade_offset_y = 0;
