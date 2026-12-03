@@ -226,3 +226,5 @@ text in a modal, keeping all card heights and Schema actions aligned.
 Device settings previews the wake phrase and offers pronunciation suggestions in the standard Select for names outside the English pronunciation dictionary.
 
 The Camera page keeps stream state and view controls visible. Frame rate and orientation use defaults without dashboard controls or readouts.
+
+Home places the full-width Owner Face Profile card immediately below the welcome card. It uses the standard card, status badge, and button styles. The photo preview sits beside the controls on desktop and above them on narrow screens.
