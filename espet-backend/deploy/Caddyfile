@@ -1,0 +1,14 @@
+# Host Caddy reverse proxy configuration for ESPET Backend
+# Copy to /etc/caddy/Caddyfile on the Oracle SG VPS and replace the domain below
+# with your Cloudflare DNS-only (Grey Cloud) A-record subdomain.
+
+espet.yourdomain.com {
+    encode zstd gzip
+
+    reverse_proxy 127.0.0.1:8000 {
+        # Flush immediately for WebSockets (/ws/device, /api/cloud/ws/device,
+        # /api/camera/ws/device), voice WAV streams, and live MJPEG frames
+        flush_interval -1
+        header_up X-Real-IP {remote_host}
+    }
+}
