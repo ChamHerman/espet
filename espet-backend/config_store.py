@@ -478,13 +478,17 @@ def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | No
 
     with _lock:
         cfg = _load_unlocked(device_id)
+        now_epoch = int(time.time())
+        job["last_run"] = 0
         if job["kind"] == "every":
             job["interval_s"] = int(payload["interval_s"])
+            job["next_run"] = now_epoch + job["interval_s"]
         else:
             if payload.get("at_epoch"):
                 job["at_epoch"] = int(payload["at_epoch"])
             else:
                 job["at_epoch"] = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
+            job["next_run"] = job["at_epoch"]
 
         if len(cfg["jobs"]) >= JOB_MAX_COUNT:
             return cfg, f"Job limit reached ({JOB_MAX_COUNT}). Delete a job first."
@@ -505,6 +509,9 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
         if not job:
             return cfg, f"Job {job_id} not found"
 
+        was_enabled = bool(job.get("enabled", True))
+        timing_changed = False
+
         if "name" in payload and payload["name"]:
             job["name"] = payload["name"].strip()[:JOB_MAX_NAME]
         if "message" in payload and payload["message"]:
@@ -517,22 +524,43 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
             job["enabled"] = bool(payload["enabled"])
         if "delete_after_run" in payload:
             job["delete_after_run"] = bool(payload["delete_after_run"])
-        if "kind" in payload and payload["kind"]:
+        if "kind" in payload and payload["kind"] and payload["kind"] != job.get("kind"):
             job["kind"] = payload["kind"]
+            timing_changed = True
             if job["kind"] == "every":
                 job.pop("at_epoch", None)
             else:
                 job.pop("interval_s", None)
         if job["kind"] == "every" and payload.get("interval_s"):
-            job["interval_s"] = int(payload["interval_s"])
+            new_iv = int(payload["interval_s"])
+            if new_iv != job.get("interval_s"):
+                timing_changed = True
+            job["interval_s"] = new_iv
             job.pop("at_epoch", None)
         if job["kind"] == "at":
             if payload.get("at_epoch"):
-                job["at_epoch"] = int(payload["at_epoch"])
+                new_at = int(payload["at_epoch"])
+                if new_at != job.get("at_epoch"):
+                    timing_changed = True
+                job["at_epoch"] = new_at
                 job.pop("interval_s", None)
             elif payload.get("at_local"):
-                job["at_epoch"] = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
+                new_at = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
+                if new_at != job.get("at_epoch"):
+                    timing_changed = True
+                job["at_epoch"] = new_at
                 job.pop("interval_s", None)
+
+        if not job.get("enabled", True):
+            job["next_run"] = 0
+        elif timing_changed or not was_enabled or not job.get("next_run"):
+            job["next_run"] = (
+                int(time.time()) + int(job.get("interval_s") or 60)
+                if job["kind"] == "every"
+                else int(job.get("at_epoch") or 0)
+            )
+            if timing_changed or not was_enabled:
+                job["last_run"] = 0
 
         _bump(cfg, "jobs")
         _save_unlocked(cfg, device_id)
@@ -546,6 +574,81 @@ def delete_job(job_id: str, device_id: str | None = None) -> dict:
         _bump(cfg, "jobs")
         _save_unlocked(cfg, device_id)
         return cfg
+
+
+def pop_due_jobs(device_id: str | None, now_epoch: int | None = None) -> tuple[list[dict], bool]:
+    """
+    Evaluate scheduled jobs for a device against server time (`now_epoch`),
+    returning `(due_jobs, changed)`. Updates `last_run`, `next_run`, and disables
+    or removes fired one-shot jobs atomically under `_lock`.
+    """
+    now = int(now_epoch if now_epoch is not None else time.time())
+    due: list[dict] = []
+    changed = False
+
+    with _lock:
+        cfg = _load_unlocked(device_id)
+        remaining: list[dict] = []
+        for job in cfg.get("jobs", []):
+            if not job.get("enabled", True):
+                remaining.append(job)
+                continue
+
+            kind = job.get("kind", "every")
+            if kind == "at":
+                at_epoch = int(job.get("at_epoch") or 0)
+                if at_epoch <= 0 or now < at_epoch:
+                    remaining.append(job)
+                    continue
+                if now - at_epoch > 900:
+                    changed = True
+                    if job.get("delete_after_run", False):
+                        continue
+                    job["enabled"] = False
+                    job["next_run"] = 0
+                    remaining.append(job)
+                    continue
+
+                due.append(dict(job))
+                job["last_run"] = now
+                changed = True
+                if job.get("delete_after_run", False):
+                    continue
+                job["enabled"] = False
+                job["next_run"] = 0
+                remaining.append(job)
+            else:
+                interval_s = max(60, int(job.get("interval_s") or 60))
+                next_run = int(job.get("next_run") or 0)
+                if next_run <= 0:
+                    base_ts = int(job.get("last_run") or 0)
+                    if base_ts <= 0 and job.get("created_at"):
+                        try:
+                            base_ts = int(datetime.fromisoformat(str(job["created_at"]).replace("Z", "+00:00")).timestamp())
+                        except Exception:
+                            base_ts = now
+                    if base_ts <= 0:
+                        base_ts = now
+                    job["next_run"] = base_ts + interval_s
+                    next_run = job["next_run"]
+                    changed = True
+
+                if now < next_run:
+                    remaining.append(job)
+                    continue
+
+                due.append(dict(job))
+                job["last_run"] = now
+                job["next_run"] = now + interval_s
+                changed = True
+                remaining.append(job)
+
+        if changed:
+            cfg["jobs"] = remaining
+            _bump(cfg, "jobs")
+            _save_unlocked(cfg, device_id)
+
+    return due, changed
 
 
 def apply_device_report(
@@ -578,6 +681,15 @@ def apply_device_report(
                 jid = dev_job["id"]
                 if jid in existing_by_id:
                     cur = existing_by_id[jid]
+                    # Do not let a stale device report re-enable a one-shot job
+                    # that the backend scheduler has already executed.
+                    if (
+                        cur.get("kind") == "at"
+                        and not cur.get("enabled", True)
+                        and int(cur.get("last_run") or 0) > 0
+                        and int(dev_job.get("last_run") or 0) < int(cur.get("last_run") or 0)
+                    ):
+                        continue
                     for k in (
                         "name",
                         "enabled",
@@ -896,8 +1008,8 @@ def device_job_shape(job: dict) -> dict:
         "channel": job["channel"],
         "chat_id": job["chat_id"],
         "delete_after_run": job.get("delete_after_run", False),
-        "last_run": 0,
-        "next_run": 0,
+        "last_run": int(job.get("last_run") or 0),
+        "next_run": int(job.get("next_run") or 0),
     }
     if job["kind"] == "every":
         out["interval_s"] = job["interval_s"]

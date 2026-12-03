@@ -103,8 +103,9 @@ async def lifespan(app: FastAPI):
     # frames over the device's persistent WebSocket (api/cloud_router.py).
     # Token/enabled come from the dashboard-editable gateway settings store
     # (falls back to .env); restart_gateway() no-ops when disabled.
-    from api.cloud_router import restart_gateway
+    from api.cloud_router import restart_gateway, start_cron_scheduler, stop_cron_scheduler
     restart_gateway()
+    start_cron_scheduler()
     from api.camera_router import start_owner_watch_loop, stop_owner_watch_loop
     start_owner_watch_loop()
 
@@ -112,6 +113,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down ESPET Backend Server...")
+    await stop_cron_scheduler()
     await stop_owner_watch_loop()
     from services.telegram_gateway import get_gateway as _get_gw, set_gateway as _set_gw
     _gw = _get_gw()
