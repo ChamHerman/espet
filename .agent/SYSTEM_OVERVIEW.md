@@ -686,8 +686,8 @@ hallucinated wake words:
 - If one-shot command ("Hey Mimi turn on the LED"): backend strips the wake word (repeated
   leading wake words are also stripped, e.g. "米米 米米" → no command) and returns the command
   text; ESP32 queues it immediately to the ReAct agent loop!
-- If wake word only ("Hey Mimi"): ESP32 plays the pre-cached "Yes?" ack, waits `ACK_SETTLE_MS`
-  (450 ms) for the ack echo to decay, then opens the command window. A follow-up command
+- If wake word only ("Hey Mimi"): ESP32 plays the pre-cached "Yes?" ack, clears stale
+  mic samples after playback drains, then opens the command window without a fixed settle delay. A follow-up command
   waits up to 3.5 seconds for three consecutive 32 ms speech frames and ends after two seconds of trailing silence, with a 15-second recording limit. The OLED displays “Say command” as text when follow-up capture is armed. Both spoken wake paths enqueue Telegram notices
   without waiting for network I/O. The outbound dispatcher uses the chat ID captured at wake
   and sends via Cloud Link or the direct bot. A full queue drops the notice and logs a warning.
@@ -715,7 +715,7 @@ The voice client separates local VAD capture state (`s_vad_busy`) from active tu
           ├─ Wake not matched ──▶ silent ignore, flush ring, resume listening
           ├─ Wake matched (confidence ok) ──▶ if s_agent_turn_active, abort old gen; assign new_gen
           ├─ One-shot command ("Hey Expert what's the weather") ──▶ push to agent bus (turn_gen = new_gen)
-          └─ Wake only ("Hey Expert") ──▶ play "Yes?" ack (turn_gen=0) ──▶ ACK_SETTLE_MS (450 ms) ──▶ record follow-up
+          └─ Wake only ("Hey Expert") ──▶ play "Yes?" ack (turn_gen=0) ──▶ flush stale mic samples ──▶ show “Say command” and capture
               (if no command/only wake word heard, ignore & clear cache, do not queue to agent)
 [ THINK ] Agent ReAct loop executes tools & LLM API (checks voice_client_is_turn_aborted(msg.turn_gen))
 [ SPEAK ] voice_client_speak_turn(): POST /api/voice/tts {"text"} (refcounted speaker session)
@@ -1555,3 +1555,7 @@ Append-only session log. Newest first. One line per change:
 
 - 2026-12-03 — Enabled continuous low-FPS gesture detection with the Camera page closed, sharing the stream with live viewers and timed owner samples and preserving gesture cooldowns (files: espet-backend/api/camera_router.py, espet-backend/services/camera_processor.py, espet-backend/services/camera_vision_ai.py, espet-backend/src/views/Camera.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_background_gestures.py).
 - 2026-12-03 — Replaced timed gesture cooldowns with one action per hold and re-arming after two neutral samples in standby and live modes (files: espet-backend/services/camera_processor.py, espet-backend/services/camera_vision_ai.py, espet-backend/services/owner_face_service.py, espet-backend/tests/test_background_gestures.py).
+
+- 2026-12-03 — Removed the fixed 450 ms wake acknowledgement delay so spoken and gesture wake arm command capture and show “Say command” directly after playback and mic cleanup (files: main/voice/voice_client.c, .agent/SYSTEM_OVERVIEW.md).
+
+- 2026-12-03 — Added a persisted System speaker voice setting. Production TTS uses it for new replies, and devices refresh the cached wake acknowledgement at startup (files: config_router.py, config_store.py, voice_router.py, Device.tsx, api.ts, types.ts).
