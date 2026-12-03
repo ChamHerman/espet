@@ -18,6 +18,8 @@ def test_dockerfile_arm64_and_layer_caching():
     assert "FASTEMBED_CACHE_PATH=/root/.cache/fastembed" in dockerfile
     assert "ffmpeg" in dockerfile
     assert "curl" in dockerfile
+    assert "libgles2" in dockerfile
+    assert "libegl1" in dockerfile
 
     # Dependencies must be copied and installed before application source for layer cache reuse
     req_pos = dockerfile.index("COPY requirements.txt .")
