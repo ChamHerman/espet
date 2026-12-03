@@ -1262,64 +1262,323 @@ async def execute_manage_skills(arguments: dict) -> dict:
 
     return {"error": f"Unknown action '{action}'. Valid actions: create, update, delete, toggle, list"}
 
+def _parse_interval_s(arguments: dict) -> int | None:
+    """Extract recurring interval in seconds from interval_s or common aliases."""
+    for key in ("interval_s", "interval", "every_s", "seconds"):
+        val = arguments.get(key)
+        if val is None or val == "":
+            continue
+        if isinstance(val, (int, float)) and int(val) > 0:
+            return int(val)
+        s = str(val).strip().lower()
+        if s.isdigit() and int(s) > 0:
+            return int(s)
+        m = re.match(r"^(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|week|weeks)$", s)
+        if m:
+            num = float(m.group(1))
+            unit = m.group(2)[0]
+            mult = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+            return max(60, int(round(num * mult)))
+
+    if arguments.get("interval_minutes") or arguments.get("minutes"):
+        mins = float(arguments.get("interval_minutes") or arguments.get("minutes") or 0)
+        if mins > 0:
+            return max(60, int(round(mins * 60)))
+    if arguments.get("interval_hours") or arguments.get("hours"):
+        hrs = float(arguments.get("interval_hours") or arguments.get("hours") or 0)
+        if hrs > 0:
+            return max(60, int(round(hrs * 3600)))
+    if arguments.get("interval_days") or arguments.get("days"):
+        days = float(arguments.get("interval_days") or arguments.get("days") or 0)
+        if days > 0:
+            return max(60, int(round(days * 86400)))
+
+    cron_expr = (arguments.get("cron") or arguments.get("cron_expr") or arguments.get("schedule") or "").strip()
+    if cron_expr:
+        parts = cron_expr.split()
+        if len(parts) == 5:
+            minute, hour, dom, mon, dow = parts
+            if minute.startswith("*/") and hour == "*" and dom == "*" and mon == "*" and dow == "*":
+                try:
+                    return max(60, int(minute[2:]) * 60)
+                except ValueError:
+                    pass
+            if minute.isdigit() and hour.startswith("*/") and dom == "*" and mon == "*" and dow == "*":
+                try:
+                    return max(60, int(hour[2:]) * 3600)
+                except ValueError:
+                    pass
+            if minute.isdigit() and hour == "*" and dom == "*" and mon == "*" and dow == "*":
+                return 3600
+            if minute.isdigit() and hour.isdigit() and dom == "*" and mon == "*" and dow == "*":
+                return 86400
+    return None
+
+
+def _resolve_at_schedule(arguments: dict, device_tz: str) -> tuple[int, str] | tuple[None, None]:
+    """Resolve one-shot (at_epoch, at_local) in the device's configured IANA timezone."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(device_tz or "Asia/Kuala_Lumpur")
+
+    for k in ("in_seconds", "delay_s", "delay_seconds"):
+        if arguments.get(k) is not None:
+            try:
+                delta = int(float(arguments[k]))
+                if delta > 0:
+                    epoch = int(time.time()) + delta
+                    dt = datetime.fromtimestamp(epoch, tz=tz)
+                    return epoch, dt.strftime("%Y-%m-%dT%H:%M:%S")
+            except (TypeError, ValueError):
+                pass
+    if arguments.get("in_minutes") is not None:
+        try:
+            mins = float(arguments["in_minutes"])
+            if mins > 0:
+                epoch = int(time.time() + mins * 60)
+                dt = datetime.fromtimestamp(epoch, tz=tz)
+                return epoch, dt.strftime("%Y-%m-%dT%H:%M:%S")
+        except (TypeError, ValueError):
+            pass
+
+    at_epoch_raw = arguments.get("at_epoch")
+    at_local_raw = arguments.get("at_local") or arguments.get("run_at") or arguments.get("datetime")
+
+    if at_epoch_raw is not None and str(at_epoch_raw).strip() != "":
+        try:
+            epoch = int(float(at_epoch_raw))
+            if epoch > 0:
+                dt = datetime.fromtimestamp(epoch, tz=tz)
+                return epoch, dt.strftime("%Y-%m-%dT%H:%M:%S")
+        except (TypeError, ValueError):
+            pass
+
+    if at_local_raw:
+        raw = str(at_local_raw).strip()
+        if re.match(r"^\d{1,2}:\d{2}(:\d{2})?$", raw):
+            today = datetime.now(tz=tz).date().isoformat()
+            raw = f"{today}T{raw}"
+        epoch = store.local_to_epoch(raw, device_tz or "Asia/Kuala_Lumpur")
+        dt = datetime.fromtimestamp(epoch, tz=tz)
+        return epoch, dt.strftime("%Y-%m-%dT%H:%M:%S")
+
+    return None, None
+
+
+def _normalize_schedule_kind(arguments: dict) -> str:
+    raw = str(arguments.get("kind") or arguments.get("schedule_type") or "").strip().lower()
+    if raw in ("at", "once", "one-shot", "oneshot", "one_time", "onetime"):
+        return "at"
+    if raw in ("every", "recurring", "repeat", "interval", "cron"):
+        return "every"
+    if any(arguments.get(k) for k in ("at_epoch", "at_local", "run_at", "datetime", "in_seconds", "delay_s", "in_minutes")):
+        return "at"
+    return "every"
+
+
+def _find_schedule_job(cfg: dict, job_id: str, name: str) -> dict | None:
+    jobs = cfg.get("jobs", [])
+    jid = (job_id or "").strip()
+    if jid:
+        match = next((j for j in jobs if j.get("id") == jid), None)
+        if match:
+            return match
+    nm = (name or "").strip()
+    if not nm:
+        return None
+    exact = next((j for j in jobs if j.get("name", "").strip().lower() == nm.lower() or j.get("id") == nm), None)
+    if exact:
+        return exact
+    partials = [j for j in jobs if nm.lower() in j.get("name", "").strip().lower()]
+    if len(partials) == 1:
+        return partials[0]
+    return None
+
+
 async def execute_manage_schedules(arguments: dict) -> dict:
     action = (arguments.get("action") or "list").strip().lower()
-    name = (arguments.get("name") or "").strip()
-    schedule_type = (arguments.get("schedule_type") or "every").strip().lower()
-    interval_s = arguments.get("interval_s", 0)
-    at_epoch = arguments.get("at_epoch", 0)
-    message = (arguments.get("message") or "").strip()
-    job_id = arguments.get("job_id") or ""
+    name = (arguments.get("name") or arguments.get("title") or arguments.get("job_name") or "").strip()
+    message = (
+        arguments.get("message")
+        or arguments.get("prompt")
+        or arguments.get("task")
+        or arguments.get("command")
+        or arguments.get("description")
+        or ""
+    ).strip()
+    job_id = str(arguments.get("job_id") or arguments.get("id") or "").strip()
     did = arguments.get("device_id") or registry.get_latest_device_id()
 
-    if action == "list":
+    if action in ("list", "get", "read"):
         cfg = store.get_config(did)
-        return {"status": "success", "jobs": cfg.get("jobs", [])}
+        return {
+            "status": "success",
+            "count": len(cfg.get("jobs", [])),
+            "timezone": cfg.get("device", {}).get("timezone", "Asia/Kuala_Lumpur"),
+            "jobs": cfg.get("jobs", []),
+        }
 
-    if action == "create":
+    cfg = store.get_config(did)
+    dev_tz = cfg.get("device", {}).get("timezone", "Asia/Kuala_Lumpur")
+
+    if action in ("create", "add"):
+        if not name and message:
+            name = message[:31]
+        if not message and name:
+            message = name
         if not name or not message:
             return {"error": "Parameters 'name' and 'message' are required to schedule a task"}
-        kind = (arguments.get("kind") or arguments.get("schedule_type") or "every").strip().lower()
-        if kind not in ("every", "at"):
-            kind = "every"
-        job_data = {
+
+        kind = _normalize_schedule_kind(arguments)
+        raw_channel = str(arguments.get("channel") or "system").strip().lower()
+        channel = raw_channel if raw_channel in ("system", "telegram") else "system"
+        chat_id = str(arguments.get("chat_id") or "").strip()
+        if channel == "telegram":
+            if not chat_id or chat_id in ("cron", "voice", "dashboard"):
+                chat_id = registry.primary_chat_for_device(did) or ""
+            if not chat_id:
+                return {"error": "Telegram delivery requires a valid chat_id or paired Telegram chat"}
+        else:
+            chat_id = "cron"
+
+        job_data: dict = {
             "name": name,
             "kind": kind,
             "message": message,
-            "channel": "system",
+            "channel": channel,
+            "chat_id": chat_id,
+            "enabled": bool(arguments["enabled"]) if "enabled" in arguments else True,
+            "delete_after_run": bool(arguments.get("delete_after_run", False)),
         }
+
         if kind == "every":
-            int_val = int(interval_s) if interval_s else 3600
-            job_data["interval_s"] = max(60, int_val)
+            int_val = _parse_interval_s(arguments)
+            if int_val is None:
+                return {"error": "Recurring schedule requires a positive 'interval_s' (minimum 60 seconds)"}
+            job_data["interval_s"] = max(60, min(int_val, 30 * 86400))
         else:
-            if arguments.get("at_local"):
-                job_data["at_local"] = str(arguments["at_local"]).strip()
-            elif at_epoch:
-                dt = datetime.fromtimestamp(int(at_epoch))
-                job_data["at_local"] = dt.strftime("%Y-%m-%dT%H:%M:%S")
-            else:
-                dt = datetime.fromtimestamp(time.time() + 3600)
-                job_data["at_local"] = dt.strftime("%Y-%m-%dT%H:%M:%S")
+            try:
+                at_epoch, at_local = _resolve_at_schedule(arguments, dev_tz)
+            except ValueError as e:
+                return {"error": f"Invalid one-shot time: {e}"}
+            if not at_epoch or not at_local:
+                epoch = int(time.time()) + 3600
+                from zoneinfo import ZoneInfo
+                at_epoch = epoch
+                at_local = datetime.fromtimestamp(epoch, tz=ZoneInfo(dev_tz)).strftime("%Y-%m-%dT%H:%M:%S")
+            if at_epoch <= int(time.time()):
+                return {"error": f"One-shot time ({at_local} {dev_tz}) is already in the past"}
+            job_data["at_epoch"] = at_epoch
+            job_data["at_local"] = at_local
 
         cfg, err = store.add_job(job_data, did)
         if err:
             return {"error": err}
         await notify_device_sync(did)
-        return {"status": "success", "message": f"Scheduled task '{name}' created successfully."}
+        created = cfg["jobs"][-1] if cfg.get("jobs") else {}
+        return {
+            "status": "success",
+            "message": f"Scheduled job '{created.get('name', name)}' created (id={created.get('id', '?')}).",
+            "job": created,
+        }
 
-    if action == "delete":
-        if not job_id and name:
-            cfg = store.get_config(did)
-            matched = next((j for j in cfg.get("jobs", []) if j.get("name") == name or j.get("id") == name), None)
-            if matched:
-                job_id = matched["id"]
-        if not job_id:
-            return {"error": "Parameter 'job_id' or 'name' is required to delete schedule"}
-        store.delete_job(job_id, did)
+    if action in ("update", "edit", "modify"):
+        lookup_name = "" if job_id else name
+        target = _find_schedule_job(cfg, job_id, lookup_name)
+        if not target:
+            return {"error": f"Scheduled job not found (job_id={job_id!r}, name={name!r})"}
+
+        patch: dict = {}
+        new_name = (arguments.get("new_name") or (name if job_id else "") or "").strip()
+        if new_name:
+            patch["name"] = new_name
+        if message:
+            patch["message"] = message
+        if "enabled" in arguments:
+            patch["enabled"] = bool(arguments["enabled"])
+        if "delete_after_run" in arguments:
+            patch["delete_after_run"] = bool(arguments["delete_after_run"])
+        if arguments.get("channel"):
+            ch = str(arguments["channel"]).strip().lower()
+            if ch in ("system", "telegram"):
+                patch["channel"] = ch
+                if ch == "telegram":
+                    cid = str(arguments.get("chat_id") or registry.primary_chat_for_device(did) or "").strip()
+                    if not cid:
+                        return {"error": "Telegram delivery requires a valid chat_id"}
+                    patch["chat_id"] = cid
+                else:
+                    patch["chat_id"] = "cron"
+        elif arguments.get("chat_id") is not None:
+            patch["chat_id"] = str(arguments["chat_id"]).strip() or "cron"
+
+        has_kind = bool(arguments.get("kind") or arguments.get("schedule_type"))
+        if has_kind:
+            patch["kind"] = _normalize_schedule_kind(arguments)
+        eff_kind = patch.get("kind") or target.get("kind")
+
+        if eff_kind == "every":
+            int_val = _parse_interval_s(arguments)
+            if int_val is not None:
+                patch["interval_s"] = max(60, min(int_val, 30 * 86400))
+        elif eff_kind == "at":
+            try:
+                at_epoch, at_local = _resolve_at_schedule(arguments, dev_tz)
+            except ValueError as e:
+                return {"error": f"Invalid one-shot time: {e}"}
+            if at_epoch and at_local:
+                patch["at_epoch"] = at_epoch
+                patch["at_local"] = at_local
+
+        if not patch:
+            return {"error": "Provide at least one field to update (new_name, message, interval_s, at_epoch/at_local, enabled, channel)"}
+
+        cfg, err = store.update_job(target["id"], patch, did)
+        if err:
+            return {"error": err}
         await notify_device_sync(did)
-        return {"status": "success", "message": f"Scheduled job '{job_id}' deleted."}
+        updated = next((j for j in cfg.get("jobs", []) if j["id"] == target["id"]), target)
+        return {
+            "status": "success",
+            "message": f"Updated job '{updated.get('name', '')}' (id={target['id']}).",
+            "job": updated,
+        }
 
-    return {"error": f"Unknown action '{action}'. Valid actions: create, delete, list"}
+    if action in ("toggle", "enable", "disable"):
+        target = _find_schedule_job(cfg, job_id, name)
+        if not target:
+            return {"error": f"Scheduled job not found (job_id={job_id!r}, name={name!r})"}
+        if action == "enable":
+            next_enabled = True
+        elif action == "disable":
+            next_enabled = False
+        elif "enabled" in arguments:
+            next_enabled = bool(arguments["enabled"])
+        else:
+            next_enabled = not bool(target.get("enabled", True))
+        cfg, err = store.update_job(target["id"], {"enabled": next_enabled}, did)
+        if err:
+            return {"error": err}
+        await notify_device_sync(did)
+        updated = next((j for j in cfg.get("jobs", []) if j["id"] == target["id"]), target)
+        return {
+            "status": "success",
+            "message": f"Job '{updated.get('name', '')}' (id={target['id']}) is now {'enabled' if next_enabled else 'disabled'}.",
+            "job": updated,
+        }
+
+    if action in ("delete", "remove", "cancel"):
+        target = _find_schedule_job(cfg, job_id, name)
+        if not target:
+            return {"error": f"Scheduled job not found (job_id={job_id!r}, name={name!r})"}
+        store.delete_job(target["id"], did)
+        await notify_device_sync(did)
+        return {
+            "status": "success",
+            "deleted_id": target["id"],
+            "message": f"Scheduled job '{target.get('name', '')}' (id={target['id']}) deleted.",
+        }
+
+    return {"error": f"Unknown action '{action}'. Valid actions: create, list, update, toggle, enable, disable, delete"}
 
 async def execute_manage_device_settings(arguments: dict) -> dict:
     did = arguments.get("device_id") or registry.get_latest_device_id()
@@ -1499,41 +1758,70 @@ CUSTOM_TOOLS["manage_skills"] = {
 
 CUSTOM_TOOLS["manage_schedules"] = {
     "description": (
-        "Manage scheduled recurring or one-shot cron jobs on the assistant page. "
-        "Actions: 'create' (schedule a reminder or task), 'delete' (cancel a scheduled job), 'list' (view all scheduled jobs)."
+        "Full CRUD manager for scheduled recurring or one-shot cron jobs synced with both the device and backend dashboard. "
+        "Actions: 'create', 'list', 'update' (edit fields), 'toggle' (enable/disable), 'delete'."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "delete", "list"],
+                "enum": ["create", "list", "update", "toggle", "delete"],
                 "description": "Schedule action to perform"
+            },
+            "job_id": {
+                "type": "string",
+                "description": "8-char job ID (for update, toggle, or delete)"
             },
             "name": {
                 "type": "string",
-                "description": "Short name for the scheduled task (e.g. 'water_reminder')"
+                "description": "Short job name (max 31 chars, e.g. 'water_reminder'; also used to look up job when job_id omitted)"
+            },
+            "new_name": {
+                "type": "string",
+                "description": "New job name when renaming during 'update'"
             },
             "schedule_type": {
                 "type": "string",
                 "enum": ["every", "at"],
-                "description": "'every' for recurring interval, 'at' for one-shot at epoch"
+                "description": "'every' for recurring interval, 'at' for one-shot"
             },
             "interval_s": {
                 "type": "integer",
-                "description": "Interval in seconds (for 'every', e.g. 7200 for 2 hours)"
+                "description": "Interval in seconds for 'every' jobs (minimum 60, e.g. 300 for 5 minutes, 3600 for 1 hour)"
             },
             "at_epoch": {
                 "type": "integer",
-                "description": "Unix timestamp to fire at (for 'at')"
+                "description": "Unix timestamp (seconds) to fire at for 'at' jobs"
+            },
+            "at_local": {
+                "type": "string",
+                "description": "Local ISO datetime in device timezone for 'at' jobs (e.g. '2026-12-03T18:30:00')"
+            },
+            "in_seconds": {
+                "type": "integer",
+                "description": "Delay from now in seconds for 'at' jobs (e.g. 300 for 5 minutes from now)"
             },
             "message": {
                 "type": "string",
-                "description": "Prompt message injected when the job fires to trigger the agent"
+                "description": "Prompt message injected when the job fires to trigger the agent (max 255 chars)"
             },
-            "job_id": {
+            "channel": {
                 "type": "string",
-                "description": "Job ID when deleting an existing job"
+                "enum": ["system", "telegram"],
+                "description": "Delivery channel: 'system' (Device OLED + voice) or 'telegram'"
+            },
+            "chat_id": {
+                "type": "string",
+                "description": "Telegram chat ID when channel='telegram'"
+            },
+            "enabled": {
+                "type": "boolean",
+                "description": "Whether job is enabled (default true on create)"
+            },
+            "delete_after_run": {
+                "type": "boolean",
+                "description": "For 'at' jobs: remove after firing (default false)"
             }
         },
         "required": ["action"]

@@ -53,6 +53,11 @@ bool cloud_link_is_connected(void);
 esp_err_t cloud_link_send_sync_report(void);
 
 /**
+ * @brief Notify backend that a cron job was deleted on device (frame: device_job_deleted).
+ */
+esp_err_t cloud_link_send_job_deleted(const char *job_id);
+
+/**
  * @brief Relay one LLM request through the cloud gateway (frame:
  *        llm.request / llm.response). The cloud adds its own API key and
  *        calls the OpenAI-compatible provider; the raw provider response

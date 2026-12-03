@@ -189,7 +189,12 @@ static void append_turn_context_prompt(char *prompt, size_t size,
 
 static char *patch_tool_input_with_context(const llm_tool_call_t *call,
                                            const mimi_msg_t *msg) {
-  if (!call || !msg || strcmp(call->name, "cron_add") != 0) {
+  if (!call || !msg) {
+    return NULL;
+  }
+  bool is_cron_add = strcmp(call->name, "cron_add") == 0;
+  bool is_manage_sched = strcmp(call->name, "manage_schedules") == 0;
+  if (!is_cron_add && !is_manage_sched) {
     return NULL;
   }
 
@@ -200,6 +205,14 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
   }
   if (!root) {
     return NULL;
+  }
+
+  if (is_manage_sched) {
+    const char *act = cJSON_GetStringValue(cJSON_GetObjectItem(root, "action"));
+    if (!act || strcmp(act, "create") != 0) {
+      cJSON_Delete(root);
+      return NULL;
+    }
   }
 
   bool changed = false;
@@ -214,20 +227,11 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
       json_set_string(root, "channel", MIMI_CHAN_TELEGRAM);
       channel = MIMI_CHAN_TELEGRAM;
       changed = true;
-    } else if (strcmp(msg->channel, MIMI_CHAN_SYSTEM) == 0 && strcmp(msg->chat_id, "voice") == 0) {
-      const char *tg_last = telegram_get_last_chat_id();
-      if (tg_last && tg_last[0] != '\0') {
-        json_set_string(root, "channel", MIMI_CHAN_TELEGRAM);
-        channel = MIMI_CHAN_TELEGRAM;
-        changed = true;
-      } else {
-        json_set_string(root, "channel", msg->channel);
-        channel = msg->channel;
-        changed = true;
-      }
     } else {
-      json_set_string(root, "channel", msg->channel);
-      channel = msg->channel;
+      /* Voice, camera, web dashboard chat, CLI, WS default to Device OLED+voice ("system":"cron") */
+      json_set_string(root, "channel", MIMI_CHAN_SYSTEM);
+      json_set_string(root, "chat_id", "cron");
+      channel = MIMI_CHAN_SYSTEM;
       changed = true;
     }
   }

@@ -1,4 +1,4 @@
-import{b as F}from"./chunk-SNFOKYAA.js";import"./chunk-7T3PPQMJ.js";import"./chunk-NUGA54Q6.js";import{a as j}from"./chunk-4MCEQQPS.js";import{G as H,J as G,Q as d,Z as L,a as X,f as M,i as _,k as O,l as S,t as z,w as J,x as U,y as $}from"./chunk-QNITXBEW.js";import{d as E}from"./chunk-NM6J3ND7.js";var o=E(X(),1);var e=E(H(),1),K="espet.chat.v1",Y=6e4,P=80,q=G(({css:r})=>({wrap:r`
+import{b as F}from"./chunk-FQINKEEU.js";import"./chunk-7T3PPQMJ.js";import"./chunk-J6OEWT2B.js";import{a as j}from"./chunk-MN2JO5FE.js";import{G as H,J as G,Q as d,Z as L,a as X,f as M,i as _,k as O,l as S,t as z,w as J,x as U,y as $}from"./chunk-L6JJCDR3.js";import{d as E}from"./chunk-NM6J3ND7.js";var o=E(X(),1);var e=E(H(),1),K="espet.chat.v1",Y=6e4,P=80,q=G(({css:r})=>({wrap:r`
     display: flex;
     flex-direction: column;
     height: calc(100dvh - var(--espet-nav-h) - 32px);

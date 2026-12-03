@@ -461,6 +461,9 @@ static void outbound_dispatch_task(void *arg)
                         telegram_send_to_last_chat(msg.content);
                     }
                 }
+            } else if (strcmp(msg.chat_id, "cron") == 0) {
+                /* Device-targeted scheduled job ("Device (OLED + voice)"): speak reply via TTS */
+                dispatch_voice_turn_async(msg.content, msg.turn_gen, false);
             } else {
                 voice_client_turn_finished(msg.turn_gen);
             }
@@ -536,9 +539,9 @@ void app_main(void)
         return;
     }
 
-    /* Check if runtime connection loss requested immediate BLE onboarding */
+    /* Check if BLE onboarding was explicitly requested (e.g. via forget_wifi) */
     if (wifi_manager_is_ble_prov_requested()) {
-        ESP_LOGW(TAG, "Wi-Fi connection lost at runtime. Entering BLE onboarding mode...");
+        ESP_LOGW(TAG, "BLE onboarding requested; entering BLE provisioning mode...");
         display_status_set("WiFi Setup (BLE)", "PROV_ESPET");
         wifi_onboard_ble_start(false);
         return;
