@@ -412,6 +412,27 @@ filename, content}]}`, enabled only) so the 32 KB config buffer is never at
 risk. Limits mirrored on both ends: max 16 skills, 8192 bytes content each,
 filename slug `skills/<name>.md`.
 
+### 4.4 Production Deployment (Oracle Cloud SG + Kiri + Host Caddy)
+
+For 24/7 low-latency access from Malaysia (~5–15 ms RTT), `espet-backend` runs
+containerized on **Oracle Cloud Infrastructure (OCI) Always Free** (`ap-singapore-1`,
+2 OCPU / 8 GB ARM64 `aarch64`):
+
+- **Container Runtime (`Dockerfile`, `docker-compose.yml`, `.dockerignore`)**:
+  Single container (`espet-backend`) managed via **Kiri** (`kiri compose up -d --build`,
+  Docker Engine API compatible), bound strictly to loopback `127.0.0.1:8000` with
+  persistent mounts for `./data`, `./db`, `./.env:ro`, and `./.cache` (with
+  `HF_HOME` and `FASTEMBED_CACHE_PATH` pointing inside `/root/.cache` so
+  `faster-whisper` `base` and `fastembed` weights persist across rebuilds).
+- **TLS & Ingress (`deploy/Caddyfile`)**: Native Host **Caddy** terminates automatic
+  Let's Encrypt HTTPS/WSS on port `443` behind a **Cloudflare DNS-only (Grey Cloud)**
+  `A` record, proxying directly to `127.0.0.1:8000` (`flush_interval -1`) with zero
+  tunnel proxy hop.
+- **Auto-Deploy (`.github/workflows/deploy-backend.yml`)**: Pushes to `main` touching
+  `espet-backend/**` SSH into the Oracle VPS, reset to `origin/main`, rebuild via
+  `kiri compose up -d --build`, and verify `http://127.0.0.1:8000/health`.
+- **Full Runbook**: See [`docs/ORACLE_KIRI_DEPLOYMENT.md`](../docs/ORACLE_KIRI_DEPLOYMENT.md).
+
 ---
 
 ## 5. Config Sync — how web edits reach the device
@@ -684,6 +705,9 @@ espet/
 ├── spiffs_data/               default SOUL.md · USER.md · MEMORY.md · skills
 ├── espet-backend/
 │   ├── main.py                FastAPI app wiring
+│   ├── Dockerfile             ARM64 Kiri/Docker image (Python 3.11 + ffmpeg)
+│   ├── docker-compose.yml     single-container loopback + persistent volume config
+│   ├── deploy/Caddyfile       Host Caddy TLS/WSS reverse proxy template
 │   ├── config_store.py        data/config.json store + versioning + TZ/jobs helpers
 │   ├── api/                   health · mcp_router · tools_router · auth_router
 │   │                          config_router (device pull + UI CRUD) · ui_router (dashboard)
@@ -1402,3 +1426,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-11-30 — Fixed `Failed to create snap_process_task` internal-SRAM exhaustion on camera button press: converted `snap_process_task` in `main/mimi.c` into a persistent static worker (`snap_worker_task` + `s_snap_queue`, 16 KB stack in PSRAM via `xTaskCreateStatic`, pre-started in `app_main()` before Wi-Fi/services fragment DRAM) so button releases enqueue jobs without allocating internal SRAM; trimmed `button_task` stack in `main/tools/button_handler.c` from 16 KB to 6 KB (with `pdPASS` check) freeing 10 KB of internal SRAM (files: main/mimi.c, main/tools/button_handler.c, AGENTS.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-30 — Engineered cross-channel unified session context & STT repair with zero outbound I/O delay: (1) Unified interactive owner session (`MIMI_UNIFIED_SESSION_ID = "main"` / `/spiffs/sessions/tg_main.jsonl`) with FreeRTOS mutex locking in `main/memory/session_mgr.{h,c}` across Voice, Camera+Voice, Telegram, Web Chat, WebSocket, and CLI (keeping `cron`/`heartbeat` isolated); (2) Tagged user messages with origin prefixes (`[via voice, STT transcript]`, `[via telegram]`, `[via web_chat]`), recorded compact `[Tools executed: ...]` breadcrumbs inside `main/agent/agent_loop.c` **after** pushing outbound OLED/TTS/Telegram replies, appended Camera+Voice Q&A turns post-playback in `main/mimi.c`, resolved Telegram target `chat_id` for voice-created `cron_add` jobs, and added STT correction rules in `main/agent/context_builder.c`; (3) Added `X-STT-Mode: command` (`voice_client_transcribe_with_mode()`) in `main/voice/voice_client.{h,c}` + 60s-cached entity hint `initial_prompt` (excluding wake words) in `espet-backend/api/voice_router.py`, plus origin-prefix stripping, correction-clue RAG reformulation, and conditional `list_recent_actions()` injection in `espet-backend/api/cloud_router.py` (`espet-backend/tests/test_context_engineering.py`) (files: main/memory/session_mgr.h, main/memory/session_mgr.c, main/agent/agent_loop.c, main/agent/context_builder.c, main/mimi.c, main/voice/voice_client.h, main/voice/voice_client.c, espet-backend/api/voice_router.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-11-30 — Cleaned up README, MIT LICENSE, ESP-IDF `v5.5.4` pinning, and deleted retired 3D avatar & contributing files: deleted `espet-backend/tools/toy-entry.js`, `espet-backend/static/vendor/toy.bundle.js`, `espet-backend/static/vendor/models/robot.glb`, `espet-backend/src/components/ToyAvatar.tsx`, `espet-backend/src/views/Agent.tsx`, `espet-backend/src/views/avatar.ts`, and `CONTRIBUTING.md`; removed `/api/ui/avatar` endpoints and `config_store` avatar helpers (`get_avatar`/`update_avatar`), removed `three`/`build:vendor` from `espet-backend/package.json` and `AvatarState` from `src/{types.ts,api.ts}` and rebuilt `static/vendor/app/`; updated `README.md` (removed `Role & Focus`, FYP wording, contributing link, and 3D references; linked `@jeffwgg`), updated `LICENSE` to `ChamHerman`, and pinned ESP-IDF to `v5.5.4` across `README.md`, `AGENTS.md`, `.github/workflows/{build,release}.yml`, `scripts/*.sh`, and `skills/deploy/SKILL.md` (files: README.md, LICENSE, AGENTS.md, CONTRIBUTING.md, .github/workflows/build.yml, .github/workflows/release.yml, scripts/*.sh, skills/deploy/SKILL.md, espet-backend/package.json, espet-backend/README.md, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/src/{types.ts,api.ts}, espet-backend/static/index.html, espet-backend/static/vendor/**, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-03 — Added Oracle Cloud SG (2 OCPU / 8 GB ARM64) + Kiri + Host Caddy production backend deployment stack and CI/CD pipeline (#16–#19): created ARM64-cached `espet-backend/Dockerfile`, single-service loopback `espet-backend/docker-compose.yml` (with `./data`, `./db`, `./.env:ro`, `./.cache` mounts), `.dockerignore`, and STT CPU defaults in `.env.example` (#16); added `espet-backend/deploy/Caddyfile` for zero-tunnel Let's Encrypt HTTPS/WSS streaming (#17); added `.github/workflows/deploy-backend.yml` SSH auto-deploy + `/health` gate (#18); wrote `docs/ORACLE_KIRI_DEPLOYMENT.md`, added deployment contract tests in `espet-backend/tests/test_deploy_config.py`, and updated `.agent/SYSTEM_OVERVIEW.md` (#19) (files: espet-backend/Dockerfile, espet-backend/docker-compose.yml, espet-backend/.dockerignore, espet-backend/.env.example, espet-backend/deploy/Caddyfile, .github/workflows/deploy-backend.yml, espet-backend/tests/test_deploy_config.py, docs/ORACLE_KIRI_DEPLOYMENT.md, .agent/SYSTEM_OVERVIEW.md).
