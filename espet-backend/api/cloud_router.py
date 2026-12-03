@@ -188,20 +188,15 @@ def restart_gateway() -> dict:
     else:
         logger.info("Telegram gateway stopped (disabled or no token)")
     return {"running": gw is not None}
-async def notify_device_sync(device_id: str) -> bool:
-    """
-    Sends sync_now frame to connected device WebSocket and broadcasts
-    config_updated event to all active web dashboard clients.
-    Returns True if sent to device, False if device is offline.
-    """
-    # 1. Broadcast config_updated frame to all connected Web UI clients
+async def broadcast_config_updated(device_id: str) -> None:
+    """Broadcasts config_updated event to all active web dashboard clients."""
     try:
         cfg = store.get_config(device_id)
         versions = cfg.get("versions", {})
         update_msg = json.dumps({
             "type": "config_updated",
             "device_id": device_id,
-            "versions": versions
+            "versions": versions,
         })
         for client_ws in list(_web_chat_clients):
             try:
@@ -210,6 +205,15 @@ async def notify_device_sync(device_id: str) -> bool:
                 _web_chat_clients.discard(client_ws)
     except Exception as e:
         logger.warning("Failed to broadcast config_updated: %s", e)
+
+
+async def notify_device_sync(device_id: str) -> bool:
+    """
+    Sends sync_now frame to connected device WebSocket and broadcasts
+    config_updated event to all active web dashboard clients.
+    Returns True if sent to device, False if device is offline.
+    """
+    await broadcast_config_updated(device_id)
 
     # 2. Push sync_now frame to connected physical device
     with registry._lock:
@@ -374,7 +378,10 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
             elif ftype == "device_sync_report":
                 memory_md = frame.get("memory_md")
                 jobs = frame.get("jobs")
-                store.apply_device_report(device_id, memory_md, jobs)
+                prev_ver = store.get_config(device_id).get("versions", {}).get("jobs", 0)
+                after_cfg = store.apply_device_report(device_id, memory_md, jobs)
+                if after_cfg.get("versions", {}).get("jobs", 0) != prev_ver:
+                    await broadcast_config_updated(device_id)
                 logger.info("Received device_sync_report from %s (memory_md %d bytes, %d jobs)",
                             device_id, len(memory_md or ""), len(jobs or []))
 
@@ -382,7 +389,16 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
                 store.update_markdown("memory", frame.get("content", ""), device_id)
 
             elif ftype == "device_jobs_update":
-                store.apply_device_report(device_id, memory_md=None, jobs=frame.get("jobs", []))
+                prev_ver = store.get_config(device_id).get("versions", {}).get("jobs", 0)
+                after_cfg = store.apply_device_report(device_id, memory_md=None, jobs=frame.get("jobs", []))
+                if after_cfg.get("versions", {}).get("jobs", 0) != prev_ver:
+                    await broadcast_config_updated(device_id)
+
+            elif ftype == "device_job_deleted":
+                jid = str(frame.get("job_id") or "").strip()
+                if jid:
+                    store.delete_job(jid, device_id)
+                    await broadcast_config_updated(device_id)
 
 
             else:
@@ -912,9 +928,9 @@ def _format_action_summary(tool_name: str, args_raw: str | dict) -> str | None:
         start = args.get("start_time") or args.get("start") or ""
         return f"Scheduled calendar event '{summary}' at {start}".strip()
     elif tool_name == "cron_add":
-        desc = args.get("description") or args.get("command") or args.get("job") or ""
-        cron_expr = args.get("cron") or args.get("schedule") or ""
-        return f"Scheduled recurring task '{desc}' with schedule '{cron_expr}'".strip()
+        desc = args.get("name") or args.get("message") or args.get("description") or args.get("command") or args.get("job") or ""
+        sched = args.get("interval_s") or args.get("at_epoch") or args.get("cron") or args.get("schedule") or ""
+        return f"Scheduled task '{desc}' ({sched})".strip()
     return None
 
 async def _capture_episodic_action(device_id: str, resp_text: str) -> None:
