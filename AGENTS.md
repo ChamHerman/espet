@@ -51,7 +51,7 @@ The ESP32-S3 dual Xtensa LX7 cores strictly separate networking from agent compu
 | `cfg_sync` | `sync_task_main` | 4 | 12 KB | **Core 0** | Periodic background pull from backend (`GET /api/config`) |
 | `serial_cli`| `serial_cli_task` | 3 | 4 KB | **Core 0** | Interactive console REPL via UART COM port |
 | `button_task`| `button_task` | 10 | 6 KB | Unpinned | Debounces push buttons and processes clicks/holds |
-| `snap_proc`  | `snap_worker_task` | 5 | 16 KB (PSRAM) | Unpinned | Persistent worker processing camera snaps & voice queries |
+| `snap_proc`  | `snap_worker_task` | 5 | 16 KiB (internal SRAM) | Unpinned | Processes camera snaps and voice queries and saves their shared session history |
 | `cron` | `cron_task_main` | 5 | 4 KB | Unpinned | Background 60-second timer checking job triggers |
 | `oled_anim` | `oled_anim_task` | 5 | 4 KB | Unpinned | Autonomous idle face animation on SSD1306 display |
 
