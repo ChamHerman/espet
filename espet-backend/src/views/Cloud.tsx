@@ -530,8 +530,8 @@ export function CloudView() {
       <div className={layout.styles.sectionNote}>
         <Icon name="info" size={16} />
         <span>
-          Hybrid Mode keeps secrets and heavy network polling on your local server, while the ESP32
-          focuses on real-time voice, hardware control, and local sensors over the lightweight LAN
+          Hybrid Mode keeps secrets and heavy network polling on the backend, while the ESP32
+          focuses on real-time voice, hardware control, and local sensors over the lightweight
           WebSocket protocol.
         </span>
       </div>

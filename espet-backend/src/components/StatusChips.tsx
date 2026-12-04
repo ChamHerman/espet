@@ -1,34 +1,14 @@
-/* Status indicators — server health, config version, per-container unsaved
-   chips. Semantic tones (DESIGN.MD §2): success = dimmed mint, failure =
-   dimmed red, warning = dimmed yellow, general = glass black + white.
-   Layout (DESIGN.MD §6): the two persistent chips (config version + backend)
-   live in a fixed **bottom-right dock** on desktop; "Unsaved Changes" shows on
-   the container being edited, never in the nav. Mobile keeps the compact chip
-   row in the top brand pill (no room at the bottom — the dock lives there). */
+/* Status indicators — per-container unsaved chips. Semantic tones (DESIGN.MD
+   §2): success = dimmed mint, failure = dimmed red, warning = dimmed yellow,
+   general = glass black + white.
+   Layout (DESIGN.MD §6): there are no persistent status chips; "Unsaved
+   Changes" shows on the container being edited, never in the nav. */
 
 import { createStyles } from "antd-style";
 import { useApp } from "../store";
 import type { Section } from "../store";
 
 const useS = createStyles(({ css }) => ({
-  wrap: css`
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  `,
-  dock: css`
-    position: fixed;
-    right: 14px;
-    bottom: 14px;
-    z-index: 35;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    @media (max-width: 819px) {
-      display: none;
-    }
-  `,
   chip: css`
     display: inline-flex;
     align-items: center;
@@ -142,41 +122,3 @@ export function SectionDirtyChip({ section }: { section: Section }) {
   );
 }
 
-/** Config version — neutral glass chip, mint sync dot. Shared by dock + mobile. */
-function ConfigChip({ maxVersion }: { maxVersion: number | null }) {
-  return (
-    <StatusChip
-      tone="neutral"
-      dotColor={DOT_COLORS.success}
-      title="Highest config version the device will pull next sync"
-    >
-      Config v{maxVersion ?? "–"}
-    </StatusChip>
-  );
-}
-
-/** Persistent system status — fixed bottom-right on desktop. */
-export function StatusDock() {
-  const { serverOnline, maxVersion } = useApp();
-  return (
-    <div className={useS().styles.dock} aria-label="System status">
-      <ConfigChip maxVersion={maxVersion} />
-      <StatusChip tone={serverOnline ? "success" : "danger"}>
-        {serverOnline ? "Backend Online" : "Backend Offline"}
-      </StatusChip>
-    </div>
-  );
-}
-
-/** Compact row for the mobile top bar. */
-export function StatusChips() {
-  const { serverOnline, maxVersion } = useApp();
-  return (
-    <div className={useS().styles.wrap}>
-      <ConfigChip maxVersion={maxVersion} />
-      <StatusChip tone={serverOnline ? "success" : "danger"}>
-        {serverOnline ? "Backend Online" : "Backend Offline"}
-      </StatusChip>
-    </div>
-  );
-}

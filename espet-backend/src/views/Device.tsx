@@ -1,6 +1,6 @@
 /* Device — identity/timezone/sync (PUT /api/ui/device), messaging-channel
-   summary, the config-version pull table, and the device LAN address used by
-   the Chat view to reach the ESP32 WebSocket gateway directly. */
+   summary, what the device pulls on sync, and the device address used by the
+   Chat view to reach the ESP32 WebSocket gateway directly. */
 
 import { Button, Input, Select } from "antd";
 import { useEffect, useState } from "react";
@@ -91,19 +91,19 @@ export function DeviceView() {
     }
   };
 
-  const versionRows = [
-    { k: "USER.md — profile", v: `v${config.versions.user}` },
-    { k: "SOUL.md — personality", v: `v${config.versions.soul}` },
-    { k: "MEMORY.md — memory", v: `v${config.versions.memory}` },
-    { k: "cron.json — schedules", v: `v${config.versions.jobs}` },
-    { k: "skills/*.md — playbooks", v: `v${config.versions.skills}` },
+  const pullRows = [
+    { k: "USER.md", v: "profile" },
+    { k: "SOUL.md", v: "personality" },
+    { k: "MEMORY.md", v: "memory" },
+    { k: "cron.json", v: "schedules" },
+    { k: "skills/*.md", v: "playbooks" },
     { k: "Timezone (TZ)", v: dev.posix_tz || "UTC0" },
   ];
 
   const channels = [
     {
       name: "Hybrid Cloud Gateway & LLM Relay",
-      meta: "Backend polls Telegram and injects LLM API key; device connects via persistent WebSocket. Configure at /cloud.",
+      meta: "Backend polls Telegram and injects LLM API key; device connects via persistent WebSocket. Configure in the Cloud page.",
       badge: "Cloud Mode (/cloud)",
       tone: "success" as const,
     },
@@ -142,9 +142,6 @@ export function DeviceView() {
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <SectionDirtyChip section="device" />
-            <span className="espet-mono" style={{ color: "#737373", fontSize: 12 }}>
-              v{config.versions.device}
-            </span>
           </div>
         </div>
         <div className={`${styles.grid} ${styles.cols2}`} style={{ marginBottom: 14 }}>
@@ -336,7 +333,7 @@ export function DeviceView() {
               <Icon name="send" /> Messaging channels
             </div>
             <a
-              href="/cloud"
+              href="#cloud"
               style={{
                 fontSize: 12,
                 color: "#93c5fd",
@@ -369,12 +366,12 @@ export function DeviceView() {
               <Icon name="refresh" /> What the device pulls
             </div>
           </div>
-          <KV rows={versionRows} />
+          <KV rows={pullRows} />
           <div className={styles.sectionNote} style={{ marginTop: 12 }}>
             <Icon name="shield" size={16} />
             <span>
-              Transport is plain HTTP on your LAN with a shared device API key
-              (Bearer). Serve over HTTPS before exposing beyond your network.
+              Transport is plain HTTP with a shared device API key (Bearer).
+              Serve over HTTPS when the host terminates TLS.
             </span>
           </div>
         </Card>

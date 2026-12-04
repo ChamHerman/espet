@@ -8,7 +8,6 @@ import { createStyles } from "antd-style";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { GradientBackground } from "./components/GradientBackground";
 import { GlassNav } from "./components/GlassNav";
-import { StatusDock } from "./components/StatusChips";
 import { parseRoute, viewMeta } from "./routes";
 import { StoreProvider, useApp } from "./store";
 import { AppProviders } from "./theme";
@@ -144,7 +143,6 @@ function Shell() {
           <Button type="text" size="small" htmlType="submit">Sign out</Button>
         </form>
       </footer>
-      <StatusDock />
     </div>
   );
 }

@@ -241,7 +241,7 @@ export function ProfileView() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <SectionDirtyChip section="profile" />
             <span className="espet-mono" style={{ color: "#737373", fontSize: 12 }}>
-              USER.md · v{config.versions.user}
+              USER.md
             </span>
           </div>
         </div>

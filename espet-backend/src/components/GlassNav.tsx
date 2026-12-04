@@ -1,19 +1,17 @@
 /* Floating glass navigation with bouncy motion UX.
    Desktop (≥820px): a fixed floating pill — brand logo · Home · Agent · Chat ·
-   Camera · Assistant · System. No status chips here — persistent chips live in
-   the bottom-right StatusDock, unsaved alerts show on the container being
-   edited. Spring entrance, gentle shrink on scroll, magic-move pill under the
-   active item (layoutId). Assistant and System are single scroll pages — no
-   dropdowns.
-   Mobile (<820px): floating top brand pill (compact chips live here) + fixed
-   bottom glass dock with spring tap feedback; direct navigation. */
+   Camera · Assistant · System. No status chips here — unsaved alerts show on
+   the container being edited. Spring entrance, gentle shrink on scroll,
+   magic-move pill under the active item (layoutId). Assistant and System are
+   single scroll pages — no dropdowns.
+   Mobile (<820px): floating top brand pill + fixed bottom glass dock with
+   spring tap feedback; direct navigation. */
 
 import { motion, useReducedMotion } from "motion/react";
 import { createStyles } from "antd-style";
 import { useEffect, useState } from "react";
 import { ASSISTANT_PAGE, PRIMARY, SYSTEM_PAGE, viewMeta } from "../routes";
 import { Icon } from "./Icon";
-import { StatusChips } from "./StatusChips";
 import type { IconName } from "./Icon";
 
 /* top-bar items = primary pages + the two grouped scroll pages */
@@ -307,7 +305,6 @@ export function GlassNav({
               <div className={styles.brandSub}>{viewMeta(current).title}</div>
             </div>
           </div>
-          <StatusChips />
         </motion.div>
         <motion.nav
           className={styles.dock}
