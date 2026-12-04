@@ -189,7 +189,7 @@ def restart_gateway() -> dict:
         logger.info("Telegram gateway stopped (disabled or no token)")
     return {"running": gw is not None}
 async def broadcast_config_updated(device_id: str) -> None:
-    """Broadcasts config_updated event to all active web dashboard clients."""
+    """Broadcasts config_updated event (with fresh jobs + versions) to all active web dashboard clients."""
     try:
         cfg = store.get_config(device_id)
         versions = cfg.get("versions", {})
@@ -197,6 +197,7 @@ async def broadcast_config_updated(device_id: str) -> None:
             "type": "config_updated",
             "device_id": device_id,
             "versions": versions,
+            "jobs": cfg.get("jobs", []),
         })
         for client_ws in list(_web_chat_clients):
             try:
