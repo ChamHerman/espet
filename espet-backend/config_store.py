@@ -39,6 +39,7 @@ _CONFIG_FILE = _DATA_DIR / "config.json"
 
 _lock = threading.Lock()
 DEFAULT_TTS_VOLUME = 100
+PHOTO_DESTINATIONS = ("web", "telegram", "both")
 
 # Backend-authoritative schedule bounds (no longer constrained by ESP32 SPIFFS cron.json)
 JOB_MAX_NAME = 80
@@ -250,6 +251,8 @@ def _default_config() -> dict:
             "timezone": "Asia/Kuala_Lumpur",
             "sync_interval_s": 300,
             "tts_volume": DEFAULT_TTS_VOLUME,
+            "photo_destination": "web",
+            "photo_telegram_chat_id": "",
         },
         "jobs": [],
         "skills": _seed_skills(),
@@ -459,6 +462,7 @@ def update_device_settings(
     name: str, timezone_iana: str, sync_interval_s: int, device_id: str | None = None,
     wake_pronunciation: str | None = None, tts_voice: str | None = None,
     tts_volume: int | None = None,
+    photo_destination: str | None = None, photo_telegram_chat_id: str = "",
 ) -> dict:
     with _lock:
         cfg = _load_unlocked(device_id)
@@ -471,6 +475,9 @@ def update_device_settings(
             dev["tts_voice"] = tts_voice
         if tts_volume is not None:
             dev["tts_volume"] = tts_volume
+        if photo_destination is not None:
+            dev["photo_destination"] = photo_destination
+            dev["photo_telegram_chat_id"] = photo_telegram_chat_id
         if timezone_iana:
             dev["timezone"] = timezone_iana
         if sync_interval_s:
@@ -1122,6 +1129,8 @@ def device_bundle(cfg: dict) -> dict:
             "posix_tz": posix_tz_from_iana(dev["timezone"]),
             "tts_voice": dev.get("tts_voice", ""),
             "tts_volume": dev.get("tts_volume", DEFAULT_TTS_VOLUME),
+            "photo_destination": dev.get("photo_destination", "web"),
+            "photo_telegram_chat_id": dev.get("photo_telegram_chat_id", ""),
             "sync_interval_s": dev["sync_interval_s"],
         },
         "jobs": [],

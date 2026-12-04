@@ -3,6 +3,7 @@
 import type {
   AuthStatus,
   ConfigBundle,
+  DeviceSettings,
   Health,
   Job,
   McpTool,
@@ -169,6 +170,9 @@ export interface RegistryPage {
 export const client = {
   // reads
   devices: () => api<{ devices: DeviceInfo[]; latest_device_id: string }>("/api/devices"),
+  gatewayStatus: (signal?: AbortSignal) =>
+    api<{ configured: boolean }>("/api/cloud/gateway-status", { signal, cache: "no-store" }),
+  telegramBindings: () => api<{ bindings: Record<string, string> }>("/api/cloud/bindings"),
   syncNow: (device_id: string) =>
     api<{ ok: boolean; device_id: string; pushed: boolean }>("/api/config/sync-now", json("POST", { device_id })),
   config: (device_id?: string) =>
@@ -206,7 +210,7 @@ export const client = {
     api<ConfigBundle>(`/api/ui/memory${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { memory_md, device_id })),
   checkWakeName: (name: string) => api<{ known: boolean; suggestions: string[] }>(`/api/ui/device/wake-name?name=${encodeURIComponent(name)}`),
   speakerVoices: () => api<{ default_voice: string; voices: { id: string; label: string }[] }>("/api/voice/debug/voices"),
-  saveDevice: (d: { name: string; timezone: string; sync_interval_s: number; wake_pronunciation?: string; tts_voice?: string; tts_volume?: number }, device_id?: string) =>
+  saveDevice: (d: Omit<DeviceSettings, "posix_tz">, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/device${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { ...d, device_id })),
 
   createJob: (p: Partial<Job>, device_id?: string) =>
@@ -323,23 +327,4 @@ export function cameraSnapshotUrl(device_id = "espet_s3_01", mode: "raw" | "proc
 export function ownerFacePreviewUrl(device_id = "espet_s3_01", rev = 0): string {
   const q = new URLSearchParams({ device_id, t: String(rev || Date.now()) });
   return `/api/camera/owner-face/preview?${q.toString()}`;
-}
-
-/* Device WebSocket gateway address for the direct-chat view (localStorage;
-   the ESP32 gateway has no cross-origin gate, so the browser talks to it
-   directly — see ws_server.h protocol). Port fixed at 18789 in firmware. */
-export const WS_GATEWAY_PORT = 18789;
-export const DEVICE_ADDR_KEY = "espet.deviceAddr";
-
-export function getDeviceAddr(): string {
-  return localStorage.getItem(DEVICE_ADDR_KEY) || "espet.local";
-}
-export function setDeviceAddr(v: string) {
-  localStorage.setItem(DEVICE_ADDR_KEY, v.trim());
-}
-export function deviceWsUrl(): string {
-  const a = getDeviceAddr();
-  const host = /^wss?:\/\//.test(a) ? a.replace(/^wss?:\/\//, "") : a;
-  const hasPort = /:\d+$/.test(host);
-  return `ws://${host}${hasPort ? "" : `:${WS_GATEWAY_PORT}`}/`;
 }
