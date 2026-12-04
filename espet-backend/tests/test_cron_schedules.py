@@ -191,7 +191,7 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
                             "type": "function",
                             "function": {
                                 "name": "manage_schedules",
-                                "arguments": '{"action":"create","name":"wake_up","schedule_type":"at","in_seconds":60,"message":"Wake up!"}',
+                                "arguments": '{"action":"create","name":"wake_up","schedule_type":"at","in_seconds":300,"message":"Wake up!","channel":"telegram"}',
                             },
                         }],
                     },
@@ -219,7 +219,7 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         req_body = {
             "messages": [
                 {"role": "system", "content": "You are ESPET."},
-                {"role": "user", "content": "[via telegram]: help me create a cron job, remind me wake up in 1 minutes later"},
+                {"role": "user", "content": "[via voice, STT transcript]: wake me up 5 minutes later"},
             ],
             "tools": [
                 {"type": "function", "function": {"name": "cron_add", "parameters": {"type": "object"}}},
@@ -242,7 +242,42 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         self.assertIn("manage_schedules", tool_names)
         pushed = json.loads(ws.send_text.await_args.args[0])
         self.assertTrue(pushed["ok"])
-        self.assertIn("manage_schedules", pushed["body"])
+        self.assertIn("default to OLED, speaker, and Telegram", sent_payloads[0]["messages"][0]["content"])
+        call = json.loads(pushed["body"])["choices"][0]["message"]["tool_calls"][0]["function"]
+        self.assertEqual(call["name"], "manage_schedules")
+        arguments = json.loads(call["arguments"])
+        self.assertEqual(arguments["channel"], "both")
+        self.assertEqual(arguments["in_seconds"], 300)
+
+        device_id = "ESP-ENFORCE1"
+        speaker_ws = AsyncMock()
+        gateway = AsyncMock()
+        with (
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="778899"),
+            patch.object(custom_tools, "notify_device_sync", AsyncMock()),
+            patch.object(cloud_router.registry, "connections", {device_id: speaker_ws}),
+            patch.object(cloud_router, "get_gateway", return_value=gateway),
+            patch.object(cloud_router, "broadcast_config_updated", AsyncMock()),
+        ):
+            result = await custom_tools.execute_manage_schedules({**arguments, "device_id": device_id})
+            job = result["job"]
+            self.assertEqual(job["execution_mode"], "direct")
+            await cloud_router.run_cron_scheduler_tick(now_epoch=job["at_epoch"])
+
+        reminder = json.loads(speaker_ws.send_text.await_args_list[0].args[0])
+        self.assertEqual(reminder["type"], "tts_say")
+        self.assertEqual(reminder["text"], "Wake up!")
+        self.assertTrue(reminder["display_body"])
+        gateway.send_text.assert_awaited_once_with("778899", "⏰ Reminder: Wake up!")
+
+        for voice_text, expected in (
+            ("wake me up 5 minutes later via Telegram", "telegram"),
+            ("wake me up 5 minutes later", "both"),
+        ):
+            messages = [{"role": "user", "content": f"[via voice, STT transcript]: {voice_text}"}]
+            applied = cloud_router._apply_schedule_delivery_default(enforced_resp.text, messages, voice_text)
+            args = json.loads(applied)["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
+            self.assertEqual(json.loads(args)["channel"], expected)
 
     async def test_http_config_report_syncs_device_jobs_and_broadcasts(self):
         with patch("api.config_router.broadcast_config_updated", AsyncMock()) as bcast:

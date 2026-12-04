@@ -833,7 +833,12 @@ def _add_connected_mcp_capabilities(body: dict, query: str) -> None:
 
 _SCHEDULE_INTENT_RE = re.compile(
     r"(?:\bcron\b|\bschedule(?:d|s|ing)?\b|\bremind(?:er)?\b|\btimer\b|\balarm\b|"
+    r"\bwake\s+me\s+up\b(?=[^.!?]*(?:\d|\b(?:minutes?|hours?|later|tomorrow|tonight)\b))|"
     r"定时|提醒|闹钟|日程)",
+    re.IGNORECASE,
+)
+_SCHEDULE_OUTPUT_RE = re.compile(
+    r"\b(?:telegram|tg|oled|speakers?|display|screen|out loud)\b|电报|電報|扬声器|揚聲器|喇叭|屏幕|螢幕|播报|播報",
     re.IGNORECASE,
 )
 
@@ -874,6 +879,47 @@ def _has_tool_calls(resp_text: str) -> bool:
         return bool(tcs)
     except Exception:
         return False
+
+
+def _apply_schedule_delivery_default(resp_text: str, messages: list, user_query: str) -> str:
+    """Default new spoken schedules to all outputs when no output was named."""
+    try:
+        payload = json.loads(resp_text)
+        calls = payload["choices"][0]["message"].get("tool_calls") or []
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return resp_text
+    if not isinstance(calls, list) or not calls:
+        return resp_text
+
+    latest_user_text = next(
+        (msg.get("content") for msg in reversed(messages)
+         if isinstance(msg, dict) and msg.get("role") == "user"),
+        "",
+    )
+    voice_without_output = (
+        isinstance(latest_user_text, str)
+        and latest_user_text.startswith(("[via voice,", "[via camera+voice,"))
+        and not _SCHEDULE_OUTPUT_RE.search(user_query)
+    )
+
+    changed = False
+    for call in calls:
+        try:
+            function = call["function"]
+            if function["name"] != "manage_schedules":
+                continue
+            arguments = json.loads(function["arguments"])
+            action = str(arguments.get("action") or "").strip().lower()
+            delivery = str(arguments.get("channel") or "").strip().lower()
+            if action in ("create", "add") and (
+                not delivery or (voice_without_output and delivery != "both")
+            ):
+                arguments["channel"] = "both"
+                function["arguments"] = json.dumps(arguments, ensure_ascii=False)
+                changed = True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return json.dumps(payload, ensure_ascii=False) if changed else resp_text
 
 
 def _final_reply_text(resp_text: str) -> str:
@@ -942,6 +988,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         return
 
     user_query = ""
+    messages = None
     if isinstance(body, dict):
         body.setdefault("stream", False)
         if cfg["model"]:
@@ -982,7 +1029,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                     ]
             else:
                 expand_tool_documentation(messages, device_id)
-                _ensure_manage_schedules_tool(body)
+                schedules_available = _ensure_manage_schedules_tool(body)
                 _add_connected_mcp_capabilities(body, user_query)
                 if user_query and body.get("tools"):
                     guidance = (
@@ -993,6 +1040,15 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                         "storage has completed. Use explicit memory-write tools when the user specifies a "
                         "storage location or asks to edit or delete a stored entry. Search and list on request."
                     )
+                    if schedules_available:
+                        guidance += (
+                            "\n\n## New Schedule Delivery\n"
+                            "For new schedules, default to OLED, speaker, and Telegram (channel='both'). "
+                            "If the user explicitly selects a single destination, use channel='system' "
+                            "for ESPET speaker and OLED or channel='telegram' for Telegram only. "
+                            "The channel the user is speaking or chatting through does not select delivery. "
+                            "Confirm the delivery channel returned by manage_schedules."
+                        )
                     if isinstance(messages[0], dict) and messages[0].get("role") == "system":
                         messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{guidance}"
                     else:
@@ -1105,10 +1161,14 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                     logger.warning("LLM relay: enforced schedule retry status=%d", retry_resp.status_code)
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
-        await _reply(resp.status_code == 200, resp.status_code, resp.text)
+        reply_body = (
+            _apply_schedule_delivery_default(resp.text, messages, user_query)
+            if resp.status_code == 200 and not compact and isinstance(messages, list) else resp.text
+        )
+        await _reply(resp.status_code == 200, resp.status_code, reply_body)
         if resp.status_code == 200:
             if not compact:
-                asyncio.create_task(_capture_episodic_action(device_id, resp.text))
+                asyncio.create_task(_capture_episodic_action(device_id, reply_body))
             reply_text = _final_reply_text(resp.text)
             if user_query and reply_text and not _is_cron_execution_turn(body):
                 asyncio.create_task(_extract_conversation_memory(device_id, user_query, reply_text))
