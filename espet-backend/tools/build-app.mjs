@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -39,26 +40,54 @@ const stubPlugin = {
   },
 };
 
-const result = await build({
-  entryPoints: [path.join(root, "src", "index.tsx")],
-  bundle: true,
-  format: "esm",
-  splitting: true,
-  target: "es2022",
-  platform: "browser",
-  jsx: "automatic",
-  minify: true,
-  sourcemap: false,
-  metafile: true,
-  define: { "process.env.NODE_ENV": '"production"' },
-  loader: { ".wasm": "empty", ".ttf": "empty", ".data": "empty" },
-  plugins: [stubPlugin],
-  outdir,
-  entryNames: "[dir]/[name]",
-  chunkNames: "chunks/[name]-[hash]",
-  legalComments: "none",
-  logLevel: "info",
-});
+let result;
+try {
+  result = await build({
+    entryPoints: [path.join(root, "src", "index.tsx")],
+    bundle: true,
+    format: "esm",
+    splitting: true,
+    target: "es2022",
+    platform: "browser",
+    jsx: "automatic",
+    minify: true,
+    sourcemap: false,
+    metafile: true,
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".wasm": "empty", ".ttf": "empty", ".data": "empty" },
+    plugins: [stubPlugin],
+    outdir,
+    entryNames: "[dir]/[name]",
+    chunkNames: "chunks/[name]-[hash]",
+    legalComments: "none",
+    logLevel: "info",
+  });
+} catch (err) {
+  // The JS API keeps a long-lived esbuild child process alive. Some hardened
+  // shells (pipes unref'd by the host) kill that child on startup and every
+  // call fails with "The service was stopped", even though the CLI binary runs
+  // fine. Fall back to the CLI with the same options; --stub needs the API.
+  if (stubMode || !/service (?:was stopped|is no longer running)/i.test(String(err?.message))) throw err;
+  console.warn(`esbuild JS API unavailable (${err.message}); retrying via CLI`);
+  rmSync(outdir, { recursive: true, force: true });
+  const bin = process.platform === "win32"
+    ? path.join(root, "node_modules", "@esbuild", "win32-x64", "esbuild.exe")
+    : path.join(root, "node_modules", ".bin", "esbuild");
+  const cli = spawnSync(bin, [
+    path.join(root, "src", "index.tsx"),
+    "--bundle", "--format=esm", "--splitting", "--target=es2022",
+    "--platform=browser", "--jsx=automatic", "--minify",
+    "--define:process.env.NODE_ENV=\"production\"",
+    "--loader:.wasm=empty", "--loader:.ttf=empty", "--loader:.data=empty",
+    `--outdir=${outdir}`,
+    "--entry-names=[dir]/[name]", "--chunk-names=chunks/[name]-[hash]",
+    "--legal-comments=none",
+  ], { cwd: root, stdio: "inherit" });
+  if (cli.status !== 0) {
+    throw new Error(`esbuild CLI exited with status ${cli.status}${cli.error ? `: ${cli.error.message}` : ""}`);
+  }
+  result = null;
+}
 
 if (result?.metafile) {
   const outputs = Object.entries(result.metafile.outputs);
