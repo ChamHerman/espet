@@ -722,6 +722,116 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/api/cloud/ws/chat", store_src)
         self.assertIn('data.type === "config_updated"', store_src)
 
+    async def test_passive_reminders_force_direct_support_both_and_block_cron_recursion(self):
+        tz = ZoneInfo("Asia/Kuala_Lumpur")
+        now0 = int(datetime(2026, 12, 4, 14, 43, 0, tzinfo=tz).timestamp())
+        with (
+            patch("api.custom_tools.time.time", return_value=now0),
+            patch("api.custom_tools.notify_device_sync", AsyncMock()),
+        ):
+            # Even if LLM mistakenly passes execution_mode='agent' on passive reminders, backend overrides to 'direct'
+            r1 = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Toilet Reminder",
+                "schedule_type": "at",
+                "in_seconds": 120,
+                "execution_mode": "agent",
+                "channel": "both",
+                "chat_id": "555666",
+                "message": "Send reminder: go to the toilet",
+                "device_id": "ESP-LOOP",
+            })
+            self.assertEqual(r1["status"], "success")
+            self.assertEqual(r1["job"]["execution_mode"], "direct")
+            self.assertEqual(r1["job"]["channel"], "both")
+
+            r2 = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Ask Jeff",
+                "schedule_type": "at",
+                "in_seconds": 300,
+                "execution_mode": "agent",
+                "message": "Ask Jeff to email Dr. Wong for patent acquisition",
+                "device_id": "ESP-LOOP",
+            })
+            self.assertEqual(r2["status"], "success")
+            self.assertEqual(r2["job"]["execution_mode"], "direct")
+
+        # Direct + channel='both' sends Telegram AND pushes tts_say to ESP32
+        ws = AsyncMock()
+        mock_gw = AsyncMock()
+        orig_conns = dict(cloud_router.registry.connections)
+        try:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections["ESP-LOOP"] = ws
+            with (
+                patch.object(cloud_router, "get_gateway", return_value=mock_gw),
+                patch.object(cloud_router, "broadcast_config_updated", AsyncMock()),
+            ):
+                fired = await cloud_router.run_cron_scheduler_tick(now_epoch=now0 + 120)
+        finally:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections.update(orig_conns)
+
+        self.assertEqual(fired, 1)
+        mock_gw.send_text.assert_awaited_once_with("555666", "⏰ Reminder: Send reminder: go to the toilet")
+        frames = [json.loads(c.args[0]) for c in ws.send_text.await_args_list]
+        self.assertEqual(frames[0]["type"], "tts_say")
+
+        # Cron execution turn strips manage_schedules and never forces tool_choice='required'
+        sent_payloads = []
+        fake_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "Reminder delivered."},
+                }]
+            }),
+        )
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, json=None, headers=None):
+                sent_payloads.append(json)
+                return fake_resp
+
+        cron_turn = {
+            "messages": [
+                {"role": "system", "content": "You are ESPET."},
+                {"role": "user", "content": "[via scheduled_cron]: Remind user to go to toilet"},
+            ],
+            "tools": [
+                {"type": "function", "function": {"name": "manage_schedules", "parameters": {"type": "object"}}},
+                {"type": "function", "function": {"name": "gpio_write", "parameters": {"type": "object"}}},
+            ],
+        }
+        with (
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value={
+                "api_key": "k",
+                "base_url": "https://example.com/v1",
+                "model": "test-model",
+            }),
+            patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({"results": []}, [])),
+            patch.object(cloud_router.httpx, "AsyncClient", _FakeAsyncClient),
+        ):
+            await cloud_router._llm_relay(AsyncMock(), 99, json.dumps(cron_turn), device_id="ESP-LOOP", compact=False)
+
+        self.assertEqual(len(sent_payloads), 1)
+        tool_names = [t["function"]["name"] for t in sent_payloads[0]["tools"]]
+        self.assertNotIn("manage_schedules", tool_names)
+        self.assertIn("gpio_write", tool_names)
+
 
 if __name__ == "__main__":
     unittest.main()

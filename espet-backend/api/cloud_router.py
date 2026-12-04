@@ -844,7 +844,24 @@ def _has_tool_calls(resp_text: str) -> bool:
         return False
 
 
+def _is_cron_execution_turn(body: dict) -> bool:
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return False
+    last_msg = messages[-1]
+    if not isinstance(last_msg, dict) or last_msg.get("role") != "user":
+        return False
+    content = str(last_msg.get("content") or "")
+    low = content.lower()
+    return (
+        low.startswith("[via scheduled_cron]")
+        or "[triggered scheduled job" in low
+    )
+
+
 def _is_initial_schedule_turn(body: dict, user_query: str) -> bool:
+    if _is_cron_execution_turn(body):
+        return False
     if not user_query or not _SCHEDULE_INTENT_RE.search(user_query):
         return False
     messages = body.get("messages")
@@ -912,9 +929,16 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
 
         # --- RAG & Repair Action Context Injection ---
         if not compact and isinstance(messages, list) and messages:
-            expand_tool_documentation(messages, device_id)
-            _ensure_manage_schedules_tool(body)
-            _add_connected_mcp_capabilities(body, user_query)
+            if _is_cron_execution_turn(body):
+                if isinstance(body.get("tools"), list):
+                    body["tools"] = [
+                        t for t in body["tools"]
+                        if not (isinstance(t, dict) and ((t.get("function") or t).get("name") == "manage_schedules"))
+                    ]
+            else:
+                expand_tool_documentation(messages, device_id)
+                _ensure_manage_schedules_tool(body)
+                _add_connected_mcp_capabilities(body, user_query)
             if user_query:
                 try:
                     rag_res, recent_actions = await asyncio.to_thread(
@@ -1607,24 +1631,24 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
             mode = job.get("execution_mode", "agent")
             channel = str(job.get("channel") or "system")
             chat_id = str(job.get("chat_id") or "cron")
-            if channel == "telegram" and (not chat_id or chat_id in ("cron", "voice", "dashboard")):
+            if channel in ("telegram", "both") and (not chat_id or chat_id in ("cron", "voice", "dashboard")):
                 chat_id = registry.primary_chat_for_device(device_id) or ""
                 if not chat_id:
                     channel = "system"
                     chat_id = "cron"
 
             if mode == "direct":
-                if channel == "telegram":
-                    if gw is not None:
-                        try:
-                            await gw.send_text(chat_id, f"⏰ Reminder: {job.get('message', '')}")
-                            fired_total += 1
-                        except Exception as e:
-                            logger.warning("Direct Telegram cron failed for %s: %s", device_id, e)
-                elif ws is not None:
+                sent_any = False
+                msg_text = str(job.get("message") or "")
+                if channel in ("telegram", "both") and gw is not None:
+                    try:
+                        await gw.send_text(chat_id, f"⏰ Reminder: {msg_text}")
+                        sent_any = True
+                    except Exception as e:
+                        logger.warning("Direct Telegram cron failed for %s: %s", device_id, e)
+                if channel in ("system", "both") and ws is not None:
                     if ws_sent_for_device > 0:
                         await asyncio.sleep(0.25)
-                    msg_text = str(job.get("message") or "")
                     title = str(job.get("name") or "Reminder")[:16]
                     frame = {
                         "type": "tts_say",
@@ -1636,9 +1660,11 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                     try:
                         await ws.send_text(json.dumps(frame))
                         ws_sent_for_device += 1
-                        fired_total += 1
+                        sent_any = True
                     except Exception as e:
                         logger.warning("Direct tts_say cron failed for %s: %s", device_id, e)
+                if sent_any:
+                    fired_total += 1
             else:
                 if ws is not None:
                     if ws_sent_for_device > 0:
@@ -1661,7 +1687,7 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                         )
                     except Exception as e:
                         logger.warning("Failed pushing cron_fire to %s: %s", device_id, e)
-                elif channel == "telegram" and gw is not None and not _is_hardware_bound_message(job.get("message", "")):
+                elif channel in ("telegram", "both") and gw is not None and not _is_hardware_bound_message(job.get("message", "")):
                     reply_text = await _run_backend_agent_cron_fallback(device_id, job, chat_id)
                     try:
                         await gw.send_text(chat_id, reply_text)

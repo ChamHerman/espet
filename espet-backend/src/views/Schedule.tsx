@@ -48,7 +48,7 @@ interface JobDraft {
   cron_expr: string;
   at_local: dayjs.Dayjs | null;
   message: string;
-  channel: "system" | "telegram";
+  channel: "system" | "telegram" | "both";
   chat_id: string;
   enabled: boolean;
   delete_after_run: boolean;
@@ -151,8 +151,8 @@ const toDraft = (j: Job): JobDraft => {
     cron_expr: j.cron_expr ?? "0 8 * * *",
     at_local: j.at_epoch ? dayjs(j.at_epoch * 1000) : null,
     message: j.message,
-    channel: j.channel === "telegram" ? "telegram" : "system",
-    chat_id: j.channel === "telegram" ? j.chat_id : "",
+    channel: j.channel === "both" ? "both" : j.channel === "telegram" ? "telegram" : "system",
+    chat_id: j.channel === "telegram" || j.channel === "both" ? j.chat_id : "",
     enabled: Boolean(j.enabled),
     delete_after_run: Boolean(j.delete_after_run),
   };
@@ -167,8 +167,11 @@ const scheduleText = (j: Job) => {
   })}${j.delete_after_run ? " · once" : ""}`;
 };
 
-const destText = (j: Job) =>
-  j.channel === "telegram" ? `Telegram · chat ${j.chat_id}` : "Device (OLED + voice)";
+const destText = (j: Job) => {
+  if (j.channel === "both") return `OLED+Voice & Telegram · chat ${j.chat_id}`;
+  if (j.channel === "telegram") return `Telegram · chat ${j.chat_id}`;
+  return "Device (OLED + voice)";
+};
 
 export function ScheduleView() {
   const { config, patchConfig, toast, confirm, selectedDeviceId } = useApp();
@@ -221,7 +224,7 @@ export function ScheduleView() {
       execution_mode: v.execution_mode,
       message: v.message.trim(),
       channel: v.channel,
-      chat_id: v.channel === "telegram" ? v.chat_id.trim() : "cron",
+      chat_id: v.channel === "telegram" || v.channel === "both" ? v.chat_id.trim() : "cron",
       enabled: v.enabled,
       delete_after_run: backendKind === "at" ? v.delete_after_run : false,
     };
@@ -472,10 +475,11 @@ export function ScheduleView() {
                 options={[
                   { value: "system", label: "Device (OLED + voice)" },
                   { value: "telegram", label: "Telegram" },
+                  { value: "both", label: "Both (Device + Telegram)" },
                 ]}
               />
             </Form.Item>
-            {channel === "telegram" && (
+            {(channel === "telegram" || channel === "both") && (
               <Form.Item
                 name="chat_id"
                 label="Telegram chat ID"
