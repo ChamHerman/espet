@@ -26,6 +26,7 @@ export interface Job {
   execution_mode?: "direct" | "agent";
   cron_expr?: string;
   message: string;
+  oled_text?: string;
   channel: "system" | "telegram" | "both";
   chat_id: string;
   delete_after_run: boolean;

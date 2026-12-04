@@ -1650,11 +1650,12 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                     if ws_sent_for_device > 0:
                         await asyncio.sleep(0.25)
                     title = str(job.get("name") or "Reminder")[:16]
+                    oled_body = str(job.get("oled_text") or msg_text).strip()[:16]
                     frame = {
                         "type": "tts_say",
                         "text": msg_text,
                         "display_title": title,
-                        "display_body": msg_text[:16],
+                        "display_body": oled_body,
                         "session_note": f"[Scheduled reminder delivered: {msg_text}]",
                     }
                     try:

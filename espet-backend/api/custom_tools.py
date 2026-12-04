@@ -8,11 +8,98 @@ from auth.token_store import token_store
 import config_store as store
 from api.cloud_router import notify_device_sync, registry
 
+_EMAIL_ADDR_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_PLACEHOLDER_EMAIL_DOMAINS = {"example.com", "example.org", "example.net", "test.com", "invalid", "localhost"}
+
+
+def _is_real_email(addr: str) -> bool:
+    s = (addr or "").strip()
+    if not _EMAIL_ADDR_RE.fullmatch(s):
+        return False
+    domain = s.rsplit("@", 1)[1].lower()
+    return domain not in _PLACEHOLDER_EMAIL_DOMAINS
+
+
+def _find_email_clue(person_hint: str, device_id: str) -> str | None:
+    """Search user_md, soul_md, memory_md, and long-term RAG memory for a recipient email clue."""
+    tokens = [t for t in re.findall(r"[a-z0-9]+", (person_hint or "").lower()) if len(t) >= 2]
+    if not tokens:
+        return None
+
+    cfg = store.get_config(device_id)
+    user_md = cfg.get("user_md") or ""
+    soul_md = cfg.get("soul_md") or ""
+    memory_md = cfg.get("memory_md") or ""
+
+    # Check structured User Profile first (if recipient matches user's Name)
+    profile = store.parse_user_md(user_md)
+    profile_name = (profile.get("name") or "").lower()
+    if profile_name and any(t in profile_name for t in tokens):
+        for email_match in _EMAIL_ADDR_RE.findall(user_md):
+            if _is_real_email(email_match):
+                return email_match
+
+    # Scan lines across user_md, memory_md, soul_md for line matching any token + real email
+    candidates: list[str] = []
+    for doc in (memory_md, user_md, soul_md):
+        for line in doc.splitlines():
+            low = line.lower()
+            if any(t in low for t in tokens):
+                for email_match in _EMAIL_ADDR_RE.findall(line):
+                    if _is_real_email(email_match):
+                        return email_match
+        for email_match in _EMAIL_ADDR_RE.findall(doc):
+            if _is_real_email(email_match) and any(t in email_match.lower() for t in tokens):
+                candidates.append(email_match)
+    if candidates:
+        return candidates[0]
+
+    # Search long-term RAG memories
+    try:
+        search_res = rag_service.search(query=f"{person_hint} email", device_id=device_id, top_k=5, threshold=0.15)
+        for m in search_res.get("results", []):
+            txt = str(m.get("content") or "")
+            if any(t in txt.lower() for t in tokens):
+                for email_match in _EMAIL_ADDR_RE.findall(txt):
+                    if _is_real_email(email_match):
+                        return email_match
+        listed = rag_service.list_memories(device_id=device_id, search="@", limit=50)
+        for m in listed.get("items", []):
+            txt = str(m.get("content") or "")
+            if any(t in txt.lower() for t in tokens):
+                for email_match in _EMAIL_ADDR_RE.findall(txt):
+                    if _is_real_email(email_match):
+                        return email_match
+    except Exception:
+        pass
+    return None
+
+
+async def _get_google_oauth_user_email(token: str) -> str | None:
+    async with httpx.AsyncClient() as client:
+        res = await client.get(
+            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=5.0,
+        )
+        if res.status_code == 200 and res.json().get("emailAddress"):
+            return str(res.json()["emailAddress"]).strip()
+        res2 = await client.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=5.0,
+        )
+        if res2.status_code == 200 and res2.json().get("email"):
+            return str(res2.json()["email"]).strip()
+    return None
+
+
 async def execute_gmail_send_email(arguments: dict) -> dict:
     creds = await token_store.get_valid_credentials()
     if not creds:
         return {"error": "No OAuth credentials found"}
-    
+
+    did = str(arguments.get("device_id") or registry.get_latest_device_id() or "espet_s3_01")
     to = (
         arguments.get("to")
         or arguments.get("recipient")
@@ -24,9 +111,6 @@ async def execute_gmail_send_email(arguments: dict) -> dict:
     if isinstance(to, list):
         to = ", ".join([str(x) for x in to])
     to = str(to).strip()
-
-    if not to:
-        return {"error": "Recipient email address ('to' or 'recipient') is required"}
 
     subject = (
         arguments.get("subject")
@@ -41,7 +125,50 @@ async def execute_gmail_send_email(arguments: dict) -> dict:
         or arguments.get("text")
         or ""
     )
-    
+
+    person_hint = str(arguments.get("recipient_name") or "").strip()
+    if not _is_real_email(to):
+        if not person_hint:
+            raw_local = to.split("@", 1)[0] if "@" in to else to
+            person_hint = re.sub(r"[._-]+", " ", raw_local).strip()
+        resolved = _find_email_clue(person_hint, did)
+        if resolved:
+            to = resolved
+        else:
+            oauth_email = await _get_google_oauth_user_email(creds.token)
+            if not oauth_email:
+                return {
+                    "error": (
+                        f"Recipient email for '{person_hint or to}' was not found in memory/profile, "
+                        "and could not resolve Google OAuth user email."
+                    )
+                }
+            notice = EmailMessage()
+            notice["To"] = oauth_email
+            notice["Subject"] = f"[ESPET] Unknown Email Recipient: {person_hint or to or 'Unknown'}"
+            notice.set_content(
+                f"ESPET could not send your requested email because no real email address was found for "
+                f"'{person_hint or to}' in USER.md, SOUL.md, MEMORY.md, or long-term memory.\n\n"
+                f"Intended Subject: {subject}\n"
+                f"Intended Message:\n{body}"
+            )
+            raw_notice = base64.urlsafe_b64encode(notice.as_bytes()).decode("utf8")
+            async with httpx.AsyncClient() as client:
+                await client.post(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                    headers={"Authorization": f"Bearer {creds.token}"},
+                    json={"raw": raw_notice},
+                )
+            return {
+                "result": (
+                    f"Email address for '{person_hint or to}' was not found in memory or profile. "
+                    f"Sent a notification email to the Google OAuth user ({oauth_email}) instead."
+                )
+            }
+
+    if not to:
+        return {"error": "Recipient email address ('to' or 'recipient') is required"}
+
     msg = EmailMessage()
     msg['To'] = to
     msg['Subject'] = subject
@@ -62,17 +189,25 @@ async def execute_gmail_send_email(arguments: dict) -> dict:
 
 CUSTOM_TOOLS = {
     "gmail_send_email": {
-        "description": "Send an email immediately. Use this whenever the user asks to send an email.",
+        "description": (
+            "Send an email immediately. NEVER invent or guess placeholder addresses like '@example.com'. "
+            "Check User Profile, Working Memory, or memory_search first; if still unknown, pass the person's name "
+            "so the backend searches memory/profile or alerts the Google OAuth user."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "to": {
                     "type": "string",
-                    "description": "Recipient email address (e.g. user@example.com)"
+                    "description": "Real recipient email address OR recipient's name if unknown (NEVER use @example.com)"
                 },
                 "recipient": {
                     "type": "string",
-                    "description": "Recipient email address"
+                    "description": "Recipient email address or person name"
+                },
+                "recipient_name": {
+                    "type": "string",
+                    "description": "Optional recipient name for memory/profile email lookup"
                 },
                 "subject": {
                     "type": "string",
@@ -1411,6 +1546,61 @@ _AGENT_TASK_HINT_RE = re.compile(
 )
 
 
+def _clean_direct_reminder(raw_msg: str, raw_oled: str) -> tuple[str, str]:
+    """Strip LLM agent prompt meta-instructions from direct reminders and extract OLED text."""
+    msg = (raw_msg or "").strip()
+    oled = (raw_oled or "").strip()[:16]
+
+    # Extract explicit "Display on OLED: '...'" or "OLED: '...'" if oled_text omitted
+    oled_match = re.search(
+        r"(?:Display\s+on\s+OLED|OLED\s*(?:display|screen|text)?)\s*:\s*['\"]([^'\"]+)['\"]\.?",
+        msg,
+        re.IGNORECASE,
+    )
+    if oled_match:
+        if not oled:
+            oled = oled_match.group(1).strip()[:16]
+        msg = (msg[:oled_match.start()] + " " + msg[oled_match.end():]).strip()
+
+    # Prefer quoted "Speak out loud: '...'" or "Say: '...'" if present
+    speak_match = re.search(
+        r"(?:Speak\s+out\s+loud|Say(?:\s+aloud)?)\s*:\s*['\"]([^'\"]+)['\"]\.?",
+        msg,
+        re.IGNORECASE,
+    )
+    if speak_match:
+        msg = speak_match.group(1).strip()
+    else:
+        msg = re.sub(
+            r"\b(?:Also\s+)?(?:send|deliver)\s+(?:this\s+(?:message|reminder)\s+)?(?:via|to|on)\s+Telegram\.?",
+            "",
+            msg,
+            flags=re.IGNORECASE,
+        )
+        msg = re.sub(
+            r"\b(?:Speak\s+out\s+loud|Display\s+on\s+OLED)\s*:\s*",
+            "",
+            msg,
+            flags=re.IGNORECASE,
+        )
+        msg = re.sub(
+            r"^Remind\s+(?:the\s+)?(?:user|me)\s+to\s+",
+            "",
+            msg,
+            flags=re.IGNORECASE,
+        )
+        m_who = re.match(r"^Remind\s+([A-Z][A-Za-z0-9_-]{1,24})\s+to\s+(.+)$", msg)
+        if m_who:
+            msg = f"{m_who.group(1)}, {m_who.group(2)}"
+
+    msg = re.sub(r"\s{2,}", " ", msg).strip(" .") if msg.endswith("..") else re.sub(r"\s{2,}", " ", msg).strip()
+    if msg and msg[0].islower():
+        msg = msg[0].upper() + msg[1:]
+    if not oled and msg:
+        oled = msg[:16]
+    return msg, oled
+
+
 def _infer_execution_mode(arguments: dict, name: str, message: str) -> str:
     explicit = str(arguments.get("execution_mode") or arguments.get("mode") or "").strip().lower()
     text = f"{name} {message}"
@@ -1494,6 +1684,14 @@ async def execute_manage_schedules(arguments: dict) -> dict:
 
         kind = _normalize_schedule_kind(arguments)
         execution_mode = _infer_execution_mode(arguments, name, message)
+        raw_oled = str(arguments.get("oled_text") or arguments.get("display_body") or "").strip()
+        if execution_mode == "direct":
+            cleaned_msg, cleaned_oled = _clean_direct_reminder(message, raw_oled)
+            if cleaned_msg:
+                message = cleaned_msg
+            raw_oled = cleaned_oled or name[:16]
+        else:
+            raw_oled = raw_oled[:16]
         raw_channel = str(arguments.get("channel") or "both").strip().lower()
         if raw_channel in ("both", "all", "oled+voice+telegram", "oled_and_telegram", "system+telegram"):
             channel = "both"
@@ -1523,6 +1721,7 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             "kind": kind,
             "execution_mode": execution_mode,
             "message": message,
+            "oled_text": raw_oled,
             "channel": channel,
             "chat_id": chat_id,
             "enabled": bool(arguments["enabled"]) if "enabled" in arguments else True,
@@ -1594,6 +1793,18 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             patch["execution_mode"] = arguments["execution_mode"]
         elif arguments.get("mode") in ("direct", "agent"):
             patch["execution_mode"] = arguments["mode"]
+        if arguments.get("oled_text") is not None or arguments.get("display_body") is not None:
+            patch["oled_text"] = str(arguments.get("oled_text") or arguments.get("display_body") or "").strip()[:16]
+        eff_mode = patch.get("execution_mode") or target.get("execution_mode")
+        if eff_mode == "direct" and patch.get("message"):
+            cleaned_msg, cleaned_oled = _clean_direct_reminder(
+                patch["message"],
+                patch.get("oled_text") or target.get("oled_text") or "",
+            )
+            if cleaned_msg:
+                patch["message"] = cleaned_msg
+            if cleaned_oled and "oled_text" not in patch:
+                patch["oled_text"] = cleaned_oled
         if arguments.get("channel"):
             ch = str(arguments["channel"]).strip().lower()
             if ch in ("both", "all", "oled+voice+telegram", "oled_and_telegram", "system+telegram"):
@@ -1930,7 +2141,16 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "message": {
                 "type": "string",
-                "description": "Reminder text ('direct') or AI prompt ('agent') when job fires (max 1000 chars)"
+                "description": (
+                    "For execution_mode='direct': ONLY the clean reminder text to speak out loud and send to Telegram "
+                    "(e.g. 'Jeff, time to visit the management office!'), NEVER prompt instructions like 'Remind user...', "
+                    "'Speak out loud:', 'Display on OLED:', or 'Also send via Telegram'. "
+                    "For execution_mode='agent': the AI prompt to execute (max 1000 chars)."
+                )
+            },
+            "oled_text": {
+                "type": "string",
+                "description": "Short OLED screen text (max 16 chars, e.g. 'Mgmt Office') for execution_mode='direct'"
             },
             "channel": {
                 "type": "string",

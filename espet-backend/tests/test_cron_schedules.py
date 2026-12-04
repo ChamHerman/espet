@@ -918,6 +918,107 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res_ui["jobs"][-1]["channel"], "both")
             self.assertEqual(res_ui["jobs"][-1]["chat_id"], "777888")
 
+    async def test_direct_reminder_strips_agent_prompt_and_sets_oled_text(self):
+        with (
+            patch("api.custom_tools.notify_device_sync", AsyncMock()),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="777888"),
+        ):
+            res = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Visit Office",
+                "schedule_type": "at",
+                "in_seconds": 120,
+                "message": (
+                    "Remind Jeff to visit the management office now! Speak out loud: "
+                    "'Jeff, time to visit the management office!' Display on OLED: 'Mgmt Office'. "
+                    "Also send this message via Telegram."
+                ),
+                "device_id": "ESP-OLED1",
+            })
+            self.assertEqual(res["status"], "success")
+            job = res["job"]
+            self.assertEqual(job["execution_mode"], "direct")
+            self.assertEqual(job["message"], "Jeff, time to visit the management office!")
+            self.assertEqual(job["oled_text"], "Mgmt Office")
+
+        # Scheduler uses oled_text for tts_say display_body
+        ws = AsyncMock()
+        mock_gw = AsyncMock()
+        orig_conns = dict(cloud_router.registry.connections)
+        try:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections["ESP-OLED1"] = ws
+            with (
+                patch.object(cloud_router, "get_gateway", return_value=mock_gw),
+                patch.object(cloud_router, "broadcast_config_updated", AsyncMock()),
+            ):
+                await cloud_router.run_cron_scheduler_tick(now_epoch=job["at_epoch"])
+        finally:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections.update(orig_conns)
+
+        frame = json.loads(ws.send_text.await_args_list[0].args[0])
+        self.assertEqual(frame["type"], "tts_say")
+        self.assertEqual(frame["text"], "Jeff, time to visit the management office!")
+        self.assertEqual(frame["display_body"], "Mgmt Office")
+        mock_gw.send_text.assert_awaited_once_with("777888", "⏰ Reminder: Jeff, time to visit the management office!")
+
+    async def test_gmail_send_email_resolves_memory_or_alerts_oauth_user(self):
+        import base64
+        from email import message_from_bytes
+
+        store.update_markdown("memory", "# Memory\n- Jeff Wong email: jeff.real@tarc.edu.my\n", "ESP-MAIL1")
+        sent_raws: list[dict] = []
+
+        class _FakeGmailClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, headers=None, timeout=None):
+                if "gmail/v1/users/me/profile" in url:
+                    return SimpleNamespace(status_code=200, json=lambda: {"emailAddress": "owner@gmail.com"})
+                return SimpleNamespace(status_code=404, json=lambda: {})
+
+            async def post(self, url, headers=None, json=None):
+                sent_raws.append(json)
+                return SimpleNamespace(status_code=200, text="{}")
+
+        fake_creds = SimpleNamespace(token="tok-123")
+        with (
+            patch.object(custom_tools.token_store, "get_valid_credentials", AsyncMock(return_value=fake_creds)),
+            patch.object(custom_tools.httpx, "AsyncClient", _FakeGmailClient),
+        ):
+            # 1. Placeholder @example.com resolves from MEMORY.md to jeff.real@tarc.edu.my
+            res_found = await custom_tools.execute_gmail_send_email({
+                "device_id": "ESP-MAIL1",
+                "to": "jeff.wong@example.com",
+                "subject": "Patent",
+                "body": "Please email Dr. Wong.",
+            })
+            self.assertIn("jeff.real@tarc.edu.my", res_found["result"])
+            msg1 = message_from_bytes(base64.urlsafe_b64decode(sent_raws[0]["raw"]))
+            self.assertEqual(msg1["To"], "jeff.real@tarc.edu.my")
+
+            # 2. Unknown recipient alerts Google OAuth owner instead of @example.com
+            res_unknown = await custom_tools.execute_gmail_send_email({
+                "device_id": "ESP-MAIL1",
+                "to": "stranger@example.com",
+                "subject": "Hello",
+                "body": "Test",
+            })
+            self.assertIn("owner@gmail.com", res_unknown["result"])
+            msg2 = message_from_bytes(base64.urlsafe_b64decode(sent_raws[1]["raw"]))
+            self.assertEqual(msg2["To"], "owner@gmail.com")
+            self.assertIn("Unknown Email Recipient", msg2["Subject"])
+
 
 if __name__ == "__main__":
     unittest.main()
