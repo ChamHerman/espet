@@ -48,6 +48,7 @@ interface JobDraft {
   cron_expr: string;
   at_local: dayjs.Dayjs | null;
   message: string;
+  oled_text: string;
   out_device: boolean;
   out_telegram: boolean;
   chat_id: string;
@@ -65,6 +66,7 @@ const emptyDraft = (boundChatId = ""): JobDraft => ({
   cron_expr: "0 8 * * *",
   at_local: null,
   message: "",
+  oled_text: "",
   out_device: true,
   out_telegram: true,
   chat_id: boundChatId,
@@ -153,6 +155,7 @@ const toDraft = (j: Job): JobDraft => {
     cron_expr: j.cron_expr ?? "0 8 * * *",
     at_local: j.at_epoch ? dayjs(j.at_epoch * 1000) : null,
     message: j.message,
+    oled_text: j.oled_text ?? "",
     out_device: j.channel === "system" || j.channel === "both",
     out_telegram: j.channel === "telegram" || j.channel === "both",
     chat_id: j.channel === "telegram" || j.channel === "both" ? j.chat_id : "",
@@ -183,6 +186,7 @@ export function ScheduleView() {
   const [editing, setEditing] = useState<Job | null>(null);
   const [form] = Form.useForm<JobDraft>();
   const uiTrigger = Form.useWatch("ui_trigger", form);
+  const execMode = Form.useWatch("execution_mode", form);
   const cronExprWatch = Form.useWatch("cron_expr", form);
   const cronDaysWatch = Form.useWatch("cron_days", form) ?? [1, 2, 3, 4, 5, 6, 0];
   const outDevice = Form.useWatch("out_device", form);
@@ -245,6 +249,7 @@ export function ScheduleView() {
       kind: backendKind,
       execution_mode: v.execution_mode,
       message: v.message.trim(),
+      oled_text: v.execution_mode === "direct" ? (v.oled_text || "").trim().slice(0, 16) : "",
       channel: derivedChannel,
       chat_id: derivedChannel === "system" ? "cron" : resolvedChatId,
       enabled: v.enabled,
@@ -481,16 +486,32 @@ export function ScheduleView() {
           )}
           <Form.Item
             name="message"
-            label="Reminder text or AI prompt"
+            label={execMode === "direct" ? "Reminder text (Voice & Telegram)" : "AI prompt"}
             rules={[{ required: true, message: "Message is required" }]}
           >
             <Input.TextArea
               rows={3}
               maxLength={JOB_MSG_MAX}
               showCount
-              placeholder="Remind me to drink water — or ask ESPET to check unread emails"
+              placeholder={
+                execMode === "direct"
+                  ? "Exact reminder text to speak & send (e.g. Jeff, time to visit the management office!)"
+                  : "Task prompt for ESPET AI (e.g. Check how many unread emails I have)"
+              }
             />
           </Form.Item>
+          {execMode === "direct" && (
+            <Form.Item
+              name="oled_text"
+              label="OLED display text (max 16 chars)"
+            >
+              <Input
+                className="espet-mono"
+                maxLength={16}
+                placeholder="Mgmt Office (optional, defaults to reminder text)"
+              />
+            </Form.Item>
+          )}
           <Form.Item label="Delivery outputs">
             <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

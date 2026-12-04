@@ -42,6 +42,7 @@ _lock = threading.Lock()
 # Backend-authoritative schedule bounds (no longer constrained by ESP32 SPIFFS cron.json)
 JOB_MAX_NAME = 80
 JOB_MAX_MESSAGE = 1000
+JOB_MAX_OLED = 16
 JOB_MAX_CRON_EXPR = 64
 JOB_MAX_COUNT = 500
 
@@ -258,6 +259,8 @@ def _normalize_job(job: dict) -> dict:
         job["execution_mode"] = "agent"
     if job.get("kind") == "cron" and isinstance(job.get("cron_expr"), str):
         job["cron_expr"] = job["cron_expr"].strip()[:JOB_MAX_CRON_EXPR]
+    if "oled_text" in job and isinstance(job.get("oled_text"), str):
+        job["oled_text"] = job["oled_text"].strip()[:JOB_MAX_OLED]
     return job
 
 
@@ -499,6 +502,7 @@ def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | No
         "kind": payload["kind"],
         "execution_mode": mode,
         "message": payload["message"].strip()[:JOB_MAX_MESSAGE],
+        "oled_text": str(payload.get("oled_text") or "").strip()[:JOB_MAX_OLED],
         "channel": payload.get("channel", "system"),
         "chat_id": payload.get("chat_id", "cron"),
         "delete_after_run": bool(payload.get("delete_after_run", False)),
@@ -549,6 +553,8 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
             job["name"] = payload["name"].strip()[:JOB_MAX_NAME]
         if "message" in payload and payload["message"]:
             job["message"] = payload["message"].strip()[:JOB_MAX_MESSAGE]
+        if "oled_text" in payload and payload["oled_text"] is not None:
+            job["oled_text"] = str(payload["oled_text"]).strip()[:JOB_MAX_OLED]
         if "channel" in payload and payload["channel"]:
             job["channel"] = payload["channel"]
         if "chat_id" in payload:
