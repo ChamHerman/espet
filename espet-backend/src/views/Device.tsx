@@ -12,13 +12,15 @@ import { Badge, Card, KV, useLayout } from "../ui";
 import { TIMEZONES } from "./deviceZones";
 
 const SYNC_INTERVALS = [60, 300, 900, 1800, 3600];
+const DEFAULT_SPEAKER_VOLUME = 100;
 
 export function DeviceView() {
-  const { config, patchConfig, setDirty, toast } = useApp();
+  const { config, selectedDeviceId, patchConfig, setDirty, toast } = useApp();
   const { styles } = useLayout();
   const dev = config?.device;
   const [name, setName] = useState(dev?.name ?? "");
   const [speakerVoice, setSpeakerVoice] = useState(dev?.tts_voice ?? "");
+  const [speakerVolume, setSpeakerVolume] = useState(dev?.tts_volume ?? DEFAULT_SPEAKER_VOLUME);
   const [speakerVoices, setSpeakerVoices] = useState<{ value: string; label: string }[]>([]);
   const [pronunciation, setPronunciation] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -31,6 +33,7 @@ export function DeviceView() {
     if (config?.device) {
       setName(config.device.name ?? "");
       setSpeakerVoice(config.device.tts_voice ?? "");
+      setSpeakerVolume(config.device.tts_volume ?? DEFAULT_SPEAKER_VOLUME);
       setPronunciation(config.device.wake_pronunciation ?? "");
       setTz(config.device.timezone ?? "");
       setIntervalS(config.device.sync_interval_s ?? 300);
@@ -64,12 +67,15 @@ export function DeviceView() {
 
   if (!config || !dev) return null;
 
-  const dirty =
+  const savedSpeakerVolume = dev.tts_volume ?? DEFAULT_SPEAKER_VOLUME;
+  const volumeDirty = speakerVolume !== savedSpeakerVolume;
+  const otherSettingsDirty =
     dev.wake_pronunciation === undefined || pronunciation.trim() !== dev.wake_pronunciation ||
     name.trim() !== dev.name ||
     tz !== dev.timezone ||
     speakerVoice !== (dev.tts_voice ?? "") ||
     interval !== dev.sync_interval_s;
+  const dirty = otherSettingsDirty || volumeDirty;
 
   const save = async () => {
     try {
@@ -77,9 +83,10 @@ export function DeviceView() {
         name: name.trim(),
         wake_pronunciation: pronunciation.trim(),
         tts_voice: speakerVoice,
+        tts_volume: speakerVolume,
         timezone: tz,
         sync_interval_s: interval,
-      });
+      }, selectedDeviceId || undefined);
       patchConfig((c) => {
         c.device = res.device;
         c.versions.device = res.versions.device;
@@ -162,6 +169,7 @@ export function DeviceView() {
                 setDirty(
                   "device",
                   e.target.value.trim() !== dev.name ||
+                    volumeDirty ||
                     speakerVoice !== (dev.tts_voice ?? "") ||
                     tz !== dev.timezone ||
                     interval !== dev.sync_interval_s
@@ -205,7 +213,7 @@ export function DeviceView() {
                 setTz(v);
                 setDirty(
                   "device",
-                  speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || v !== dev.timezone || interval !== dev.sync_interval_s
+                  volumeDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || v !== dev.timezone || interval !== dev.sync_interval_s
                 );
               }}
               options={[
@@ -232,7 +240,7 @@ export function DeviceView() {
               setIntervalS(v);
               setDirty(
                 "device",
-                speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || tz !== dev.timezone || v !== dev.sync_interval_s
+                volumeDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || tz !== dev.timezone || v !== dev.sync_interval_s
               );
             }}
             options={[
@@ -266,6 +274,30 @@ export function DeviceView() {
           />
           <div className={styles.meta} style={{ marginTop: 4 }}>
             Voice replies use this setting after saving. Restart ESPET to refresh the “Yes?” wake prompt.
+          </div>
+        </div>
+        <div style={{ marginTop: 14, maxWidth: 420 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <label htmlFor="speaker-volume" className={styles.meta}>Speaker volume</label>
+            <span className="espet-mono" aria-hidden="true">{speakerVolume}%</span>
+          </div>
+          <input
+            id="speaker-volume"
+            type="range"
+            min={0}
+            max={200}
+            value={speakerVolume}
+            aria-valuetext={`${speakerVolume}%`}
+            aria-describedby="speaker-volume-hint"
+            style={{ accentColor: "var(--espet-accent)", width: "100%", height: 40, margin: 0 }}
+            onChange={(event) => {
+              const value = event.currentTarget.valueAsNumber;
+              setSpeakerVolume(value);
+              setDirty("device", otherSettingsDirty || value !== savedSpeakerVolume);
+            }}
+          />
+          <div id="speaker-volume-hint" className={styles.meta}>
+            100% is the default. Changes apply to new voice replies after saving.
           </div>
         </div>
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>

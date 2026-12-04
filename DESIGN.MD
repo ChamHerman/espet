@@ -152,6 +152,12 @@ credentials. Leaving the backend field blank preserves the saved URL. The
 **Use automatic LAN discovery** checkbox explicitly clears it and disables the URL
 input. For older backend-only firmware the Wi-Fi card explains why editing is disabled.
 
+### Device settings
+
+Place the speaker volume slider below Speaker voice. Use a labeled native
+range input with the monochrome accent, a 40 px control height, and the
+current percentage beside the label. Save the value with Device settings.
+
 ### MCP Marketplace cards
 
 Home → MCP Marketplace uses glass cards in a two-column grid that stacks

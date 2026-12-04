@@ -8,7 +8,7 @@ Web dashboard + device config sync endpoints.
   PUT    /api/ui/profile        — USER.md content
   PUT    /api/ui/soul           — SOUL.md content
   PUT    /api/ui/memory         — MEMORY.md content
-  PUT    /api/ui/device         — device name / timezone / sync interval
+  PUT    /api/ui/device         — device identity, sync interval, speaker settings
   GET    /api/ui/jobs           — list web-managed cron jobs
   POST   /api/ui/jobs           — create a cron job
   PUT    /api/ui/jobs/{job_id}  — edit a cron job
@@ -172,6 +172,9 @@ async def put_device(
 ):
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
     tts_voice = body.get("tts_voice")
+    tts_volume = body.get("tts_volume")
+    if tts_volume is not None and (type(tts_volume) is not int or not 0 <= tts_volume <= 200):
+        raise HTTPException(422, "Speaker volume must be an integer from 0 to 200")
     if tts_voice is not None:
         from api.voice_router import DEBUG_VOICE_PRESETS
 
@@ -179,6 +182,7 @@ async def put_device(
             raise HTTPException(422, "Unknown speaker voice")
     cfg = store.update_device_settings(
         tts_voice=tts_voice,
+        tts_volume=tts_volume,
         name=body.get("name", ""),
         wake_pronunciation=body.get("wake_pronunciation"),
         timezone_iana=body.get("timezone", ""),

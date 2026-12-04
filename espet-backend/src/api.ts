@@ -206,7 +206,7 @@ export const client = {
     api<ConfigBundle>(`/api/ui/memory${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { memory_md, device_id })),
   checkWakeName: (name: string) => api<{ known: boolean; suggestions: string[] }>(`/api/ui/device/wake-name?name=${encodeURIComponent(name)}`),
   speakerVoices: () => api<{ default_voice: string; voices: { id: string; label: string }[] }>("/api/voice/debug/voices"),
-  saveDevice: (d: { name: string; timezone: string; sync_interval_s: number; wake_pronunciation?: string; tts_voice?: string }, device_id?: string) =>
+  saveDevice: (d: { name: string; timezone: string; sync_interval_s: number; wake_pronunciation?: string; tts_voice?: string; tts_volume?: number }, device_id?: string) =>
     api<ConfigBundle>(`/api/ui/device${device_id ? `?device_id=${encodeURIComponent(device_id)}` : ""}`, json("PUT", { ...d, device_id })),
 
   createJob: (p: Partial<Job>, device_id?: string) =>

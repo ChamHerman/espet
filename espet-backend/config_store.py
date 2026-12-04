@@ -7,7 +7,7 @@ user can edit from the web dashboard lives in one JSON file (data/config.json):
   - user_md    : USER.md    (profile shown to the agent)
   - soul_md    : SOUL.md    (personality / behavior rules)
   - memory_md  : MEMORY.md  (long-term memory)
-  - device     : device name, timezone, sync interval
+  - device     : device name, timezone, sync interval, speaker settings
   - jobs       : web-managed cron jobs (pushed to the device as cron.json)
 
 Every section carries its own version counter. The ESP32 periodically pulls
@@ -38,6 +38,7 @@ _DATA_DIR = Path(__file__).resolve().parent / "data"
 _CONFIG_FILE = _DATA_DIR / "config.json"
 
 _lock = threading.Lock()
+DEFAULT_TTS_VOLUME = 100
 
 # Backend-authoritative schedule bounds (no longer constrained by ESP32 SPIFFS cron.json)
 JOB_MAX_NAME = 80
@@ -248,6 +249,7 @@ def _default_config() -> dict:
             "name": "ESPET",
             "timezone": "Asia/Kuala_Lumpur",
             "sync_interval_s": 300,
+            "tts_volume": DEFAULT_TTS_VOLUME,
         },
         "jobs": [],
         "skills": _seed_skills(),
@@ -455,7 +457,8 @@ def patch_user_profile(
 
 def update_device_settings(
     name: str, timezone_iana: str, sync_interval_s: int, device_id: str | None = None,
-    wake_pronunciation: str | None = None, tts_voice: str | None = None
+    wake_pronunciation: str | None = None, tts_voice: str | None = None,
+    tts_volume: int | None = None,
 ) -> dict:
     with _lock:
         cfg = _load_unlocked(device_id)
@@ -466,6 +469,8 @@ def update_device_settings(
             dev["wake_pronunciation"] = wake_pronunciation.strip()[:63]
         if tts_voice is not None:
             dev["tts_voice"] = tts_voice
+        if tts_volume is not None:
+            dev["tts_volume"] = tts_volume
         if timezone_iana:
             dev["timezone"] = timezone_iana
         if sync_interval_s:
@@ -1116,6 +1121,7 @@ def device_bundle(cfg: dict) -> dict:
             "timezone": dev["timezone"],
             "posix_tz": posix_tz_from_iana(dev["timezone"]),
             "tts_voice": dev.get("tts_voice", ""),
+            "tts_volume": dev.get("tts_volume", DEFAULT_TTS_VOLUME),
             "sync_interval_s": dev["sync_interval_s"],
         },
         "jobs": [],
