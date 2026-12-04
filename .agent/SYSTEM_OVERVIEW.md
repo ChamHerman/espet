@@ -196,6 +196,8 @@ The persistent `snap_proc` task reserves a 16 KiB internal RAM stack before Wi-F
 
 Each voice agent turn starts with the model, including greetings and follow-ups. The compact request contains the current message, excerpts of SOUL.md (512 bytes) and USER.md (384 bytes), and up to four recent messages (384 bytes each) from the final 8 KiB of the shared session. It exposes only two conversation controls. The model can answer immediately, call `request_full_context` to rerun the original request once through the full agent below, or call `end_conversation` with its own farewell to close the follow-up window. The compact relay skips memory lookup and MCP expansion. Only the final answer is delivered and saved.
 
+The compact prompt directs the model to resolve references using recent dialogue and ask one short question when the intended action or its target is still unclear. The user's reply starts a new voice turn. A clear request that needs tools, live data, or additional history can escalate through `request_full_context`.
+
 1. **Context build** (`context_builder.c`): system prompt = `SOUL.md` (personality) +
    `USER.md` (profile) + `MEMORY.md` (long-term memory) + recent daily notes + loaded
    skill files + the tool list (local registry + remote schemas from `GET /api/tools`)
@@ -847,6 +849,14 @@ Herman's full gap analysis and prioritized roadmap of needed tools/functions:
   words require Espressif commercial models.
 
 ---
+
+## Performance evaluation
+
+`scripts/benchmark_espet.py` provides eight separately runnable evaluation
+scenarios. It sends agent workloads over the device WebSocket, monitors button
+and heap events over UART, and triggers board-to-backend requests through the
+existing serial tool command. Each run records its samples in CSV. The operator
+guide is `scripts/benchmark_espet.md`.
 
 ## Recent Changes
 
@@ -1583,4 +1593,6 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-04 — Fixed infinite cron recursion and passive reminder classification (`direct` + `both` delivery): tightened `_AGENT_TASK_HINT_RE` and `_infer_execution_mode()` in `custom_tools.py` so passive human reminders (including `"Send reminder..."` or `"Ask Jeff to email..."`) stay `"direct"` even if the LLM passes `"agent"`; added `channel="both"` (`config_store.py`, `custom_tools.py`, `cloud_router.py`, `Schedule.tsx`, `types.ts`, `cloud_link.c`) for simultaneous OLED+Voice + Telegram reminders; tagged `cron_fire` turns with `is_cron_fire` (`message_bus.h`, `cloud_link.c`, `agent_loop.c` -> `[via scheduled_cron]:`) and stripped `manage_schedules` / schedule-enforcement in `cloud_router.py` on fired cron turns so scheduled jobs can never recursively re-schedule themselves (files: espet-backend/config_store.py, espet-backend/api/custom_tools.py, espet-backend/api/cloud_router.py, espet-backend/src/types.ts, espet-backend/src/views/Schedule.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_cron_schedules.py, main/bus/message_bus.h, main/channels/cloud_link/cloud_link.c, main/agent/agent_loop.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Made OLED + Voice + Telegram (`channel="both"`) the default output for all new jobs with Telegram-binding validation: replaced the single channel dropdown in `Schedule.tsx` with independent **OLED + Voice** and **Telegram** switches (both ON by default), exposed `telegram_chat_id` on `/api/devices` (`device_registry.py`), defaulted `channel="both"` in `create_job` (`config_router.py`), `execute_manage_schedules` (`custom_tools.py`), and `patch_tool_input_with_context` (`agent_loop.c`), and blocked default/`both` creation when no Telegram chat ID is bound to the target ESPET (allowing explicit OLED + Voice only `'system'`) (files: espet-backend/services/device_registry.py, espet-backend/api/config_router.py, espet-backend/api/custom_tools.py, espet-backend/src/api.ts, espet-backend/src/views/Schedule.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_cron_schedules.py, main/agent/agent_loop.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Added clean Direct Reminder text + `oled_text` support and Gmail recipient lookup/OAuth fallback: `config_store.py`, `custom_tools.py`, `cloud_router.py`, `Schedule.tsx`, and `types.ts` now store `oled_text` (<=16 chars) for `direct` jobs (`tts_say` `display_body`) and deterministically strip LLM prompt meta-instructions (`_clean_direct_reminder`) so Voice/Telegram deliver clean reminder wording; `execute_gmail_send_email` (`custom_tools.py`, `context_builder.c`) blocks `@example.com` placeholders, searches `user_md`/`soul_md`/`memory_md`/RAG memory for recipient clues, and emails the Google OAuth user a recipient-not-found notice if unknown (files: espet-backend/config_store.py, espet-backend/api/custom_tools.py, espet-backend/api/cloud_router.py, espet-backend/src/types.ts, espet-backend/src/views/Schedule.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_cron_schedules.py, main/agent/context_builder.c, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-03 — Added the ESPET evaluation runner and operator guide for WebSocket latency, burst and paced load, UART push-to-talk latency, device/backend tool timings, seeded history, heap stability, and manual outage/recovery tests with CSV output (files: scripts/benchmark_espet.py, scripts/benchmark_espet.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-04 — Updated the compact voice prompt to ask for clarification when an action or its target is unclear and escalate clear requests that need tools or additional context (files: main/agent/voice_context.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Added a Device settings speaker volume slider with persisted gain for new ESPET voice replies (files: espet-backend/src/views/Device.tsx, espet-backend/src/types.ts, espet-backend/src/api.ts, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/api/voice_router.py, DESIGN.MD).
