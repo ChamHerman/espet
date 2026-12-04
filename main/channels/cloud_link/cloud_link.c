@@ -37,6 +37,7 @@
 #include "channels/telegram/telegram_bot.h"
 #include "bus/message_bus.h"
 #include "display/display_face.h"
+#include "memory/session_mgr.h"
 
 static const char *TAG = "cloud";
 
@@ -122,35 +123,7 @@ esp_err_t cloud_link_send_sync_report(void)
         cJSON_AddStringToObject(root, "memory_md", "");
     }
 
-    /* 2. Read cron.json */
-    FILE *f_cron = fopen(MIMI_CRON_FILE, "r");
-    cJSON *jobs_arr = NULL;
-    if (f_cron) {
-        fseek(f_cron, 0, SEEK_END);
-        long csz = ftell(f_cron);
-        fseek(f_cron, 0, SEEK_SET);
-        if (csz > 0 && csz <= 16384) {
-            char *cron_buf = malloc(csz + 1);
-            if (cron_buf) {
-                size_t cnr = fread(cron_buf, 1, csz, f_cron);
-                cron_buf[cnr] = '\0';
-                cJSON *cron_root = cJSON_Parse(cron_buf);
-                if (cron_root) {
-                    cJSON *jitem = cJSON_GetObjectItem(cron_root, "jobs");
-                    if (jitem && cJSON_IsArray(jitem)) {
-                        jobs_arr = cJSON_Duplicate(jitem, true);
-                    }
-                    cJSON_Delete(cron_root);
-                }
-                free(cron_buf);
-            }
-        }
-        fclose(f_cron);
-    }
-    if (!jobs_arr) {
-        jobs_arr = cJSON_CreateArray();
-    }
-    cJSON_AddItemToObject(root, "jobs", jobs_arr);
+    /* 2. Jobs are 100% backend-authoritative; omit stale SPIFFS cron.json from sync reports */
 
     char *rendered = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
@@ -247,6 +220,7 @@ typedef struct {
     char *text;
     char *line1;
     char *line2;
+    char *session_note;
 } tts_say_req_t;
 
 static StackType_t *s_tts_stack = NULL;
@@ -258,9 +232,16 @@ static void tts_say_task_fn(void *arg)
     tts_say_req_t *req = (tts_say_req_t *)arg;
     if (req) {
         voice_client_speak_with_display(req->text, req->line1, req->line2);
+        if (req->session_note && req->session_note[0] != '\0') {
+            esp_err_t serr = session_append(MIMI_UNIFIED_SESSION_ID, "assistant", req->session_note);
+            if (serr != ESP_OK) {
+                ESP_LOGW(TAG, "Failed to log reminder breadcrumb: %s", esp_err_to_name(serr));
+            }
+        }
         free(req->text);
         free(req->line1);
         free(req->line2);
+        free(req->session_note);
         free(req);
     }
     s_tts_active = false;
@@ -395,6 +376,7 @@ static void handle_frame(char *json_str)
         const cJSON *text = cJSON_GetObjectItem(root, "text");
         const cJSON *line1 = cJSON_GetObjectItem(root, "display_title");
         const cJSON *line2 = cJSON_GetObjectItem(root, "display_body");
+        const cJSON *snote = cJSON_GetObjectItem(root, "session_note");
         const char *s = cJSON_IsString(text) ? text->valuestring : "";
         if (s[0] != '\0') {
             if (s_tts_active) {
@@ -408,6 +390,7 @@ static void handle_frame(char *json_str)
                     req->text = strdup(s);
                     req->line1 = cJSON_IsString(line1) ? strdup(line1->valuestring) : NULL;
                     req->line2 = cJSON_IsString(line2) ? strdup(line2->valuestring) : NULL;
+                    req->session_note = (cJSON_IsString(snote) && snote->valuestring[0]) ? strdup(snote->valuestring) : NULL;
                     s_tts_active = true;
                     TaskHandle_t h = req->text
                         ? xTaskCreateStatic(tts_say_task_fn, "tts_say",
@@ -419,6 +402,7 @@ static void handle_frame(char *json_str)
                         free(req->text);
                         free(req->line1);
                         free(req->line2);
+                        free(req->session_note);
                         free(req);
                         send_json("{\"type\":\"tts_say_status\",\"ok\":false,\"error\":\"task_fail\"}");
                     } else {

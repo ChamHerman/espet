@@ -48,7 +48,7 @@ esp_err_t context_build_system_prompt(char *buf, size_t size)
         "- User Profile: Call update_user_profile (update user name, language, timezone, preferences).\n"
         "- Memories: Call manage_memory (actions: 'save', 'search', 'list', 'update', 'forget', 'clear_all', or 'append_working_note').\n"
         "- Skills: Call manage_skills (actions: 'create', 'update', 'toggle', 'delete', 'list').\n"
-        "- Schedules / Cron Jobs (CRUD): Always prefer manage_schedules (actions: 'create', 'list', 'update', 'toggle', 'delete') so changes sync immediately with both the backend dashboard and device (or cron_add/cron_list/cron_update/cron_remove when offline). Minimum recurring interval_s is 60; call get_current_time first if calculating a one-shot timestamp.\n"
+        "- Schedules / Cron Jobs (CRUD): Always use manage_schedules (actions: 'create', 'list', 'update', 'toggle', 'delete'). Set execution_mode='direct' for passive human reminders (drink water, wake up) or 'agent' for tasks needing AI/tools (check emails/calendar, LED/camera). Supports schedule_type 'at' (in_seconds or local ISO at_local without 'Z'), 'every' (interval_s >= 60), or 'cron' (5-field cron_expr or daily_at 'HH:MM').\n"
         "- Device Name / Timezone: Call manage_device_settings.\n"
         "Always execute the tool first, then confirm your action verbally in your updated persona and format your OLED summary.\n\n"
         "## OLED Display Format Rule\n"

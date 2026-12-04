@@ -258,114 +258,7 @@ static esp_err_t cron_save_jobs(void)
     return ESP_OK;
 }
 
-/* ── Due-job processing ───────────────────────────────────────── */
-
-static void cron_process_due_jobs(void)
-{
-#if MIMI_CLOUD_LINK_ENABLE
-    /* When connected to the backend cloud gateway, the backend scheduler owns
-       due-job firing and pushes `cron_fire` frames over WebSocket. Local polling
-       remains active as an offline fallback when cloud_link is disconnected. */
-    if (cloud_link_is_connected()) {
-        return;
-    }
-#endif
-
-    time_t now = time(NULL);
-    if (now < MIMI_MIN_VALID_EPOCH) {
-        /* Clock uncalibrated (< Nov 2023). Skip processing until time is synchronized. */
-        return;
-    }
-
-    bool changed = false;
-
-    cron_lock();
-    for (int i = 0; i < s_job_count; i++) {
-        cron_job_t *job = &s_jobs[i];
-        if (!job->enabled) continue;
-        if (job->next_run <= 0) {
-            if (job->kind == CRON_KIND_EVERY && job->interval_s > 0) {
-                job->next_run = now + job->interval_s;
-                changed = true;
-            } else if (job->kind == CRON_KIND_AT && job->at_epoch > 0) {
-                job->next_run = job->at_epoch;
-                changed = true;
-            } else {
-                continue;
-            }
-        }
-        if (job->next_run > now) continue;
-        /* Check if one-shot job is stale/expired (>15 minutes overdue) */
-        if (job->kind == CRON_KIND_AT && (now - job->at_epoch > MIMI_CRON_STALE_THRESHOLD_S)) {
-            ESP_LOGW(TAG, "Dropping expired one-shot job '%s' (%s): due %lld, now %lld (%llds overdue)",
-                     job->name, job->id, (long long)job->at_epoch, (long long)now,
-                     (long long)(now - job->at_epoch));
-            if (job->delete_after_run) {
-                for (int j = i; j < s_job_count - 1; j++) {
-                    s_jobs[j] = s_jobs[j + 1];
-                }
-                s_job_count--;
-                i--;
-            } else {
-                job->enabled = false;
-                job->next_run = 0;
-            }
-            changed = true;
-            continue;
-        }
-
-        /* Job is due — fire it */
-        ESP_LOGI(TAG, "Cron job firing: %s (%s) -> %s:%s", job->name, job->id, job->channel, job->chat_id);
-
-        /* Push message to inbound queue */
-        mimi_msg_t msg;
-        memset(&msg, 0, sizeof(msg));
-        strncpy(msg.channel, job->channel, sizeof(msg.channel) - 1);
-        strncpy(msg.chat_id, job->chat_id, sizeof(msg.chat_id) - 1);
-        msg.content = strdup(job->message);
-
-        if (msg.content) {
-            esp_err_t err = message_bus_push_inbound(&msg);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "Failed to push cron message: %s", esp_err_to_name(err));
-                free(msg.content);
-            }
-        }
-
-        /* Update state */
-        job->last_run = now;
-
-        if (job->kind == CRON_KIND_AT) {
-            /* One-shot: disable or delete */
-            if (job->delete_after_run) {
-                /* Remove by shifting array */
-                ESP_LOGI(TAG, "Deleting one-shot job: %s", job->name);
-                for (int j = i; j < s_job_count - 1; j++) {
-                    s_jobs[j] = s_jobs[j + 1];
-                }
-                s_job_count--;
-                i--; /* Re-check this index */
-            } else {
-                job->enabled = false;
-                job->next_run = 0;
-            }
-        } else {
-            /* Recurring: compute next run */
-            job->next_run = now + job->interval_s;
-        }
-
-        changed = true;
-    }
-
-    if (changed) {
-        cron_save_jobs();
-    }
-    cron_unlock();
-
-    if (changed) {
-        cloud_link_send_sync_report();
-    }
-}
+/* ── Heartbeat ticker ─────────────────────────────────────────── */
 
 static void cron_task_main(void *arg)
 {
@@ -376,7 +269,6 @@ static void cron_task_main(void *arg)
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(MIMI_CRON_CHECK_INTERVAL_MS));
-        cron_process_due_jobs();
 
         if (heartbeat_interval_count > 0 && ++intervals_elapsed >= heartbeat_interval_count) {
             intervals_elapsed = 0;
@@ -415,9 +307,10 @@ static void compute_initial_next_run(cron_job_t *job)
 esp_err_t cron_service_init(void)
 {
     cron_lock();
-    esp_err_t err = cron_load_jobs();
+    s_job_count = 0;
     cron_unlock();
-    return err;
+    ESP_LOGI(TAG, "Cron scheduler is backend-authoritative; firmware timer serves heartbeat");
+    return ESP_OK;
 }
 
 esp_err_t cron_service_start(void)

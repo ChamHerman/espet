@@ -7,7 +7,6 @@
 #include "tools/tool_web_search.h"
 #include "tools/tool_get_time.h"
 #include "tools/tool_files.h"
-#include "tools/tool_cron.h"
 #include "tools/tool_gpio.h"
 #include "tools/tool_audio.h"
 #include "tools/tool_camera.h"
@@ -377,76 +376,7 @@ esp_err_t tool_registry_init(void)
     };
     register_tool(&ld);
 
-    /* Register cron_add */
-    mimi_tool_t ca = {
-        .name = "cron_add",
-        .description = "Schedule a recurring or one-shot task. The message will trigger an agent turn when the job fires.",
-        .input_schema_json =
-            "{\"type\":\"object\","
-            "\"properties\":{"
-            "\"name\":{\"type\":\"string\",\"description\":\"Short name for the job\"},"
-            "\"schedule_type\":{\"type\":\"string\",\"description\":\"'every' for recurring interval or 'at' for one-shot at a unix timestamp\"},"
-            "\"interval_s\":{\"type\":\"integer\",\"description\":\"Interval in seconds (required for 'every', minimum 60)\"},"
-            "\"at_epoch\":{\"type\":\"integer\",\"description\":\"Unix timestamp to fire at (for 'at')\"},"
-            "\"in_seconds\":{\"type\":\"integer\",\"description\":\"Delay from now in seconds for 'at' (e.g. 60 for 1 minute later)\"},"
-            "\"in_minutes\":{\"type\":\"integer\",\"description\":\"Delay from now in minutes for 'at' (e.g. 1 for 1 minute later)\"},"
-            "\"message\":{\"type\":\"string\",\"description\":\"Message to inject when the job fires, triggering an agent turn\"},"
-            "\"channel\":{\"type\":\"string\",\"description\":\"Optional reply channel (e.g. 'telegram'). If omitted, current turn channel is used when available\"},"
-            "\"chat_id\":{\"type\":\"string\",\"description\":\"Optional reply chat_id. Required when channel='telegram'. If omitted during a Telegram turn, current chat_id is used\"}"
-            "},"
-            "\"required\":[\"name\",\"schedule_type\",\"message\"]}",
-        .execute = tool_cron_add_execute,
-    };
-    register_tool(&ca);
-
-    /* Register cron_list */
-    mimi_tool_t cl = {
-        .name = "cron_list",
-        .description = "List all scheduled cron jobs with their status, schedule, and IDs.",
-        .input_schema_json =
-            "{\"type\":\"object\","
-            "\"properties\":{},"
-            "\"required\":[]}",
-        .execute = tool_cron_list_execute,
-    };
-    register_tool(&cl);
-
-    /* Register cron_update */
-    mimi_tool_t cu = {
-        .name = "cron_update",
-        .description = "Update, edit, or enable/disable a scheduled cron job by job_id or name.",
-        .input_schema_json =
-            "{\"type\":\"object\","
-            "\"properties\":{"
-            "\"job_id\":{\"type\":\"string\",\"description\":\"The 8-character job ID to update\"},"
-            "\"name\":{\"type\":\"string\",\"description\":\"Job name (used for lookup if job_id omitted, or new name if job_id given)\"},"
-            "\"new_name\":{\"type\":\"string\",\"description\":\"Optional new name for the job\"},"
-            "\"schedule_type\":{\"type\":\"string\",\"description\":\"'every' or 'at'\"},"
-            "\"interval_s\":{\"type\":\"integer\",\"description\":\"Updated recurring interval in seconds (min 60)\"},"
-            "\"at_epoch\":{\"type\":\"integer\",\"description\":\"Updated unix timestamp for one-shot job\"},"
-            "\"message\":{\"type\":\"string\",\"description\":\"Updated prompt message\"},"
-            "\"enabled\":{\"type\":\"boolean\",\"description\":\"Enable (true) or disable (false) the job\"},"
-            "\"delete_after_run\":{\"type\":\"boolean\",\"description\":\"For 'at' jobs: delete after firing\"}"
-            "},"
-            "\"required\":[]}",
-        .execute = tool_cron_update_execute,
-    };
-    register_tool(&cu);
-
-    /* Register cron_remove */
-    mimi_tool_t cr = {
-        .name = "cron_remove",
-        .description = "Remove a scheduled cron job by its ID or name.",
-        .input_schema_json =
-            "{\"type\":\"object\","
-            "\"properties\":{"
-            "\"job_id\":{\"type\":\"string\",\"description\":\"The 8-character job ID to remove\"},"
-            "\"name\":{\"type\":\"string\",\"description\":\"Job name if job_id is omitted\"}"
-            "},"
-            "\"required\":[]}",
-        .execute = tool_cron_remove_execute,
-    };
-    register_tool(&cr);
+    /* Cron/schedule CRUD is handled 100% by backend `manage_schedules` */
 
     /* Register oled_print — display text or trigger facial emotion on OLED */
     mimi_tool_t op = {

@@ -175,7 +175,7 @@ static void append_turn_context_prompt(char *prompt, size_t size,
                    "- source_channel: %s\n"
                    "- source_chat_id: %s\n"
                    "- telegram_target_chat_id: %s\n"
-                   "- If using cron_add for Telegram in this turn, set "
+                   "- If using manage_schedules for Telegram in this turn, set "
                    "channel='telegram' and chat_id to telegram_target_chat_id.\n"
                    "- Never use chat_id 'cron' or 'voice' for Telegram messages.\n",
                    msg->channel[0] ? msg->channel : "(unknown)",
@@ -192,9 +192,7 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
   if (!call || !msg) {
     return NULL;
   }
-  bool is_cron_add = strcmp(call->name, "cron_add") == 0;
-  bool is_manage_sched = strcmp(call->name, "manage_schedules") == 0;
-  if (!is_cron_add && !is_manage_sched) {
+  if (strcmp(call->name, "manage_schedules") != 0) {
     return NULL;
   }
 
@@ -207,12 +205,10 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
     return NULL;
   }
 
-  if (is_manage_sched) {
-    const char *act = cJSON_GetStringValue(cJSON_GetObjectItem(root, "action"));
-    if (!act || strcmp(act, "create") != 0) {
-      cJSON_Delete(root);
-      return NULL;
-    }
+  const char *act = cJSON_GetStringValue(cJSON_GetObjectItem(root, "action"));
+  if (!act || strcmp(act, "create") != 0) {
+    cJSON_Delete(root);
+    return NULL;
   }
 
   bool changed = false;
