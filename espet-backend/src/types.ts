@@ -22,7 +22,9 @@ export interface Job {
   id: string;
   name: string;
   enabled: boolean;
-  kind: "every" | "at";
+  kind: "every" | "at" | "cron";
+  execution_mode?: "direct" | "agent";
+  cron_expr?: string;
   message: string;
   channel: "system" | "telegram";
   chat_id: string;
@@ -31,6 +33,8 @@ export interface Job {
   interval_s?: number;
   at_epoch?: number;
   at_local?: string;
+  last_run?: number;
+  next_run?: number;
 }
 
 export interface Skill {
