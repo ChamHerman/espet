@@ -31,6 +31,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from services.cron_expr import next_cron_epoch, validate_cron_expr
+from services.working_memory import split_markdown, update_tasks
 
 logger_name = "espet-backend.config_store"
 
@@ -360,10 +361,44 @@ def update_markdown(section: str, content: str, device_id: str | None = None) ->
 
     with _lock:
         cfg = _load_unlocked(device_id)
+        if section == "memory":
+            current_section, _ = split_markdown(cfg.get("memory_md", ""))
+            _, manual = split_markdown(content)
+            content = current_section + manual
         cfg[f"{section}_md"] = content
         _bump(cfg, section)
         _save_unlocked(cfg, device_id)
         return cfg
+
+
+def append_memory_note(note: str, device_id: str) -> None:
+    """Append a user note without replacing concurrent changes to either section."""
+    with _lock:
+        cfg = _load_unlocked(device_id)
+        section, manual = split_markdown(cfg.get("memory_md", ""))
+        manual = manual.rstrip() or "# Working Memory"
+        cfg["memory_md"] = section + f"{manual}\n- {note}\n"
+        _bump(cfg, "memory")
+        _save_unlocked(cfg, device_id)
+
+
+def apply_working_memory_changes(
+    device_id: str, expected_section: str, changes: list, *, allow_completion: bool,
+) -> bool:
+    """Apply task changes atomically against the section the organizer saw."""
+    with _lock:
+        cfg = _load_unlocked(device_id)
+        current = cfg.get("memory_md", "")
+        section, manual = split_markdown(current)
+        if section != expected_section:
+            return False
+        updated = update_tasks(section, manual, changes, allow_completion=allow_completion)
+        if updated == section:
+            return False
+        cfg["memory_md"] = updated + manual
+        _bump(cfg, "memory")
+        _save_unlocked(cfg, device_id)
+        return True
 
 
 def parse_user_md(md: str) -> dict:
@@ -786,8 +821,14 @@ def apply_device_report(
         changed = False
 
         if memory_md and memory_md.strip():
-            if cfg.get("memory_md") != memory_md:
-                cfg["memory_md"] = memory_md
+            section, current_manual = split_markdown(cfg.get("memory_md", ""))
+            reported_section, manual = split_markdown(memory_md)
+            # The device can report manual edits, but its task snapshot may be stale.
+            merged_memory = section + manual
+            if reported_section != section and not manual.strip():
+                merged_memory = section + current_manual
+            if cfg.get("memory_md") != merged_memory:
+                cfg["memory_md"] = merged_memory
                 _bump(cfg, "memory")
                 changed = True
 

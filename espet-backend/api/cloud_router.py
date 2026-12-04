@@ -876,14 +876,27 @@ def _has_tool_calls(resp_text: str) -> bool:
         return False
 
 
+def _final_reply_text(resp_text: str) -> str:
+    """Read only a completed conversational reply, never a tool intermediate."""
+    try:
+        message = json.loads(resp_text)["choices"][0]["message"]
+        content = message.get("content")
+        if not message.get("tool_calls") and isinstance(content, str):
+            return content.strip()
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        pass
+    return ""
+
+
 def _is_cron_execution_turn(body: dict) -> bool:
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         return False
-    last_msg = messages[-1]
-    if not isinstance(last_msg, dict) or last_msg.get("role") != "user":
-        return False
-    content = str(last_msg.get("content") or "")
+    last_user = next(
+        (msg for msg in reversed(messages) if isinstance(msg, dict) and msg.get("role") == "user"),
+        {},
+    )
+    content = str(last_user.get("content") or "")
     low = content.lower()
     return (
         low.startswith("[via scheduled_cron]")
@@ -971,6 +984,19 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 expand_tool_documentation(messages, device_id)
                 _ensure_manage_schedules_tool(body)
                 _add_connected_mcp_capabilities(body, user_query)
+                if user_query and body.get("tools"):
+                    guidance = (
+                        "## Automatic Memory\n"
+                        "Ordinary progress reports and generic requests to remember something are classified "
+                        "and saved by the background memory organizer after your final reply. "
+                        "For those turns, respond normally without calling memory-write tools or claiming that "
+                        "storage has completed. Use explicit memory-write tools when the user specifies a "
+                        "storage location or asks to edit or delete a stored entry. Search and list on request."
+                    )
+                    if isinstance(messages[0], dict) and messages[0].get("role") == "system":
+                        messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{guidance}"
+                    else:
+                        messages.insert(0, {"role": "system", "content": guidance})
             if user_query:
                 try:
                     rag_res, recent_actions = await asyncio.to_thread(
@@ -1080,18 +1106,22 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
         await _reply(resp.status_code == 200, resp.status_code, resp.text)
-        if resp.status_code == 200 and not compact:
-            asyncio.create_task(_capture_episodic_action(device_id, resp.text))
-            if user_query:
-                async def _safe_extract():
-                    try:
-                        await memory_organizer.extract_from_turn(device_id, user_query, resp.text)
-                    except Exception as ex:
-                        logger.warning("MemoryOrganizer extraction task failed for %s: %r", device_id, ex)
-                asyncio.create_task(_safe_extract())
+        if resp.status_code == 200:
+            if not compact:
+                asyncio.create_task(_capture_episodic_action(device_id, resp.text))
+            reply_text = _final_reply_text(resp.text)
+            if user_query and reply_text and not _is_cron_execution_turn(body):
+                asyncio.create_task(_extract_conversation_memory(device_id, user_query, reply_text))
     except Exception as e:
         logger.warning("LLM relay to %s failed: %r", url, e)
         await _reply(False, 0, json.dumps({"error": f"{type(e).__name__}: {e}"}))
+
+
+async def _extract_conversation_memory(device_id: str, user_text: str, reply_text: str) -> None:
+    try:
+        await memory_organizer.extract_from_turn(device_id, user_text, reply_text)
+    except Exception as exc:
+        logger.warning("MemoryOrganizer extraction task failed for %s: %r", device_id, exc)
 
 
 HIGH_SALIENCE_ACTIONS = {

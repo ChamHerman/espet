@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException
 
@@ -123,6 +124,16 @@ class TestMemorySystem(unittest.TestCase):
         memories = self.rag.list_memories(device_id)
         self.assertEqual(len(memories), 1)
         self.assertEqual(memories[0]["content"], "User prefers black tea over coffee")
+
+    def test_upsert_reports_failure_when_matching_record_disappears(self):
+        with (
+            patch.object(self.rag, "search", return_value={"results": [
+                {"id": 1, "content": "Old fact"},
+            ]}),
+            patch.object(self.rag, "update_memory", return_value=False),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "disappeared"):
+                self.rag.upsert_memory_with_conflict_resolution("test-device", "Updated fact")
 
     def test_distill_working_memory(self):
         """Verify distill_working_memory builds bounded Markdown for on-device SPIFFS MEMORY.md."""
