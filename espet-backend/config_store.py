@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from services.cron_expr import next_cron_epoch, validate_cron_expr
+
 logger_name = "espet-backend.config_store"
 
 _DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -37,13 +39,15 @@ _CONFIG_FILE = _DATA_DIR / "config.json"
 
 _lock = threading.Lock()
 
-# Field limits mirror the device's cron_job_t in main/cron/cron_service.h
-JOB_MAX_NAME = 31          # char name[32]
-JOB_MAX_MESSAGE = 255      # char message[256]
-JOB_MAX_CHAT_ID = 95       # char chat_id[96]
-JOB_MAX_COUNT = 16         # MIMI_CRON_MAX_JOBS
+# Backend-authoritative schedule bounds (no longer constrained by ESP32 SPIFFS cron.json)
+JOB_MAX_NAME = 80
+JOB_MAX_MESSAGE = 1000
+JOB_MAX_CRON_EXPR = 64
+JOB_MAX_COUNT = 500
 
 _VALID_CHANNELS = {"system", "telegram"}
+_VALID_KINDS = {"every", "at", "cron"}
+_VALID_MODES = {"direct", "agent"}
 
 # Skill limits mirror the device's SPIFFS constraints:
 #   - 16 skills (same budget as cron jobs)
@@ -249,6 +253,25 @@ def _default_config() -> dict:
     }
 
 
+def _normalize_job(job: dict) -> dict:
+    if job.get("execution_mode") not in _VALID_MODES:
+        job["execution_mode"] = "agent"
+    if job.get("kind") == "cron" and isinstance(job.get("cron_expr"), str):
+        job["cron_expr"] = job["cron_expr"].strip()[:JOB_MAX_CRON_EXPR]
+    return job
+
+
+def list_device_ids() -> list[str]:
+    """Return all configured device IDs that have per-device config files."""
+    if not _DATA_DIR.exists():
+        return []
+    return sorted(
+        p.stem[len("config_"):]
+        for p in _DATA_DIR.glob("config_*.json")
+        if p.is_file() and p.stem.startswith("config_")
+    )
+
+
 def _device_config_path(device_id: str | None) -> Path:
     if not device_id or not str(device_id).strip():
         return _CONFIG_FILE
@@ -269,6 +292,7 @@ def _load_unlocked(device_id: str | None = None) -> dict:
                 cfg.setdefault(key, value)
             cfg["versions"] = {**base["versions"], **cfg.get("versions", {})}
             cfg["device"] = {**base["device"], **cfg.get("device", {})}
+            cfg["jobs"] = [_normalize_job(j) for j in cfg.get("jobs", []) if isinstance(j, dict)]
             return cfg
         except (json.JSONDecodeError, OSError) as e:
             # Corrupt file: back it up and start fresh rather than crash
@@ -464,11 +488,16 @@ def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | No
     if error:
         return get_config(device_id), error
 
+    mode = payload.get("execution_mode")
+    if mode not in _VALID_MODES:
+        mode = "agent"
+
     job = {
-        "id": secrets.token_hex(4),  # 8 hex chars, same shape the device uses
+        "id": secrets.token_hex(4),
         "name": payload["name"].strip()[:JOB_MAX_NAME],
         "enabled": bool(payload.get("enabled", True)),
         "kind": payload["kind"],
+        "execution_mode": mode,
         "message": payload["message"].strip()[:JOB_MAX_MESSAGE],
         "channel": payload.get("channel", "system"),
         "chat_id": payload.get("chat_id", "cron"),
@@ -479,15 +508,19 @@ def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | No
     with _lock:
         cfg = _load_unlocked(device_id)
         now_epoch = int(time.time())
+        dev_tz = cfg["device"]["timezone"]
         job["last_run"] = 0
         if job["kind"] == "every":
             job["interval_s"] = int(payload["interval_s"])
             job["next_run"] = now_epoch + job["interval_s"]
+        elif job["kind"] == "cron":
+            job["cron_expr"] = str(payload["cron_expr"]).strip()[:JOB_MAX_CRON_EXPR]
+            job["next_run"] = next_cron_epoch(job["cron_expr"], dev_tz, now_epoch)
         else:
             if payload.get("at_epoch"):
                 job["at_epoch"] = int(payload["at_epoch"])
             else:
-                job["at_epoch"] = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
+                job["at_epoch"] = local_to_epoch(payload["at_local"], dev_tz)
             job["next_run"] = job["at_epoch"]
 
         if len(cfg["jobs"]) >= JOB_MAX_COUNT:
@@ -524,19 +557,36 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
             job["enabled"] = bool(payload["enabled"])
         if "delete_after_run" in payload:
             job["delete_after_run"] = bool(payload["delete_after_run"])
+        if payload.get("execution_mode") in _VALID_MODES:
+            job["execution_mode"] = payload["execution_mode"]
         if "kind" in payload and payload["kind"] and payload["kind"] != job.get("kind"):
             job["kind"] = payload["kind"]
             timing_changed = True
             if job["kind"] == "every":
                 job.pop("at_epoch", None)
+                job.pop("at_local", None)
+                job.pop("cron_expr", None)
+            elif job["kind"] == "cron":
+                job.pop("at_epoch", None)
+                job.pop("at_local", None)
+                job.pop("interval_s", None)
             else:
                 job.pop("interval_s", None)
+                job.pop("cron_expr", None)
         if job["kind"] == "every" and payload.get("interval_s"):
             new_iv = int(payload["interval_s"])
             if new_iv != job.get("interval_s"):
                 timing_changed = True
             job["interval_s"] = new_iv
             job.pop("at_epoch", None)
+            job.pop("cron_expr", None)
+        if job["kind"] == "cron" and payload.get("cron_expr"):
+            new_expr = str(payload["cron_expr"]).strip()[:JOB_MAX_CRON_EXPR]
+            if new_expr != job.get("cron_expr"):
+                timing_changed = True
+            job["cron_expr"] = new_expr
+            job.pop("at_epoch", None)
+            job.pop("interval_s", None)
         if job["kind"] == "at":
             if payload.get("at_epoch"):
                 new_at = int(payload["at_epoch"])
@@ -544,21 +594,26 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
                     timing_changed = True
                 job["at_epoch"] = new_at
                 job.pop("interval_s", None)
+                job.pop("cron_expr", None)
             elif payload.get("at_local"):
                 new_at = local_to_epoch(payload["at_local"], cfg["device"]["timezone"])
                 if new_at != job.get("at_epoch"):
                     timing_changed = True
                 job["at_epoch"] = new_at
                 job.pop("interval_s", None)
+                job.pop("cron_expr", None)
 
         if not job.get("enabled", True):
             job["next_run"] = 0
         elif timing_changed or not was_enabled or not job.get("next_run"):
-            job["next_run"] = (
-                int(time.time()) + int(job.get("interval_s") or 60)
-                if job["kind"] == "every"
-                else int(job.get("at_epoch") or 0)
-            )
+            dev_tz = cfg["device"]["timezone"]
+            now_epoch = int(time.time())
+            if job["kind"] == "every":
+                job["next_run"] = now_epoch + int(job.get("interval_s") or 60)
+            elif job["kind"] == "cron":
+                job["next_run"] = next_cron_epoch(job["cron_expr"], dev_tz, now_epoch)
+            else:
+                job["next_run"] = int(job.get("at_epoch") or 0)
             if timing_changed or not was_enabled:
                 job["last_run"] = 0
 
@@ -576,7 +631,13 @@ def delete_job(job_id: str, device_id: str | None = None) -> dict:
         return cfg
 
 
-def pop_due_jobs(device_id: str | None, now_epoch: int | None = None) -> tuple[list[dict], bool]:
+def pop_due_jobs(
+    device_id: str | None,
+    now_epoch: int | None = None,
+    *,
+    online: bool = True,
+    hardware_bound_fn=None,
+) -> tuple[list[dict], bool]:
     """
     Evaluate scheduled jobs for a device against server time (`now_epoch`),
     returning `(due_jobs, changed)`. Updates `last_run`, `next_run`, and disables
@@ -588,13 +649,22 @@ def pop_due_jobs(device_id: str | None, now_epoch: int | None = None) -> tuple[l
 
     with _lock:
         cfg = _load_unlocked(device_id)
+        dev_tz = cfg["device"]["timezone"]
         remaining: list[dict] = []
         for job in cfg.get("jobs", []):
+            _normalize_job(job)
             if not job.get("enabled", True):
                 remaining.append(job)
                 continue
 
             kind = job.get("kind", "every")
+            mode = job.get("execution_mode", "agent")
+            channel = job.get("channel", "system")
+            can_run_offline = (channel == "telegram") and (
+                mode == "direct"
+                or (hardware_bound_fn is None or not hardware_bound_fn(job.get("message", "")))
+            )
+
             if kind == "at":
                 at_epoch = int(job.get("at_epoch") or 0)
                 if at_epoch <= 0 or now < at_epoch:
@@ -608,6 +678,9 @@ def pop_due_jobs(device_id: str | None, now_epoch: int | None = None) -> tuple[l
                     job["next_run"] = 0
                     remaining.append(job)
                     continue
+                if not online and not can_run_offline:
+                    remaining.append(job)
+                    continue
 
                 due.append(dict(job))
                 job["last_run"] = now
@@ -616,6 +689,31 @@ def pop_due_jobs(device_id: str | None, now_epoch: int | None = None) -> tuple[l
                     continue
                 job["enabled"] = False
                 job["next_run"] = 0
+                remaining.append(job)
+            elif kind == "cron":
+                cron_expr = str(job.get("cron_expr") or "").strip()
+                if not cron_expr:
+                    remaining.append(job)
+                    continue
+                next_run = int(job.get("next_run") or 0)
+                if next_run <= 0:
+                    job["next_run"] = next_cron_epoch(cron_expr, dev_tz, now)
+                    changed = True
+                    remaining.append(job)
+                    continue
+                if now < next_run:
+                    remaining.append(job)
+                    continue
+                if not online and not can_run_offline:
+                    job["next_run"] = next_cron_epoch(cron_expr, dev_tz, now)
+                    changed = True
+                    remaining.append(job)
+                    continue
+
+                due.append(dict(job))
+                job["last_run"] = now
+                job["next_run"] = next_cron_epoch(cron_expr, dev_tz, now)
+                changed = True
                 remaining.append(job)
             else:
                 interval_s = max(60, int(job.get("interval_s") or 60))
@@ -634,6 +732,11 @@ def pop_due_jobs(device_id: str | None, now_epoch: int | None = None) -> tuple[l
                     changed = True
 
                 if now < next_run:
+                    remaining.append(job)
+                    continue
+                if not online and not can_run_offline:
+                    job["next_run"] = now + interval_s
+                    changed = True
                     remaining.append(job)
                     continue
 
@@ -892,8 +995,12 @@ def skills_sync_bundle(cfg: dict) -> dict:
 def _validate_job_payload(payload: dict, require_all: bool = True) -> str | None:
     kind = payload.get("kind")
     if require_all or kind:
-        if kind not in ("every", "at"):
-            return "kind must be 'every' or 'at'"
+        if kind not in _VALID_KINDS:
+            return "kind must be 'every', 'at', or 'cron'"
+
+    if "execution_mode" in payload and payload["execution_mode"] is not None:
+        if payload["execution_mode"] not in _VALID_MODES:
+            return "execution_mode must be 'direct' or 'agent'"
 
     if require_all or payload.get("name"):
         if not (payload.get("name") or "").strip():
@@ -915,6 +1022,13 @@ def _validate_job_payload(payload: dict, require_all: bool = True) -> str | None
             return "interval_s is required for recurring jobs"
         if _job_out_of_range(int(interval), 60, 30 * 86400):
             return "interval_s must be between 60s and 30 days"
+    elif kind == "cron":
+        cron_expr = str(payload.get("cron_expr") or "").strip()
+        if not cron_expr:
+            return "cron_expr is required for calendar cron jobs"
+        err = validate_cron_expr(cron_expr)
+        if err:
+            return f"Invalid cron_expr: {err}"
     elif kind == "at":
         has_epoch = payload.get("at_epoch") is not None and int(payload.get("at_epoch") or 0) > 0
         at_local = payload.get("at_local")
@@ -932,11 +1046,16 @@ def _validate_job_payload(payload: dict, require_all: bool = True) -> str | None
     return None
 
 
-def local_to_epoch(at_local: str, timezone_iana: str) -> int:
+def local_to_epoch(
+    at_local: str,
+    timezone_iana: str,
+    *,
+    assume_local_if_z: bool = False,
+) -> int:
     """Convert a local ISO datetime (or tz-aware ISO string) to unix epoch."""
     raw = str(at_local).strip()
     if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
+        raw = raw[:-1] if assume_local_if_z else (raw[:-1] + "+00:00")
     dt = datetime.fromisoformat(raw)
     if dt.tzinfo is None:
         tz = ZoneInfo(timezone_iana)
@@ -993,7 +1112,7 @@ def device_bundle(cfg: dict) -> dict:
             "tts_voice": dev.get("tts_voice", ""),
             "sync_interval_s": dev["sync_interval_s"],
         },
-        "jobs": [device_job_shape(j) for j in cfg["jobs"]],
+        "jobs": [],
     }
 
 

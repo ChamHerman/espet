@@ -161,6 +161,9 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("toISOString()", src)
         self.assertIn('format("YYYY-MM-DDTHH:mm:ss")', src)
         self.assertIn("payload.at_epoch = Math.floor(v.at_local!.valueOf() / 1000);", src)
+        self.assertIn("const JOB_MAX = 500;", src)
+        self.assertIn('name="execution_mode"', src)
+        self.assertIn('value="daily_weekly"', src)
 
     async def test_llm_relay_enforces_schedule_tool_call_against_hallucination(self):
         fake_resp = SimpleNamespace(
@@ -395,6 +398,300 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frames[0]["chat_id"], "99887766")
         self.assertEqual(frames[0]["message"], "Check calendar")
         self.assertEqual(frames[1], {"type": "sync_now", "device_id": "ESP-WSCRON"})
+
+    def test_cron_expr_next_epoch_kl_and_description(self):
+        from services.cron_expr import describe_cron_expr, next_cron_epoch, validate_cron_expr
+
+        self.assertIsNone(validate_cron_expr("0 8 * * 1-5"))
+        self.assertIsNotNone(validate_cron_expr("99 * * * *"))
+        self.assertIsNotNone(validate_cron_expr("* * *"))
+
+        tz = ZoneInfo("Asia/Kuala_Lumpur")
+        # Friday 2026-12-04 23:55 MYT -> next weekday 08:00 is Monday 2026-12-07 08:00 MYT
+        fri_late = int(datetime(2026, 12, 4, 23, 55, 0, tzinfo=tz).timestamp())
+        expected_mon = int(datetime(2026, 12, 7, 8, 0, 0, tzinfo=tz).timestamp())
+        self.assertEqual(next_cron_epoch("0 8 * * 1-5", "Asia/Kuala_Lumpur", fri_late), expected_mon)
+        self.assertIn("08:00", describe_cron_expr("0 8 * * 1-5"))
+
+    def test_store_supports_over_16_jobs_cron_kind_and_execution_mode(self):
+        # 20 jobs (> 16 hardware cap) must succeed
+        for idx in range(20):
+            cfg, err = store.add_job(
+                {
+                    "name": f"Reminder {idx} with longer descriptive title beyond 31 chars",
+                    "kind": "cron",
+                    "cron_expr": "30 8 * * *",
+                    "execution_mode": "direct" if idx % 2 == 0 else "agent",
+                    "message": f"Longer prompt message #{idx} " + ("x" * 300),
+                    "channel": "system",
+                    "chat_id": "cron",
+                },
+                device_id="ESP-UNLIM",
+            )
+            self.assertIsNone(err)
+        self.assertEqual(len(cfg["jobs"]), 20)
+        self.assertEqual(cfg["jobs"][0]["execution_mode"], "direct")
+        self.assertEqual(cfg["jobs"][1]["execution_mode"], "agent")
+        self.assertGreater(len(cfg["jobs"][0]["name"]), 31)
+        self.assertGreater(len(cfg["jobs"][0]["message"]), 255)
+
+        # Device sync bundle no longer ships backend jobs to ESP32 flash
+        bundle = store.device_bundle(cfg)
+        self.assertEqual(bundle["jobs"], [])
+
+        # assume_local_if_z prevents +8h shift on AI-emitted Z strings
+        tz = ZoneInfo("Asia/Kuala_Lumpur")
+        expected = int(datetime(2026, 12, 4, 21, 30, 0, tzinfo=tz).timestamp())
+        self.assertEqual(
+            store.local_to_epoch("2026-12-04T21:30:00Z", "Asia/Kuala_Lumpur", assume_local_if_z=True),
+            expected,
+        )
+
+    def test_store_offline_pop_due_jobs_behavior(self):
+        tz = ZoneInfo("Asia/Kuala_Lumpur")
+        now0 = int(datetime(2026, 12, 4, 8, 0, 0, tzinfo=tz).timestamp())
+        with patch("config_store.time.time", return_value=now0 - 120):
+            store.add_job(
+                {
+                    "name": "TG Direct",
+                    "kind": "at",
+                    "at_epoch": now0,
+                    "execution_mode": "direct",
+                    "message": "Take meds",
+                    "channel": "telegram",
+                    "chat_id": "111222",
+                },
+                device_id="ESP-OFFLINE",
+            )
+            store.add_job(
+                {
+                    "name": "Sys Direct",
+                    "kind": "at",
+                    "at_epoch": now0,
+                    "execution_mode": "direct",
+                    "message": "Stretch",
+                    "channel": "system",
+                    "chat_id": "cron",
+                },
+                device_id="ESP-OFFLINE",
+            )
+            store.add_job(
+                {
+                    "name": "Sys Every",
+                    "kind": "every",
+                    "interval_s": 60,
+                    "execution_mode": "agent",
+                    "message": "Check sensor",
+                    "channel": "system",
+                    "chat_id": "cron",
+                },
+                device_id="ESP-OFFLINE",
+            )
+
+        # Offline at now0: TG direct fires immediately; Sys Direct stays queued (within 900s grace);
+        # Sys Every advances next_run cleanly past now0 without firing offline.
+        due, changed = store.pop_due_jobs("ESP-OFFLINE", now_epoch=now0, online=False)
+        self.assertTrue(changed)
+        self.assertEqual([j["name"] for j in due], ["TG Direct"])
+
+        # Reconnect 60s later -> Sys Direct fires within grace window!
+        due2, _ = store.pop_due_jobs("ESP-OFFLINE", now_epoch=now0 + 60, online=True)
+        self.assertIn("Sys Direct", [j["name"] for j in due2])
+
+    async def test_manage_schedules_cron_daily_auto_mode_and_kl_at(self):
+        tz = ZoneInfo("Asia/Kuala_Lumpur")
+        now0 = int(datetime(2026, 12, 4, 14, 0, 0, tzinfo=tz).timestamp())
+        with (
+            patch("api.custom_tools.time.time", return_value=now0),
+            patch("api.custom_tools.notify_device_sync", AsyncMock()),
+        ):
+            res_agent = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Morning email check",
+                "schedule_type": "cron",
+                "daily_at": "08:00",
+                "days_of_week": "1-5",
+                "message": "Check how many unread emails I have",
+                "device_id": "ESP-TOOL1",
+            })
+            self.assertEqual(res_agent["status"], "success")
+            self.assertEqual(res_agent["job"]["kind"], "cron")
+            self.assertEqual(res_agent["job"]["cron_expr"], "0 8 * * 1-5")
+            self.assertEqual(res_agent["job"]["execution_mode"], "agent")
+            self.assertIn("AI Agent Task", res_agent["message"])
+
+            res_direct = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Hydrate",
+                "schedule_type": "cron",
+                "cron_expr": "0 15 * * *",
+                "message": "Time to drink water",
+                "device_id": "ESP-TOOL1",
+            })
+            self.assertEqual(res_direct["status"], "success")
+            self.assertEqual(res_direct["job"]["execution_mode"], "direct")
+            self.assertIn("Direct Reminder", res_direct["message"])
+
+            res_z = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Night alarm",
+                "schedule_type": "at",
+                "at_local": "2026-12-04T21:30:00Z",
+                "message": "Sleep",
+                "device_id": "ESP-TOOL1",
+            })
+            self.assertEqual(res_z["status"], "success")
+            expected_epoch = int(datetime(2026, 12, 4, 21, 30, 0, tzinfo=tz).timestamp())
+            self.assertEqual(res_z["job"]["at_epoch"], expected_epoch)
+
+    async def test_llm_relay_injects_kl_clock_and_escalates_compact_voice(self):
+        fake_text_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "Sure, I set a reminder for 5 minutes."},
+                }]
+            }),
+        )
+        escalate_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_esc",
+                            "type": "function",
+                            "function": {
+                                "name": "request_full_context",
+                                "arguments": '{"reason": "schedule reminder"}',
+                            },
+                        }],
+                    },
+                }]
+            }),
+        )
+
+        sent_payloads = []
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, json=None, headers=None):
+                sent_payloads.append(json)
+                return fake_text_resp if len(sent_payloads) == 1 else escalate_resp
+
+        ws = AsyncMock()
+        req_body = {
+            "messages": [
+                {"role": "system", "content": "You are ESPET voice."},
+                {"role": "user", "content": "remind me to drink water in 5 minutes"},
+            ],
+            "tools": [
+                {"type": "function", "function": {"name": "request_full_context", "parameters": {"type": "object"}}},
+            ],
+        }
+        with (
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value={
+                "api_key": "k",
+                "base_url": "https://example.com/v1",
+                "model": "test-model",
+            }),
+            patch.object(cloud_router.httpx, "AsyncClient", _FakeAsyncClient),
+        ):
+            await cloud_router._llm_relay(ws, 7, json.dumps(req_body), device_id="ESP-VOICE", compact=True)
+
+        self.assertEqual(len(sent_payloads), 2)
+        self.assertIn("Asia/Kuala_Lumpur", sent_payloads[0]["messages"][0]["content"])
+        self.assertEqual(
+            sent_payloads[1]["tool_choice"],
+            {"type": "function", "function": {"name": "request_full_context"}},
+        )
+        pushed = json.loads(ws.send_text.await_args.args[0])
+        self.assertIn("request_full_context", pushed["body"])
+
+    async def test_run_cron_scheduler_tick_direct_vs_agent_and_offline_tg(self):
+        now0 = 1796400000
+        store.add_job(
+            {
+                "name": "Water break",
+                "kind": "at",
+                "at_epoch": now0,
+                "execution_mode": "direct",
+                "message": "Drink water now",
+                "channel": "system",
+                "chat_id": "cron",
+            },
+            device_id="ESP-ONLINE",
+        )
+        store.add_job(
+            {
+                "name": "Offline TG Reminder",
+                "kind": "at",
+                "at_epoch": now0,
+                "execution_mode": "direct",
+                "message": "Take vitamins",
+                "channel": "telegram",
+                "chat_id": "555666",
+            },
+            device_id="ESP-OFFTG",
+        )
+        store.add_job(
+            {
+                "name": "Offline TG Agent",
+                "kind": "at",
+                "at_epoch": now0,
+                "execution_mode": "agent",
+                "message": "Summarize my unread emails",
+                "channel": "telegram",
+                "chat_id": "555666",
+            },
+            device_id="ESP-OFFTG",
+        )
+
+        ws = AsyncMock()
+        mock_gw = AsyncMock()
+        orig_conns = dict(cloud_router.registry.connections)
+        try:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections["ESP-ONLINE"] = ws
+            with (
+                patch.object(cloud_router, "get_gateway", return_value=mock_gw),
+                patch.object(cloud_router, "broadcast_config_updated", AsyncMock()),
+                patch.object(
+                    cloud_router,
+                    "_run_backend_agent_cron_fallback",
+                    AsyncMock(return_value="You have 3 unread emails."),
+                ) as fallback_mock,
+            ):
+                fired = await cloud_router.run_cron_scheduler_tick(now_epoch=now0)
+        finally:
+            with cloud_router.registry._lock:
+                cloud_router.registry.connections.clear()
+                cloud_router.registry.connections.update(orig_conns)
+
+        self.assertEqual(fired, 3)
+        online_frames = [json.loads(c.args[0]) for c in ws.send_text.await_args_list]
+        self.assertEqual(online_frames[0]["type"], "tts_say")
+        self.assertEqual(online_frames[0]["text"], "Drink water now")
+        self.assertIn("session_note", online_frames[0])
+        self.assertEqual(online_frames[1]["type"], "sync_now")
+
+        tg_calls = [(c.args[0], c.args[1]) for c in mock_gw.send_text.await_args_list]
+        self.assertIn(("555666", "⏰ Reminder: Take vitamins"), tg_calls)
+        self.assertIn(("555666", "You have 3 unread emails."), tg_calls)
+        fallback_mock.assert_awaited_once()
 
 
 if __name__ == "__main__":

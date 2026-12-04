@@ -884,10 +884,33 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         if cfg["model"]:
             body["model"] = cfg["model"]   # server-side model override
 
-        # --- RAG & Repair Action Context Injection ---
         messages = body.get("messages")
-        if not compact and isinstance(messages, list) and messages:
+        if isinstance(messages, list) and messages:
             user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
+            should_inject_clock = (
+                isinstance(messages[0], dict)
+                and messages[0].get("role") == "system"
+                and (not compact or _is_initial_schedule_turn(body, user_query))
+            )
+            if should_inject_clock:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+
+                dev_tz = store.get_config(device_id).get("device", {}).get("timezone", "Asia/Kuala_Lumpur")
+                try:
+                    now_dt = datetime.now(ZoneInfo(dev_tz))
+                except Exception:
+                    now_dt = datetime.now(ZoneInfo("Asia/Kuala_Lumpur"))
+                    dev_tz = "Asia/Kuala_Lumpur"
+                clock_banner = (
+                    "## Authoritative Device Clock\n"
+                    f"Current local time: {now_dt.strftime('%Y-%m-%d %H:%M:%S %Z (%A)')} | "
+                    f"Timezone: {dev_tz} | Unix epoch: {int(now_dt.timestamp())}"
+                )
+                messages[0]["content"] = f"{messages[0].get('content', '')}\n\n{clock_banner}".strip()
+
+        # --- RAG & Repair Action Context Injection ---
+        if not compact and isinstance(messages, list) and messages:
             expand_tool_documentation(messages, device_id)
             _ensure_manage_schedules_tool(body)
             _add_connected_mcp_capabilities(body, user_query)
@@ -948,38 +971,55 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         logger.info("LLM relay: %s model=%s -> HTTP %d (%d bytes)",
                     url, used_model, resp.status_code, len(resp.text))
         if (
-            not compact
-            and resp.status_code == 200
+            resp.status_code == 200
             and isinstance(body, dict)
             and _is_initial_schedule_turn(body, user_query)
             and not _has_tool_calls(resp.text)
             and isinstance(body.get("tools"), list)
             and body["tools"]
         ):
-            logger.warning("LLM relay: schedule intent produced text without tool call — retrying with tool enforcement")
-            retry_body = json.loads(json.dumps(body))
-            retry_body["tool_choice"] = "required"
-            msgs = retry_body.get("messages") or []
-            nudge = (
-                "SYSTEM ENFORCEMENT: The user requested a schedule/cron/reminder action. "
-                "You MUST call `manage_schedules` now (use `in_seconds` for relative delays like 'in 1 minute', "
-                "`interval_s` >= 60 for recurring intervals, or `get_current_time` if needed). "
-                "Never reply claiming a reminder/job was scheduled without invoking the tool first."
-            )
-            if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
-                msgs[0]["content"] = f"{msgs[0].get('content', '')}\n\n{nudge}".strip()
-            else:
-                msgs.insert(0, {"role": "system", "content": nudge})
-                retry_body["messages"] = msgs
-            async with httpx.AsyncClient(timeout=90) as retry_client:
-                retry_resp = await retry_client.post(
-                    url, json=retry_body,
-                    headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"},
+            if compact:
+                has_escalate = any(
+                    isinstance(t, dict)
+                    and ((t.get("function") or t).get("name") == "request_full_context")
+                    for t in body["tools"]
                 )
-            if retry_resp.status_code == 200 and _has_tool_calls(retry_resp.text):
-                resp = retry_resp
+                if has_escalate:
+                    logger.warning("LLM relay (compact): schedule intent without escalation — forcing request_full_context")
+                    retry_body = json.loads(json.dumps(body))
+                    retry_body["tool_choice"] = {"type": "function", "function": {"name": "request_full_context"}}
+                    async with httpx.AsyncClient(timeout=90) as retry_client:
+                        retry_resp = await retry_client.post(
+                            url, json=retry_body,
+                            headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"},
+                        )
+                    if retry_resp.status_code == 200 and _has_tool_calls(retry_resp.text):
+                        resp = retry_resp
             else:
-                logger.warning("LLM relay: enforced schedule retry status=%d", retry_resp.status_code)
+                logger.warning("LLM relay: schedule intent produced text without tool call — retrying with tool enforcement")
+                retry_body = json.loads(json.dumps(body))
+                retry_body["tool_choice"] = "required"
+                msgs = retry_body.get("messages") or []
+                nudge = (
+                    "SYSTEM ENFORCEMENT: The user requested a schedule/cron/reminder action. "
+                    "You MUST call `manage_schedules` now (use `in_seconds` for relative delays like 'in 1 minute', "
+                    "`interval_s` >= 60 for recurring intervals, `cron_expr`/`daily_at` for daily/weekly routines, or `at_local` in device local time). "
+                    "Never reply claiming a reminder/job was scheduled without invoking the tool first."
+                )
+                if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
+                    msgs[0]["content"] = f"{msgs[0].get('content', '')}\n\n{nudge}".strip()
+                else:
+                    msgs.insert(0, {"role": "system", "content": nudge})
+                    retry_body["messages"] = msgs
+                async with httpx.AsyncClient(timeout=90) as retry_client:
+                    retry_resp = await retry_client.post(
+                        url, json=retry_body,
+                        headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"},
+                    )
+                if retry_resp.status_code == 200 and _has_tool_calls(retry_resp.text):
+                    resp = retry_resp
+                else:
+                    logger.warning("LLM relay: enforced schedule retry status=%d", retry_resp.status_code)
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
         await _reply(resp.status_code == 200, resp.status_code, resp.text)
@@ -1440,17 +1480,130 @@ async def trigger_tts_say(
 
 _cron_scheduler_task: asyncio.Task | None = None
 
+_HARDWARE_BOUND_RE = re.compile(
+    r"(?:\bled\b|\bgpio\b|\bcamera\b|\bphoto\b|\bsnapshot\b|\bbutton\b|\boled\b|\bspeaker\b|"
+    r"\bspiffs\b|\brestart_device\b|开灯|关灯|拍照|屏幕|硬件)",
+    re.IGNORECASE,
+)
+
+
+def _is_hardware_bound_message(text: str) -> bool:
+    return bool(_HARDWARE_BOUND_RE.search(text or ""))
+
+
+async def _run_backend_agent_cron_fallback(device_id: str, job: dict, chat_id: str) -> str:
+    """Execute a non-hardware `agent` cron task on the backend when ESP32 is offline."""
+    cfg = gateway_settings.llm_config()
+    if not cfg.get("api_key") or not cfg.get("base_url"):
+        return f"⏰ {job.get('message', '')}"
+
+    from api.custom_tools import CUSTOM_TOOLS
+    from mcp.agent_tools import AGENT_TOOLS, find_tools, get_tool, read_result, use_tool
+
+    tools_list = [
+        {
+            "type": "function",
+            "function": {
+                "name": tname,
+                "description": tmeta["description"],
+                "parameters": tmeta.get("input_schema") or {"type": "object", "properties": {}},
+            },
+        }
+        for tname, tmeta in CUSTOM_TOOLS.items()
+    ]
+    body: dict[str, Any] = {
+        "model": cfg.get("model") or "gpt-4o-mini",
+        "stream": False,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are ESPET executing a scheduled Telegram task while the physical ESP32 hardware is offline. "
+                    "Use connected backend/MCP tools to answer concisely for Telegram."
+                ),
+            },
+            {"role": "user", "content": str(job.get("message") or "")},
+        ],
+        "tools": tools_list,
+    }
+    _add_connected_mcp_capabilities(body, str(job.get("message") or ""))
+
+    url = cfg["base_url"].rstrip("/") + "/chat/completions"
+    headers = {"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"}
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            for _ in range(4):
+                resp = await client.post(url, json=body, headers=headers)
+                if resp.status_code != 200:
+                    break
+                data = resp.json()
+                choice = (data.get("choices") or [{}])[0]
+                msg = choice.get("message") or {}
+                tcs = msg.get("tool_calls") or []
+                if not tcs:
+                    return str(msg.get("content") or f"⏰ {job.get('message', '')}").strip()
+                body["messages"].append(msg)
+                for tc in tcs:
+                    fn = tc.get("function") or {}
+                    tname = fn.get("name", "")
+                    try:
+                        targs = json.loads(fn.get("arguments") or "{}")
+                    except Exception:
+                        targs = {}
+                    targs.setdefault("device_id", device_id)
+                    try:
+                        if tname in CUSTOM_TOOLS:
+                            tres = await CUSTOM_TOOLS[tname]["executor"](targs)
+                        elif tname in AGENT_TOOLS:
+                            schema, _ = AGENT_TOOLS[tname]
+                            parsed = schema.model_validate(targs)
+                            if tname == "mcp_find_tools":
+                                tres = find_tools(parsed)
+                            elif tname == "mcp_get_tool":
+                                tres = get_tool(parsed, device_id)
+                            elif tname == "mcp_read_result":
+                                tres = await read_result(parsed, device_id)
+                            else:
+                                tres = await use_tool(parsed, device_id)
+                        elif "__" in tname:
+                            from mcp.agent_tools import UseTool
+                            tres = await use_tool(UseTool(tool_id=tname, arguments=targs), device_id)
+                        else:
+                            tres = {"error": f"Tool '{tname}' unavailable offline"}
+                    except Exception as ex:
+                        tres = {"error": str(ex)}
+                    body["messages"].append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", "call"),
+                        "content": json.dumps(tres, ensure_ascii=False, default=str)[:4000],
+                    })
+    except Exception as ex:
+        logger.warning("Backend offline agent cron fallback failed for %s: %r", device_id, ex)
+    return f"⏰ {job.get('message', '')}"
+
 
 async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
-    """Trigger any due jobs for currently connected ESP32 devices over /ws/device."""
+    """Trigger due jobs for all configured devices (backend-authoritative)."""
     now = int(now_epoch if now_epoch is not None else time.time())
     with registry._lock:
-        conns = list(registry.connections.items())
+        conns = dict(registry.connections)
 
+    device_ids = sorted(set(conns.keys()) | set(store.list_device_ids()))
     fired_total = 0
-    for device_id, ws in conns:
-        due_jobs, changed = store.pop_due_jobs(device_id, now)
+    gw = get_gateway()
+
+    for device_id in device_ids:
+        ws = conns.get(device_id)
+        online = ws is not None
+        due_jobs, changed = store.pop_due_jobs(
+            device_id,
+            now,
+            online=online,
+            hardware_bound_fn=_is_hardware_bound_message,
+        )
+        ws_sent_for_device = 0
         for job in due_jobs:
+            mode = job.get("execution_mode", "agent")
             channel = str(job.get("channel") or "system")
             chat_id = str(job.get("chat_id") or "cron")
             if channel == "telegram" and (not chat_id or chat_id in ("cron", "voice", "dashboard")):
@@ -1458,26 +1611,66 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                 if not chat_id:
                     channel = "system"
                     chat_id = "cron"
-            frame = {
-                "type": "cron_fire",
-                "job_id": job.get("id", ""),
-                "name": job.get("name", ""),
-                "message": job.get("message", ""),
-                "channel": channel,
-                "chat_id": chat_id,
-            }
-            try:
-                await ws.send_text(json.dumps(frame))
-                fired_total += 1
-                logger.info(
-                    "Cron job triggered on backend for %s: '%s' (%s) -> %s:%s",
-                    device_id, job.get("name", ""), job.get("id", ""), channel, chat_id,
-                )
-            except Exception as e:
-                logger.warning("Failed pushing cron_fire to %s: %s", device_id, e)
+
+            if mode == "direct":
+                if channel == "telegram":
+                    if gw is not None:
+                        try:
+                            await gw.send_text(chat_id, f"⏰ Reminder: {job.get('message', '')}")
+                            fired_total += 1
+                        except Exception as e:
+                            logger.warning("Direct Telegram cron failed for %s: %s", device_id, e)
+                elif ws is not None:
+                    if ws_sent_for_device > 0:
+                        await asyncio.sleep(0.25)
+                    msg_text = str(job.get("message") or "")
+                    title = str(job.get("name") or "Reminder")[:16]
+                    frame = {
+                        "type": "tts_say",
+                        "text": msg_text,
+                        "display_title": title,
+                        "display_body": msg_text[:16],
+                        "session_note": f"[Scheduled reminder delivered: {msg_text}]",
+                    }
+                    try:
+                        await ws.send_text(json.dumps(frame))
+                        ws_sent_for_device += 1
+                        fired_total += 1
+                    except Exception as e:
+                        logger.warning("Direct tts_say cron failed for %s: %s", device_id, e)
+            else:
+                if ws is not None:
+                    if ws_sent_for_device > 0:
+                        await asyncio.sleep(0.25)
+                    frame = {
+                        "type": "cron_fire",
+                        "job_id": job.get("id", ""),
+                        "name": job.get("name", ""),
+                        "message": job.get("message", ""),
+                        "channel": channel,
+                        "chat_id": chat_id,
+                    }
+                    try:
+                        await ws.send_text(json.dumps(frame))
+                        ws_sent_for_device += 1
+                        fired_total += 1
+                        logger.info(
+                            "Cron job triggered on backend for %s: '%s' (%s) -> %s:%s",
+                            device_id, job.get("name", ""), job.get("id", ""), channel, chat_id,
+                        )
+                    except Exception as e:
+                        logger.warning("Failed pushing cron_fire to %s: %s", device_id, e)
+                elif channel == "telegram" and gw is not None and not _is_hardware_bound_message(job.get("message", "")):
+                    reply_text = await _run_backend_agent_cron_fallback(device_id, job, chat_id)
+                    try:
+                        await gw.send_text(chat_id, reply_text)
+                        fired_total += 1
+                    except Exception as e:
+                        logger.warning("Offline agent Telegram cron failed for %s: %s", device_id, e)
+
         if changed:
             await broadcast_config_updated(device_id)
-            if ws:
+            if ws is not None:
                 try:
                     await ws.send_text(json.dumps({"type": "sync_now", "device_id": device_id}))
                 except Exception:
