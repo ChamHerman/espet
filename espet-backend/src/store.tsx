@@ -94,9 +94,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const loadConfig = useCallback(async (device_id?: string) => {
     const target = device_id || selectedDevRef.current || undefined;
-    const c = await client.config(target);
-    setConfig(c);
-    return c;
+    const [c, jobsRes] = await Promise.all([client.config(target), client.jobs(target)]);
+    const merged: ConfigBundle = { ...c, jobs: jobsRes.jobs || [] };
+    setConfig(merged);
+    return merged;
   }, []);
 
   const checkVersion = useCallback(async () => {
@@ -160,13 +161,81 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     refreshHealth();
     refreshAuth();
     const t = setInterval(refreshHealth, 30000);
-    const v = setInterval(checkVersion, 2500);
+    const v = setInterval(checkVersion, 5000);
     const d = setInterval(refreshDevices, 15000);
     const onFocus = () => {
       checkVersion();
     };
     window.addEventListener("focus", onFocus);
+
+    // App-wide real-time event stream (/api/cloud/ws/chat) so voice/Telegram/scheduler
+    // updates appear immediately across Schedule, Assistant, and Home without waiting for polls.
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let retryMs = 1000;
+
+    const connectRealtime = () => {
+      if (closed) return;
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/api/cloud/ws/chat`);
+      ws.onopen = () => {
+        retryMs = 1000;
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          if (data.type === "config_updated") {
+            const devId = selectedDevRef.current;
+            if (data.device_id && devId && data.device_id !== devId) return;
+            const curr = configRef.current;
+            if (!curr) {
+              loadConfig(devId || undefined).catch(() => {});
+              return;
+            }
+            const incomingVer = (data.versions || {}) as Record<string, number>;
+            const nonJobChanged = Object.entries(incomingVer).some(
+              ([k, val]) =>
+                k !== "jobs" &&
+                typeof val === "number" &&
+                val > (curr.versions[k as keyof typeof curr.versions] ?? 0)
+            );
+            if (Array.isArray(data.jobs)) {
+              setConfig((prev) => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  jobs: data.jobs,
+                  versions: {
+                    ...prev.versions,
+                    ...(typeof incomingVer.jobs === "number" ? { jobs: incomingVer.jobs } : {}),
+                  },
+                };
+              });
+            }
+            if (nonJobChanged || !Array.isArray(data.jobs)) {
+              loadConfig(devId || undefined).catch(() => {});
+            }
+          } else if (data.type === "device_status") {
+            refreshDevices();
+          }
+        } catch {
+          /* ignore malformed WS event */
+        }
+      };
+      ws.onclose = () => {
+        ws = null;
+        if (closed) return;
+        reconnectTimer = window.setTimeout(connectRealtime, retryMs);
+        retryMs = Math.min(retryMs * 2, 10000);
+      };
+    };
+    connectRealtime();
+
     return () => {
+      closed = true;
+      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
       clearInterval(t);
       clearInterval(v);
       clearInterval(d);

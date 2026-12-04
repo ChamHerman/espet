@@ -693,6 +693,35 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("555666", "You have 3 unread emails."), tg_calls)
         fallback_mock.assert_awaited_once()
 
+    async def test_broadcast_config_updated_includes_jobs_and_store_syncs_realtime(self):
+        store.add_job(
+            {
+                "name": "Realtime test",
+                "kind": "every",
+                "interval_s": 120,
+                "execution_mode": "direct",
+                "message": "Ping UI",
+            },
+            device_id="ESP-RT1",
+        )
+        ws = AsyncMock()
+        cloud_router._web_chat_clients.add(ws)
+        try:
+            await cloud_router.broadcast_config_updated("ESP-RT1")
+        finally:
+            cloud_router._web_chat_clients.discard(ws)
+
+        sent = json.loads(ws.send_text.await_args.args[0])
+        self.assertEqual(sent["type"], "config_updated")
+        self.assertEqual(sent["device_id"], "ESP-RT1")
+        self.assertEqual(len(sent["jobs"]), 1)
+        self.assertEqual(sent["jobs"][0]["name"], "Realtime test")
+
+        store_src = (Path(__file__).resolve().parent.parent / "src" / "store.tsx").read_text(encoding="utf-8")
+        self.assertIn("client.jobs(target)", store_src)
+        self.assertIn("/api/cloud/ws/chat", store_src)
+        self.assertIn('data.type === "config_updated"', store_src)
+
 
 if __name__ == "__main__":
     unittest.main()
