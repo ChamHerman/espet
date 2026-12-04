@@ -1,6 +1,6 @@
-/* App-wide store: config / health / auth caches, dirty tracking, version
-   chip, toast + confirm helpers (antd App context). Views read config via
-   useApp() and mutate through helpers that refresh the version chip. */
+/* App-wide store: config / health / auth caches, dirty tracking, toast +
+   confirm helpers (antd App context). Views read config via useApp() and
+   mutate through helpers that refresh the cached bundle. */
 
 import { App as AntdApp } from "antd";
 import {
@@ -8,7 +8,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -27,7 +26,6 @@ interface Store {
   health: Health | null;
   auth: AuthStatus | null;
   dirty: Partial<Record<Section, boolean>>;
-  maxVersion: number | null;
   serverOnline: boolean;
   selectedDeviceId: string;
   devices: DeviceInfo[];
@@ -296,17 +294,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [modal]
   );
 
-  const maxVersion = useMemo(
-    () => (config ? Math.max(...Object.values(config.versions)) : null),
-    [config]
-  );
-
   const value: Store = {
     config,
     health,
     auth,
     dirty,
-    maxVersion,
     serverOnline: !!health,
     selectedDeviceId,
     devices,

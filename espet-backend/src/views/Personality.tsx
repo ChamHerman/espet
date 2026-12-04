@@ -235,7 +235,7 @@ export function PersonalityView() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <SectionDirtyChip section="soul" />
             <span className="espet-mono" style={{ color: "#737373", fontSize: 12 }}>
-              SOUL.md · v{config.versions.soul}
+              SOUL.md
             </span>
           </div>
         </div>

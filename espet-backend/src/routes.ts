@@ -44,7 +44,7 @@ export const PRIMARY: ViewMeta[] = [
     icon: "camera",
     title: "Camera",
     subtitle:
-      "Live view from the ESP32-S3 camera — snapshots polled straight from the device over your LAN.",
+      "Live view from the ESP32-S3 camera — snapshots polled straight from the device.",
   },
 ];
 

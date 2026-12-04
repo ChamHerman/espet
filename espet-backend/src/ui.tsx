@@ -194,7 +194,7 @@ export const useLayout = createStyles(({ css }) => ({
   `,
 }));
 
-/* KV table rows (device card, versions). */
+/* KV table rows (device card). */
 export const useKV = createStyles(({ css }) => ({
   table: css`
     display: flex;

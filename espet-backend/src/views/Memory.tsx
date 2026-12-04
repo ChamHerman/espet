@@ -368,7 +368,7 @@ export function MemoryView() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <SectionDirtyChip section="memory" />
             <span className="espet-mono" style={{ color: "#737373", fontSize: 12 }}>
-              MEMORY.md · v{config.versions.memory}
+              MEMORY.md
             </span>
           </div>
         </div>

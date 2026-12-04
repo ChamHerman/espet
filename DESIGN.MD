@@ -119,11 +119,9 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   solid 36 px bubbles (32 px mobile) on a 2 px white gradient line passing
   through their centres; label pill collapsed to zero width except the active
   bubble, slides open on hover — the rail never crowds content.
-- **StatusDock**: fixed bottom-right (14/14) glass chips — config version
-  (neutral glass, mint dot) + backend health (mint/red). Desktop only; mobile
-  keeps the compact chip row in the top brand pill. "Unsaved Changes" shows on
+- **Status chips**: no persistent dock or nav chips. "Unsaved Changes" shows on
   the **container being edited** (card header), never in the nav.
-- Radius scale: 999 (pills/chips) · 20-22 (nav, dock) · 16 (cards, frames) ·
+- Radius scale: 999 (pills/chips) · 20-22 (nav, modal) · 16 (cards, frames) ·
   12-14 (inputs, sections; antd `borderRadius: 14`).
 - Spacing: card padding 20, stacks 18-30, grids 16.
 - Control height: global `controlHeight: 40` — inputs, selects, segmented and
@@ -202,9 +200,8 @@ text in a modal, keeping all card heights and Schema actions aligned.
 - **SectionRail**: see §4.
 - **Chat media / photo bubbles**: Images rendered inside message bubbles via antd `<Image />` with `maxHeight: 340`, `borderRadius: 12`, hairline border `rgba(255,255,255,0.12)`, and dark well background `rgba(0,0,0,0.35)`; native lightbox preview with zoom/rotate controls on click.
 - **Camera face HUD overlay**: In `CameraView`, when Live and `AI Overlay` (`processed` mode) are active, a pointer-events-none vector overlay aligns to the `object-fit: contain` image rect inside `.frame` and renders corner-bracket bounding boxes + frosted glass pill labels (`180ms ease-out` position smoothing) using semantic status hues (`#8fd9ae` mint for `Owner`, `#e6cf94` yellow for `Unknown Face`, `#d4d4d4` neutral for unregistered `Face`) and hand-gesture bounding boxes (`#93c5fd` dim-blue accent for mapped `Victory`/`Thumb_Up` actions, `#d4d4d4` neutral otherwise).
-- **StatusChips**: `StatusDock` (bottom-right) + `StatusChips` (mobile top bar)
-  + `StatusChip`/`SectionDirtyChip` primitives. Nothing status-related in the
-  nav.
+- **StatusChips**: `StatusChip` (glass pill primitive) + `SectionDirtyChip`
+  (per-card unsaved alert). Nothing status-related in the nav.
 - **Footer**: plain text only — no background, no border. Centered — brand
   `#a3a3a3` · separator `#3f3f46` · credit `#737373`.
 - **Toasts/confirms**: antd `App` context + store `toast(msg, kind)` /
