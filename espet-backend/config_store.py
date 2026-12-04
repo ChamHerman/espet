@@ -45,7 +45,7 @@ JOB_MAX_MESSAGE = 1000
 JOB_MAX_CRON_EXPR = 64
 JOB_MAX_COUNT = 500
 
-_VALID_CHANNELS = {"system", "telegram"}
+_VALID_CHANNELS = {"system", "telegram", "both"}
 _VALID_KINDS = {"every", "at", "cron"}
 _VALID_MODES = {"direct", "agent"}
 
@@ -660,7 +660,7 @@ def pop_due_jobs(
             kind = job.get("kind", "every")
             mode = job.get("execution_mode", "agent")
             channel = job.get("channel", "system")
-            can_run_offline = (channel == "telegram") and (
+            can_run_offline = (channel in ("telegram", "both")) and (
                 mode == "direct"
                 or (hardware_bound_fn is None or not hardware_bound_fn(job.get("message", "")))
             )
@@ -1013,8 +1013,8 @@ def _validate_job_payload(payload: dict, require_all: bool = True) -> str | None
     channel = payload.get("channel", "system")
     if channel not in _VALID_CHANNELS:
         return f"channel must be one of {sorted(_VALID_CHANNELS)}"
-    if channel == "telegram" and not (payload.get("chat_id") or "").strip():
-        return "Telegram chat_id is required for telegram jobs"
+    if channel in ("telegram", "both") and not (payload.get("chat_id") or "").strip():
+        return "Telegram chat_id is required for telegram/both jobs"
 
     if kind == "every":
         interval = payload.get("interval_s")

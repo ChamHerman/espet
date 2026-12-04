@@ -1398,21 +1398,30 @@ def _resolve_cron_expr(arguments: dict) -> str | None:
 
 
 _AGENT_TASK_HINT_RE = re.compile(
-    r"(?:\bcheck\b|\bread\b|\bsummarize\b|\bsummary\b|\bsearch\b|\bfind\b|\bget\b|\bfetch\b|"
-    r"\bhow many\b|\bemail\b|\bgmail\b|\binbox\b|\bcalendar\b|\bdrive\b|\bweather\b|\bnews\b|"
-    r"\bbrief(?:ing)?\b|\bled\b|\bgpio\b|\blight\b|\bcamera\b|\bphoto\b|\bsnapshot\b|\bbutton\b|"
-    r"\bstatus\b|\bturn on\b|\bturn off\b|\bsend\b|"
-    r"查|总结|摘要|邮件|日历|天气|新闻|简报|开灯|关灯|拍照|状态)",
+    r"(?:\bcheck\b.{0,24}(?:\bemail|\bgmail|\binbox|\bcalendar|\bweather|\bnews|\bstatus|\bbutton|\bled|\bsensor)|"
+    r"\bsummarize\b|\bsummary\b|\bbrief(?:ing)?\b|\bhow many\b|"
+    r"\bturn on\b|\bturn off\b|\bswitch on\b|\bswitch off\b|"
+    r"\btake (?:a )?(?:photo|picture|snapshot)\b|\bsearch (?:the )?(?:web|for)\b|"
+    r"\blist (?:my )?(?:events|emails|files|reminders|jobs)\b|"
+    r"\bread (?:my )?(?:emails|gmail|calendar|file)\b|"
+    r"\bsend (?:an? )?email\b|\bgmail\b|\bgoogle calendar\b|\bweather\b|\bnews\b|"
+    r"\bwhite led\b|\bgpio\b|\bcamera\b|\bsnapshot\b|"
+    r"帮我查|总结|摘要|查看邮件|查邮件|查看日历|查日历|查天气|查新闻|简报|开灯|关灯|拍照|发邮件)",
     re.IGNORECASE,
 )
 
 
 def _infer_execution_mode(arguments: dict, name: str, message: str) -> str:
     explicit = str(arguments.get("execution_mode") or arguments.get("mode") or "").strip().lower()
-    if explicit in ("direct", "agent"):
-        return explicit
     text = f"{name} {message}"
-    return "agent" if _AGENT_TASK_HINT_RE.search(text) else "direct"
+    needs_agent = bool(_AGENT_TASK_HINT_RE.search(text))
+    if explicit == "direct":
+        return "direct"
+    if explicit == "agent":
+        if needs_agent or arguments.get("force_agent"):
+            return "agent"
+        return "direct"
+    return "agent" if needs_agent else "direct"
 
 
 def _normalize_schedule_kind(arguments: dict) -> str:
@@ -1486,9 +1495,14 @@ async def execute_manage_schedules(arguments: dict) -> dict:
         kind = _normalize_schedule_kind(arguments)
         execution_mode = _infer_execution_mode(arguments, name, message)
         raw_channel = str(arguments.get("channel") or "system").strip().lower()
-        channel = raw_channel if raw_channel in ("system", "telegram") else "system"
+        if raw_channel in ("both", "all", "oled+voice+telegram", "oled_and_telegram", "system+telegram"):
+            channel = "both"
+        elif raw_channel in ("system", "telegram"):
+            channel = raw_channel
+        else:
+            channel = "system"
         chat_id = str(arguments.get("chat_id") or "").strip()
-        if channel == "telegram":
+        if channel in ("telegram", "both"):
             if not chat_id or chat_id in ("cron", "voice", "dashboard"):
                 chat_id = registry.primary_chat_for_device(did) or ""
             if not chat_id:
@@ -1574,9 +1588,11 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             patch["execution_mode"] = arguments["mode"]
         if arguments.get("channel"):
             ch = str(arguments["channel"]).strip().lower()
-            if ch in ("system", "telegram"):
+            if ch in ("both", "all", "oled+voice+telegram", "oled_and_telegram", "system+telegram"):
+                ch = "both"
+            if ch in ("system", "telegram", "both"):
                 patch["channel"] = ch
-                if ch == "telegram":
+                if ch in ("telegram", "both"):
                     cid = str(arguments.get("chat_id") or registry.primary_chat_for_device(did) or "").strip()
                     if not cid:
                         return {"error": "Telegram delivery requires a valid chat_id"}
@@ -1910,8 +1926,8 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "channel": {
                 "type": "string",
-                "enum": ["system", "telegram"],
-                "description": "Delivery channel: 'system' (Device OLED + voice) or 'telegram'"
+                "enum": ["system", "telegram", "both"],
+                "description": "Delivery channel: 'system' (Device OLED + voice), 'telegram', or 'both' (Device OLED + voice AND Telegram)"
             },
             "chat_id": {
                 "type": "string",

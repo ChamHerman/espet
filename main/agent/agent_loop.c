@@ -27,6 +27,9 @@ static const char *TAG = "agent";
 
 static const char *origin_tag_for_msg(const mimi_msg_t *msg) {
   if (!msg) return "";
+  if (msg->is_cron_fire) {
+    return "[via scheduled_cron]: ";
+  }
   if (strcmp(msg->channel, MIMI_CHAN_SYSTEM) == 0) {
     if (strcmp(msg->chat_id, "voice") == 0) {
       return "[via voice, STT transcript]: ";
@@ -175,12 +178,16 @@ static void append_turn_context_prompt(char *prompt, size_t size,
                    "- source_channel: %s\n"
                    "- source_chat_id: %s\n"
                    "- telegram_target_chat_id: %s\n"
+                   "%s"
                    "- If using manage_schedules for Telegram in this turn, set "
                    "channel='telegram' and chat_id to telegram_target_chat_id.\n"
                    "- Never use chat_id 'cron' or 'voice' for Telegram messages.\n",
                    msg->channel[0] ? msg->channel : "(unknown)",
                    msg->chat_id[0] ? msg->chat_id : "(empty)",
-                   target_tg ? target_tg : "(none)");
+                   target_tg ? target_tg : "(none)",
+                   msg->is_cron_fire
+                       ? "- TRIGGERED SCHEDULED JOB: Execute or deliver this task now. NEVER call manage_schedules to create or re-schedule it.\n"
+                       : "");
 
   if (n < 0 || (size_t)n >= (size - off)) {
     prompt[size - 1] = '\0';

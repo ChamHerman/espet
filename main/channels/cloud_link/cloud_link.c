@@ -480,12 +480,18 @@ static void handle_frame(char *json_str)
             const char *chat_str = (cJSON_IsString(chat_id) && chat_id->valuestring && chat_id->valuestring[0])
                                        ? chat_id->valuestring
                                        : "cron";
-            if (strcmp(chan_str, MIMI_CHAN_TELEGRAM) == 0 && strcmp(chat_str, "cron") == 0) {
-                chan_str = MIMI_CHAN_SYSTEM;
+            if ((strcmp(chan_str, MIMI_CHAN_TELEGRAM) == 0 || strcmp(chan_str, "both") == 0)) {
+                if (strcmp(chat_str, "cron") == 0) {
+                    chan_str = MIMI_CHAN_SYSTEM;
+                } else {
+                    /* Hybrid mode: outbound cloud channel delivers both OLED+TTS and Telegram */
+                    chan_str = MIMI_CHAN_CLOUD;
+                }
             }
             mimi_msg_t msg = {0};
             strlcpy(msg.channel, chan_str, sizeof(msg.channel));
             strlcpy(msg.chat_id, chat_str, sizeof(msg.chat_id));
+            msg.is_cron_fire = true;
             msg.content = strdup(message->valuestring);
             if (msg.content) {
                 ESP_LOGI(TAG, "Backend cron_fire job=%s -> %s:%s",
