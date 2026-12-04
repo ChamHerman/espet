@@ -15,6 +15,7 @@ export interface DeviceSettings {
   posix_tz?: string;
   wake_pronunciation?: string;
   tts_voice?: string;
+  tts_volume?: number;
   sync_interval_s: number;
 }
 

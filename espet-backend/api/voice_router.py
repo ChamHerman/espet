@@ -36,6 +36,7 @@ from pydantic import BaseModel
 
 from auth.device_auth import verify_device_key
 from config import settings
+from config_store import DEFAULT_TTS_VOLUME
 from services.oled_summarizer import extract_oled_keywords, extract_oled_keywords_llm
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
@@ -717,7 +718,7 @@ def check_wake_word(text: str, wake_words: list[str]) -> tuple[bool, str, str]:
 # ---------------------------------------------------------------------------
 # TTS
 # ---------------------------------------------------------------------------
-async def _tts_to_wav(text: str, voice: str) -> bytes:
+async def _tts_to_wav(text: str, voice: str, volume: int = DEFAULT_TTS_VOLUME) -> bytes:
     """edge-tts -> MP3 -> (ffmpeg) -> 16 kHz mono 16-bit WAV bytes."""
     import asyncio
     import edge_tts
@@ -729,11 +730,19 @@ async def _tts_to_wav(text: str, voice: str) -> bytes:
         communicate = edge_tts.Communicate(text, voice)
         await asyncio.wait_for(communicate.save(mp3_path), timeout=30)
 
+        filters = []
+        if volume != DEFAULT_TTS_VOLUME:
+            filters.append(f"volume={volume / DEFAULT_TTS_VOLUME:g}")
+        if volume > DEFAULT_TTS_VOLUME:
+            filters.append("alimiter=limit=0.98:level=false:latency=true")
+        filter_args = ["-af", ",".join(filters)] if filters else []
+
         # ponytail: subprocess.run in thread pool works on all loops (Proactor, Selector on Windows, uvloop)
         def _run_ffmpeg() -> subprocess.CompletedProcess[bytes]:
             return subprocess.run(
                 [
                     "ffmpeg", "-y", "-loglevel", "error", "-i", mp3_path,
+                    *filter_args,
                     "-ar", str(ESP_SAMPLE_RATE), "-ac", "1", "-sample_fmt", "s16",
                     wav_path,
                 ],
@@ -893,15 +902,15 @@ async def tts(req: TTSRequest, request: Request):
     if len(text) > 2000:
         raise HTTPException(413, "text too long for voice playback (max 2000 chars)")
 
-    voice = req.voice
-    if not voice:
-        import config_store as store
-        from api.cloud_router import registry
+    import config_store as store
+    from api.cloud_router import registry
 
-        device_id = request.headers.get("x-device-id") or registry.get_latest_device_id()
-        voice = store.get_config(device_id)["device"].get("tts_voice") or settings.voice_tts_voice
+    device_id = request.headers.get("x-device-id") or registry.get_latest_device_id()
+    device = store.get_config(device_id)["device"]
+    voice = req.voice or device.get("tts_voice") or settings.voice_tts_voice
+    volume = device.get("tts_volume", DEFAULT_TTS_VOLUME)
     try:
-        wav = await _tts_to_wav(text, voice)
+        wav = await _tts_to_wav(text, voice, volume)
         line1, line2 = extract_oled_keywords(req.text)
     except HTTPException:
         raise
