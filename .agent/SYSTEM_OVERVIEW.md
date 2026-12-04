@@ -432,6 +432,7 @@ through Read more.
 | `GET/POST/DELETE` | `/api/camera/owner-face/status` · `/owner-face` · `/owner-face/preview` · `/owner-face/test-detect` · `/owner-face/policy` · `/owner-face/rearm` | device key / query key for preview | Local owner face enrollment/status/deletion/preview, camera-sampled owner detection test, Presentation Demo watch-policy toggle, and instant welcome cooldown/absence re-arm using optional InsightFace + ONNXRuntime embeddings |
 | `GET/POST` | `/api/cloud/bindings` · `/bind` · `/unbind` | device key | Manage Telegram `chat_id` to `device_id` routing bindings |
 | `GET/PUT` | `/api/cloud/gateway-config` | device key | View/update runtime Telegram bot token and LLM relay settings |
+| `GET` | `/api/cloud/gateway-status` | dashboard session | Boolean onboarding status for the effective Telegram gateway and LLM relay configuration |
 | `POST` | `/api/cloud/test-telegram` · `/test-llm` | device key | Live diagnostic tests for bot token and LLM endpoint |
 | `POST` | `/api/cloud/record/start` · `/stop` · `/abort` | — / device key (`abort`) | Remotely trigger, stop, or abort ESP32 manual mic recording and Whisper transcription |
 | `GET/POST` | `/api/cloud/voice-listen` | — | Query/toggle ESP32 autonomous VAD wake word listener state |
@@ -651,6 +652,21 @@ make body a scroll container and break `window.scrollY`.
 | **Device** | Name, timezone, sync interval, **live-chat device address** (localStorage), channel overview, config-version pull table |
 | **Tools** | Searchable/filterable MCP tool explorer + JSON schema modal; `@lobehub/icons` brand marks |
 
+The cloud Telegram gateway splits long text replies into ordered messages within
+Telegram's per-message limit before calling `sendMessage`. The device's speaker
+can play the reply while the gateway sends the text.
+
+Web Chat posts camera snapshots as photos and vision replies as photos with the
+same description sent to Telegram. After a camera result, Web Chat suppresses a
+standalone photo acknowledgement from the same device.
+
+Device settings save the physical camera button destination and its selected
+Telegram chat. Button captures default to Web Chat. Telegram delivery requires
+a chat bound to the originating device and never falls back to another binding.
+Chat-initiated captures use the originating dashboard or Telegram conversation.
+The routed camera endpoint reports actual photo delivery for the button OLED.
+Web Chat retains up to 80 recent capture files with separate photo URLs.
+
 UX: dirty-state tracking with unsaved-changes navigation guard, toasts
 (antd `App` context), confirm dialogs, `prefers-reduced-motion` respected,
 cache-busted entry (`?v=<hash>` stamped by the build). **Visual tokens are
@@ -725,10 +741,19 @@ The voice client separates local VAD capture state (`s_vad_busy`) from active tu
           └─ Wake only ("Hey Expert") ──▶ play "Yes?" ack (turn_gen=0) ──▶ flush stale mic samples ──▶ show “Say command” and capture
               (if no command/only wake word heard, ignore & clear cache, do not queue to agent)
 [ THINK ] Agent ReAct loop executes tools & LLM API (checks voice_client_is_turn_aborted(msg.turn_gen))
-[ SPEAK ] voice_client_speak_turn(): POST /api/voice/tts {"text"} (refcounted speaker session)
-          ──▶ backend edge-tts + ffmpeg ──▶ 16 kHz WAV ──▶ s_tx_mutex ──▶ MAX98357A 🔊 + 160 ms DMA drain
+[ SPEAK ] voice_client_speak_turn(): split at UTF-8 sentence boundaries and fetch the first WAV
+          ──▶ play on MAX98357A while tts_prefetch requests the next segment via POST /api/voice/tts
+          ──▶ repeat in order within one refcounted speaker session (160 ms I²S DMA drain per WAV)
           ──▶ playback done ──▶ ECHO_GUARD_MS (700 ms) ──▶ tool_audio_clear_cache() ──▶ turn_finished(gen) ──▶ resume LISTEN!
 ```
+
+The hardware speaker test and spoken replies use the same playback path. The
+prefetch worker holds at most one next segment in PSRAM. Long sentences split
+at a nearby word boundary or UTF-8 character boundary, with a 320-byte cap per
+request and an 800-character limit per utterance. If prefetch is unavailable,
+the caller fetches each segment in order.
+Playback can pause between segments if the next WAV is still being synthesized
+or downloaded. The browser-only speaker test still downloads one full WAV.
 
 Echo control: the listener pauses while the speaker is active (`tool_audio_is_speaker_busy()`),
 during manual/active recording (`tool_audio_is_busy()`), or while the post-playback echo guard is active,
@@ -1596,3 +1621,9 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-03 — Added the ESPET evaluation runner and operator guide for WebSocket latency, burst and paced load, UART push-to-talk latency, device/backend tool timings, seeded history, heap stability, and manual outage/recovery tests with CSV output (files: scripts/benchmark_espet.py, scripts/benchmark_espet.md, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Updated the compact voice prompt to ask for clarification when an action or its target is unclear and escalate clear requests that need tools or additional context (files: main/agent/voice_context.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Added a Device settings speaker volume slider with persisted gain for new ESPET voice replies (files: espet-backend/src/views/Device.tsx, espet-backend/src/types.ts, espet-backend/src/api.ts, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/api/voice_router.py, DESIGN.MD).
+- 2026-12-04 — Added sentence-based ESP32 TTS playback with one-segment background prefetch for voice replies and the hardware speaker test (files: main/voice/voice_client.c, main/voice/tts_segment.c, main/voice/tts_segment.h, main/CMakeLists.txt, tests/voice/test_tts_segment.c).
+- 2026-12-04 — Fixed missing long Telegram replies in cloud mode by sending ordered text chunks within the Telegram message limit (files: espet-backend/services/telegram_gateway.py, espet-backend/tests/test_cloud_gateway.py).
+- 2026-12-04 — Prevented a panic after direct cron playback by handing successful reminder history from the PSRAM TTS task to the internal-RAM outbound task for SPIFFS writes (files: main/channels/cloud_link/cloud_link.c, main/bus/message_bus.h, main/mimi.c).
+- 2026-12-04 — Kept Web camera replies aligned with Telegram by attaching the photo to the vision answer and suppressing redundant standalone camera acknowledgements (files: espet-backend/api/camera_router.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_camera_vision.py).
+- 2026-12-04 — Added explicit per-device camera-button delivery settings, original-chat routing for camera requests, and OLED delivery status (files: espet-backend/api/camera_router.py, espet-backend/api/cloud_router.py, espet-backend/api/config_router.py, espet-backend/auth/dashboard_auth.py, espet-backend/config_store.py, espet-backend/src/views/Device.tsx, main/agent/agent_loop.c, main/voice/voice_client.c, main/tools/tool_registry.c, main/mimi.c, DESIGN.MD).
+- 2026-12-04 — Removed the legacy browser-local device address controls and wired the Home cloud checklist to a boolean based on effective gateway configuration, including environment defaults and saved overrides (files: espet-backend/api/cloud_router.py, espet-backend/src/api.ts, espet-backend/src/views/Home.tsx, espet-backend/src/views/Device.tsx, espet-backend/tests/test_cloud_gateway.py, DESIGN.MD).

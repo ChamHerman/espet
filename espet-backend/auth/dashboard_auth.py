@@ -22,6 +22,7 @@ _firmware_routes = {
     ("GET", "/api/skills/sync"), ("GET", "/api/tools"),
     ("POST", "/api/mcp/execute"), ("POST", "/api/voice/tts"),
     ("POST", "/api/voice/transcribe"), ("POST", "/api/camera/vision-query"),
+    ("POST", "/api/camera/routed-vision-query"),
 }
 
 

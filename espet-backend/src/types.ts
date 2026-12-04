@@ -9,6 +9,8 @@ export interface Versions {
   skills: number;
 }
 
+export type PhotoDestination = "web" | "telegram" | "both";
+
 export interface DeviceSettings {
   name: string;
   timezone: string;
@@ -16,6 +18,8 @@ export interface DeviceSettings {
   wake_pronunciation?: string;
   tts_voice?: string;
   tts_volume?: number;
+  photo_destination?: PhotoDestination;
+  photo_telegram_chat_id?: string;
   sync_interval_s: number;
 }
 

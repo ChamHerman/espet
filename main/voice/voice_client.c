@@ -20,6 +20,7 @@
 
 #include "voice/voice_client.h"
 #include "voice/command_endpoint.h"
+#include "voice/tts_segment.h"
 #include "mimi_config.h"
 #include "display/display_status.h"
 #include "sync/backend_discovery.h"
@@ -44,6 +45,7 @@
 #include <strings.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <ctype.h>
 #include <math.h>
 
 /* debug: feeder-side DMA counters + ambient floor (defined in tool_audio.c) */
@@ -99,7 +101,9 @@ static const char *TAG = "voice";
 #define CMD_SILENCE_RMS        280          /* trailing silence baseline threshold */
 #define VOICE_HTTP_TIMEOUT_MS  30000
 #define VOICE_HTTP_RX_MAX      (2 * 1024 * 1024)  /* PSRAM */
+#define VOICE_TTS_RX_INITIAL   (16 * 1024)        /* grows in PSRAM as WAV data arrives */
 #define VOICE_TX_CHUNK         (4 * 1024)
+#define VOICE_TTS_WAIT_MS      50
 
 #define BEEP_ACK_FALLBACK_HZ   880
 #define BEEP_ERR_HZ            220
@@ -125,6 +129,8 @@ static StackType_t         *s_tts_stack      = NULL;  /* PSRAM-allocated */
 static StaticTask_t        *s_tts_tcb        = NULL;  /* internal RAM */
 static StaticSemaphore_t    s_tts_init_buf;
 static SemaphoreHandle_t    s_tts_init_mutex = NULL;
+static StaticSemaphore_t    s_speech_mutex_buf;
+static SemaphoreHandle_t    s_speech_mutex = NULL;
 static volatile bool        s_running        = false;
 static volatile bool        s_listen_enabled = true;  /* autonomous VAD listener toggle (always on by default) */
 static volatile bool        s_remote_wake_requested = false;
@@ -374,6 +380,7 @@ typedef struct {
     uint8_t *buf;
     size_t len;
     size_t cap;
+    size_t max_cap;   /* zero for fixed buffers */
     bool oom;
     char oled_line1[17];
     char oled_line2[17];
@@ -395,12 +402,26 @@ static esp_err_t rx_event_handler(esp_http_client_event_t *evt)
         }
         return ESP_OK;
     }
-    if (evt->event_id != HTTP_EVENT_ON_DATA || evt->data_len == 0) {
+    if (evt->event_id != HTTP_EVENT_ON_DATA || evt->data_len == 0 || rx->oom) {
         return ESP_OK;
     }
-    if (rx->len + evt->data_len > rx->cap) {
-        rx->oom = true;
-        return ESP_OK;
+    size_t needed = rx->len + evt->data_len;
+    if (needed > rx->cap) {
+        if (needed > rx->max_cap) {
+            rx->oom = true;
+            return ESP_OK;
+        }
+        size_t cap = rx->cap;
+        while (cap < needed) {
+            cap *= 2;
+        }
+        uint8_t *buf = heap_caps_realloc(rx->buf, cap, MALLOC_CAP_SPIRAM);
+        if (!buf) {
+            rx->oom = true;
+            return ESP_OK;
+        }
+        rx->buf = buf;
+        rx->cap = cap;
     }
     memcpy(rx->buf + rx->len, evt->data, evt->data_len);
     rx->len += evt->data_len;
@@ -612,7 +633,8 @@ char *voice_client_transcribe(const int16_t *pcm, size_t samples)
 }
 
 char *voice_client_vision_query_full(const uint8_t *jpeg_data, size_t jpeg_len, const char *query,
-                                     char *out_l1, size_t l1_sz, char *out_l2, size_t l2_sz)
+                                     char *out_l1, size_t l1_sz, char *out_l2, size_t l2_sz,
+                                     const char *origin, const char *chat_id)
 {
     if (out_l1 && l1_sz > 0) out_l1[0] = '\0';
     if (out_l2 && l2_sz > 0) out_l2[0] = '\0';
@@ -628,7 +650,7 @@ char *voice_client_vision_query_full(const uint8_t *jpeg_data, size_t jpeg_len, 
     }
 
     char url[160];
-    voice_backend_url(url, sizeof(url), "/api/camera/vision-query");
+    voice_backend_url(url, sizeof(url), origin ? "/api/camera/routed-vision-query" : "/api/camera/vision-query");
 
     esp_http_client_config_t cfg = {
         .url = url,
@@ -649,6 +671,12 @@ char *voice_client_vision_query_full(const uint8_t *jpeg_data, size_t jpeg_len, 
 
     esp_http_client_set_header(client, "Authorization", "Bearer " MIMI_BACKEND_API_KEY);
     esp_http_client_set_header(client, "Content-Type", "image/jpeg");
+    if (origin) {
+        esp_http_client_set_header(client, "X-Photo-Origin", origin);
+        if (chat_id && chat_id[0]) {
+            esp_http_client_set_header(client, "X-Photo-Chat-Id", chat_id);
+        }
+    }
 
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -687,7 +715,9 @@ char *voice_client_vision_query_full(const uint8_t *jpeg_data, size_t jpeg_len, 
         cJSON *j = cJSON_Parse((const char *)rx->buf);
         if (j) {
             cJSON *rep_item = cJSON_GetObjectItem(j, "reply");
-            if (cJSON_IsString(rep_item) && rep_item->valuestring[0] != '\0') {
+            bool allow_reply = !origin || strcmp(origin, "button") == 0 ||
+                               cJSON_IsTrue(cJSON_GetObjectItem(j, "ok"));
+            if (allow_reply && cJSON_IsString(rep_item) && rep_item->valuestring[0] != '\0') {
                 reply = strdup(rep_item->valuestring);
             }
             if (out_l1 && l1_sz > 0) {
@@ -712,7 +742,9 @@ char *voice_client_vision_query_full(const uint8_t *jpeg_data, size_t jpeg_len, 
     } else {
         ESP_LOGE(TAG, "Vision query FAILED: err=%s status=%d len=%u (%u ms)",
                  esp_err_to_name(err), status, (unsigned)rx->len, (unsigned)dt);
-        backend_discovery_invalidate();
+        if (err != ESP_OK || status >= 500) {
+            backend_discovery_invalidate();
+        }
     }
 
     free(rx->buf);
@@ -722,7 +754,7 @@ char *voice_client_vision_query_full(const uint8_t *jpeg_data, size_t jpeg_len, 
 
 char *voice_client_vision_query(const uint8_t *jpeg_data, size_t jpeg_len, const char *query)
 {
-    return voice_client_vision_query_full(jpeg_data, jpeg_len, query, NULL, 0, NULL, 0);
+    return voice_client_vision_query_full(jpeg_data, jpeg_len, query, NULL, 0, NULL, 0, NULL, NULL);
 }
 
 /* -----------------------------------------------------------------------
@@ -776,53 +808,56 @@ static void word_wrap_oled(const char *text, char *l1, size_t l1_sz, char *l2, s
     }
 }
 
-static uint8_t *voice_tts_fetch(const char *text, size_t *out_len,
-                                char *out_l1, size_t out_l1_sz,
-                                char *out_l2, size_t out_l2_sz)
+typedef struct {
+    char text[TTS_SEGMENT_MAX_BYTES + 1];
+    uint32_t turn_gen;
+} tts_segment_request_t;
+
+typedef struct {
+    uint8_t *wav;
+    size_t len;
+    char line1[17];
+    char line2[17];
+    bool silent;
+} tts_segment_audio_t;
+
+static tts_segment_audio_t voice_tts_fetch(const tts_segment_request_t *request)
 {
-    if (out_l1 && out_l1_sz > 0) out_l1[0] = '\0';
-    if (out_l2 && out_l2_sz > 0) out_l2[0] = '\0';
-
-    char *body = NULL;
+    tts_segment_audio_t audio = {0};
     cJSON *j = cJSON_CreateObject();
-    if (!j) return NULL;
-    cJSON_AddStringToObject(j, "text", text);
-    body = cJSON_PrintUnformatted(j);
+    if (!j) return audio;
+    cJSON_AddStringToObject(j, "text", request->text);
+    char *body = cJSON_PrintUnformatted(j);
     cJSON_Delete(j);
-    if (!body) return NULL;
+    if (!body) return audio;
 
-    rx_buf_t *rx = heap_caps_calloc(1, sizeof(rx_buf_t), MALLOC_CAP_SPIRAM);
-    if (!rx) {
+    rx_buf_t rx = {
+        .buf = heap_caps_malloc(VOICE_TTS_RX_INITIAL, MALLOC_CAP_SPIRAM),
+        .cap = VOICE_TTS_RX_INITIAL,
+        .max_cap = VOICE_HTTP_RX_MAX,
+    };
+    if (!rx.buf) {
         free(body);
-        return NULL;
-    }
-    rx->cap = VOICE_HTTP_RX_MAX;
-    rx->buf = heap_caps_calloc(1, rx->cap, MALLOC_CAP_SPIRAM);
-    if (!rx->buf) {
-        free(body);
-        free(rx);
-        return NULL;
+        return audio;
     }
 
     char url[128];
     voice_backend_url(url, sizeof(url), "/api/voice/tts");
-
     esp_http_client_config_t cfg = {
         .url = url,
         .method = HTTP_METHOD_POST,
         .timeout_ms = VOICE_HTTP_TIMEOUT_MS,
         .event_handler = rx_event_handler,
-        .user_data = rx,
+        .user_data = &rx,
         .buffer_size = VOICE_TX_CHUNK,
         .buffer_size_tx = VOICE_TX_CHUNK,
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) {
-        free(rx->buf);
-        free(rx);
+        free(rx.buf);
         free(body);
-        return NULL;
+        return audio;
     }
     esp_http_client_set_header(client, "Authorization", "Bearer " MIMI_BACKEND_API_KEY);
     esp_http_client_set_header(client, "Content-Type", "application/json");
@@ -835,94 +870,235 @@ static uint8_t *voice_tts_fetch(const char *text, size_t *out_len,
     uint32_t dt = (uint32_t)(esp_timer_get_time() / 1000) - t0;
     free(body);
 
-    uint8_t *wav = NULL;
-    if (err == ESP_OK && status == 200 && !rx->oom && rx->len > 44) {
-        s_consec_http_failures = 0;
-        *out_len = rx->len;
-        wav = rx->buf;
-        rx->buf = NULL; /* Transfer buffer ownership to caller */
-        if (out_l1 && rx->oled_line1[0]) {
-            strncpy(out_l1, rx->oled_line1, out_l1_sz - 1);
-            out_l1[out_l1_sz - 1] = '\0';
-        }
-        if (out_l2 && rx->oled_line2[0]) {
-            strncpy(out_l2, rx->oled_line2, out_l2_sz - 1);
-            out_l2[out_l2_sz - 1] = '\0';
-        }
-        ESP_LOGI(TAG, "TTS %u ms, %u bytes WAV (OLED: '%s' / '%s')",
-                 (unsigned)dt, (unsigned)rx->len,
-                 out_l1 ? out_l1 : "", out_l2 ? out_l2 : "");
-    } else {
+    if (err == ESP_OK && status == 200 && !rx.oom && rx.len > 44) {
+        audio.wav = rx.buf;
+        audio.len = rx.len;
+        memcpy(audio.line1, rx.oled_line1, sizeof(audio.line1));
+        memcpy(audio.line2, rx.oled_line2, sizeof(audio.line2));
+        ESP_LOGI(TAG, "TTS segment ready in %lu ms (%u WAV bytes)",
+                 (unsigned long)dt, (unsigned)audio.len);
+        return audio;
+    }
+    /* Production TTS uses 400 for text emptied by sanitization (e.g. emoji). */
+    audio.silent = err == ESP_OK && status == 400;
+    if (!audio.silent) {
         ESP_LOGE(TAG, "TTS FAILED: err=%s status=%d oom=%d len=%u (%u ms)",
-                 esp_err_to_name(err), status, rx->oom, (unsigned)rx->len, (unsigned)dt);
-        display_status_set("Voice err", "check backend");
-        if (++s_consec_http_failures >= 3) {
-            s_consec_http_failures = 0;
-            backend_discovery_invalidate();
+                 esp_err_to_name(err), status, rx.oom, (unsigned)rx.len, (unsigned)dt);
+    }
+    free(rx.buf);
+    return audio;
+}
+
+/* One reusable worker downloads only the segment requested by playback.
+ * s_speech_mutex serializes utterances and s_voice_mux protects the slot. */
+typedef enum {
+    TTS_PREFETCH_IDLE,
+    TTS_PREFETCH_FETCHING,
+    TTS_PREFETCH_READY,
+    TTS_PREFETCH_ABANDONED,
+} tts_prefetch_state_t;
+
+static QueueHandle_t s_tts_prefetch_requests;
+static tts_prefetch_state_t s_tts_prefetch_state;
+static tts_segment_audio_t s_tts_prefetch_audio;
+static TaskHandle_t s_tts_prefetch_task;
+static StaticTask_t s_tts_prefetch_tcb;
+
+static void voice_tts_prefetch_worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        tts_segment_request_t request;
+        xQueueReceive(s_tts_prefetch_requests, &request, portMAX_DELAY);
+        tts_segment_audio_t audio = {0};
+        if (!voice_client_is_turn_aborted(request.turn_gen)) {
+            audio = voice_tts_fetch(&request);
         }
+        taskENTER_CRITICAL(&s_voice_mux);
+        if (s_tts_prefetch_state == TTS_PREFETCH_ABANDONED) {
+            s_tts_prefetch_state = TTS_PREFETCH_IDLE;
+        } else {
+            s_tts_prefetch_audio = audio;
+            s_tts_prefetch_state = TTS_PREFETCH_READY;
+            audio.wav = NULL; /* Playback owns the result now. */
+        }
+        taskEXIT_CRITICAL(&s_voice_mux);
+        free(audio.wav);
     }
-    if (rx->buf) {
-        free(rx->buf);
+}
+
+static bool voice_tts_prefetch_start(void)
+{
+    if (s_tts_prefetch_task) return true;
+    if (!s_tts_prefetch_requests) {
+        s_tts_prefetch_requests = xQueueCreate(1, sizeof(tts_segment_request_t));
     }
-    free(rx);
-    return wav;
+    if (!s_tts_prefetch_requests) return false;
+    StackType_t *stack = heap_caps_malloc(VOICE_TTS_TASK_STACK, MALLOC_CAP_SPIRAM);
+    if (!stack) return false;
+    s_tts_prefetch_task = xTaskCreateStatic(voice_tts_prefetch_worker, "tts_prefetch",
+                                           VOICE_TTS_TASK_STACK, NULL,
+                                           VOICE_TTS_TASK_PRIO, stack, &s_tts_prefetch_tcb);
+    if (!s_tts_prefetch_task) {
+        free(stack);
+        return false;
+    }
+    return true;
+}
+
+static void voice_tts_prefetch_abandon(void)
+{
+    uint8_t *discard = NULL;
+    taskENTER_CRITICAL(&s_voice_mux);
+    if (s_tts_prefetch_state == TTS_PREFETCH_READY) {
+        discard = s_tts_prefetch_audio.wav;
+        s_tts_prefetch_audio = (tts_segment_audio_t){0};
+        s_tts_prefetch_state = TTS_PREFETCH_IDLE;
+    } else if (s_tts_prefetch_state == TTS_PREFETCH_FETCHING) {
+        s_tts_prefetch_state = TTS_PREFETCH_ABANDONED;
+    }
+    taskEXIT_CRITICAL(&s_voice_mux);
+    free(discard);
+}
+
+static bool voice_tts_prefetch_submit(const tts_segment_request_t *request)
+{
+    if (!voice_tts_prefetch_start()) return false;
+    taskENTER_CRITICAL(&s_voice_mux);
+    bool idle = s_tts_prefetch_state == TTS_PREFETCH_IDLE;
+    if (idle) s_tts_prefetch_state = TTS_PREFETCH_FETCHING;
+    taskEXIT_CRITICAL(&s_voice_mux);
+    if (!idle) return false;
+    if (xQueueSend(s_tts_prefetch_requests, request, 0) == pdTRUE) return true;
+
+    taskENTER_CRITICAL(&s_voice_mux);
+    s_tts_prefetch_state = TTS_PREFETCH_IDLE;
+    taskEXIT_CRITICAL(&s_voice_mux);
+    return false;
+}
+
+static tts_segment_audio_t voice_tts_prefetch_take(uint32_t turn_gen)
+{
+    while (!voice_client_is_turn_aborted(turn_gen)) {
+        taskENTER_CRITICAL(&s_voice_mux);
+        if (s_tts_prefetch_state == TTS_PREFETCH_READY) {
+            tts_segment_audio_t audio = s_tts_prefetch_audio;
+            s_tts_prefetch_audio = (tts_segment_audio_t){0};
+            s_tts_prefetch_state = TTS_PREFETCH_IDLE;
+            taskEXIT_CRITICAL(&s_voice_mux);
+            return audio;
+        }
+        taskEXIT_CRITICAL(&s_voice_mux);
+        vTaskDelay(pdMS_TO_TICKS(VOICE_TTS_WAIT_MS));
+    }
+    return (tts_segment_audio_t){0};
+}
+
+static bool voice_tts_next_segment(const char **cursor, tts_segment_request_t *request)
+{
+    const char *text = *cursor;
+    while (isspace((unsigned char)*text)) text++;
+    if (!*text) return false;
+    size_t len = tts_segment_length(text);
+    memcpy(request->text, text, len);
+    request->text[len] = '\0';
+    *cursor = text + len;
+    return true;
 }
 
 static void word_wrap_oled(const char *text, char *l1, size_t l1_sz, char *l2, size_t l2_sz);
 
+static bool voice_play_tts_segments(const char *text, uint32_t turn_gen, bool use_backend_summary)
+{
+    const char *cursor = text;
+    tts_segment_request_t current = {.turn_gen = turn_gen};
+    bool prefetched = false;
+    bool played = false;
+    unsigned segment_number = 0;
+
+    if (!voice_tts_next_segment(&cursor, &current)) return false;
+    do {
+        if (voice_client_is_turn_aborted(turn_gen)) return false;
+        tts_segment_audio_t audio = prefetched ? voice_tts_prefetch_take(turn_gen)
+                                               : voice_tts_fetch(&current);
+        if (voice_client_is_turn_aborted(turn_gen)) {
+            free(audio.wav);
+            return false;
+        }
+        if (!audio.wav && !audio.silent) {
+            display_status_set("Voice err", "check backend");
+            if (++s_consec_http_failures >= 3) {
+                s_consec_http_failures = 0;
+                backend_discovery_invalidate();
+            }
+            tool_audio_beep(BEEP_ERR_HZ, BEEP_MS * 2, BEEP_VOL);
+            return false;
+        }
+
+        segment_number++;
+        tts_segment_request_t next = {.turn_gen = turn_gen};
+        bool has_next = voice_tts_next_segment(&cursor, &next);
+        /* Submit before blocking on I2S so HTTP and playback overlap. */
+        prefetched = audio.wav && has_next && voice_tts_prefetch_submit(&next);
+        if (audio.wav) {
+            s_consec_http_failures = 0;
+            if (!played && use_backend_summary && !display_status_is_held() &&
+                (audio.line1[0] || audio.line2[0])) {
+                display_status_set_text_timed(audio.line1, audio.line2, 8000);
+            }
+            ESP_LOGI(TAG, "Playing TTS segment %u%s", segment_number,
+                     prefetched ? " while fetching the next segment" : "");
+            esp_err_t err = tool_audio_play_wav_turn(audio.wav, audio.len, turn_gen);
+            free(audio.wav);
+            if (err != ESP_OK) {
+                if (!voice_client_is_turn_aborted(turn_gen)) {
+                    ESP_LOGE(TAG, "WAV playback failed: %s", esp_err_to_name(err));
+                }
+                return false;
+            }
+            played = true;
+        }
+        if (!has_next) break;
+        current = next;
+    } while (true);
+    return played;
+}
+
 static bool voice_speak_internal(const char *text, const char *display_l1,
                                  const char *display_l2, uint32_t turn_gen)
 {
-    if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
-        return false;
-    }
+    if (voice_client_is_turn_aborted(turn_gen)) return false;
 
     /* Update OLED immediately before blocking on HTTP TTS synthesis. */
-    if ((display_l1 && display_l1[0]) || (display_l2 && display_l2[0])) {
+    bool has_display = (display_l1 && display_l1[0]) || (display_l2 && display_l2[0]);
+    if (has_display) {
         display_status_set_text_timed(display_l1 ? display_l1 : "", display_l2 ? display_l2 : "", 8000);
-    } else if (!display_status_is_held() && text && text[0]) {
+    } else if (!display_status_is_held()) {
         char l1[17] = {0};
         char l2[17] = {0};
         word_wrap_oled(text, l1, sizeof(l1), l2, sizeof(l2));
         display_status_set_text_timed(l1, l2, 8000);
     }
 
+    char *truncated = NULL;
+    size_t leading_len = tts_utterance_length(text);
+    if (text[leading_len]) {
+        truncated = heap_caps_malloc(leading_len + sizeof("…"), MALLOC_CAP_SPIRAM);
+        if (!truncated) return false;
+        memcpy(truncated, text, leading_len);
+        memcpy(truncated + leading_len, "…", sizeof("…"));
+        text = truncated;
+    }
+
     tool_audio_speaker_session_begin();
-    size_t wav_len = 0;
-    char fetched_l1[17] = {0};
-    char fetched_l2[17] = {0};
-    uint8_t *wav = voice_tts_fetch(text, &wav_len, fetched_l1, sizeof(fetched_l1), fetched_l2, sizeof(fetched_l2));
-    if (!wav) {
-        tool_audio_speaker_session_end();
-        if (turn_gen == 0 || !voice_client_is_turn_aborted(turn_gen)) {
-            tool_audio_beep(BEEP_ERR_HZ, BEEP_MS * 2, BEEP_VOL);
-        }
-        return false;
-    }
-    if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
-        free(wav);
-        tool_audio_speaker_session_end();
-        return false;
-    }
-    /* Refine OLED summary with backend keywords if no explicit/agent summary is held. */
-    if (!(display_l1 && display_l1[0]) && !(display_l2 && display_l2[0]) &&
-        !display_status_is_held() && (fetched_l1[0] || fetched_l2[0])) {
-        display_status_set_text_timed(fetched_l1, fetched_l2, 8000);
-    }
-    esp_err_t perr = tool_audio_play_wav_turn(wav, wav_len, turn_gen);
-    free(wav);
+    bool played = voice_play_tts_segments(text, turn_gen, !has_display);
+    voice_tts_prefetch_abandon();
     tool_audio_speaker_session_end();
-    if (perr != ESP_OK) {
-        if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
-            ESP_LOGW(TAG, "WAV playback interrupted for aborted turn gen=%lu",
-                     (unsigned long)turn_gen);
-            return false;
-        }
-        ESP_LOGE(TAG, "WAV playback failed: %s", esp_err_to_name(perr));
+    free(truncated);
+    if (!voice_client_is_turn_aborted(turn_gen)) {
+        display_status_extend_hold(5000);
     }
-    /* Extend hold for 5 seconds after speech completes (Speech Duration + 5s buffer) */
-    display_status_extend_hold(5000);
-    return perr == ESP_OK;
+    return played;
 }
 
 /* -----------------------------------------------------------------------
@@ -1469,6 +1645,24 @@ bool voice_client_speak_with_display(const char *text, const char *line1, const 
     return voice_client_speak_with_display_turn(text, line1, line2, 0);
 }
 
+static bool voice_speech_take(uint32_t turn_gen)
+{
+    taskENTER_CRITICAL(&s_voice_mux);
+    if (!s_speech_mutex) {
+        s_speech_mutex = xSemaphoreCreateMutexStatic(&s_speech_mutex_buf);
+    }
+    taskEXIT_CRITICAL(&s_voice_mux);
+
+    while (!voice_client_is_turn_aborted(turn_gen)) {
+        if (xSemaphoreTake(s_speech_mutex, pdMS_TO_TICKS(VOICE_TTS_WAIT_MS)) == pdTRUE) {
+            if (!voice_client_is_turn_aborted(turn_gen)) return true;
+            xSemaphoreGive(s_speech_mutex);
+            break;
+        }
+    }
+    return false;
+}
+
 bool voice_client_speak_with_display_turn(const char *text, const char *line1,
                                           const char *line2, uint32_t turn_gen)
 {
@@ -1479,7 +1673,7 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
         }
         return false;
     }
-    if (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen)) {
+    if (!voice_speech_take(turn_gen)) {
         ESP_LOGW(TAG, "Skipping aborted TTS reply (gen=%lu)", (unsigned long)turn_gen);
         voice_client_turn_finished(turn_gen);
         return false;
@@ -1509,6 +1703,7 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
         display_status_idle();
         ESP_LOGI(TAG, "voice reply complete — %d ms echo guard, returning to listener", ECHO_GUARD_MS);
     }
+    xSemaphoreGive(s_speech_mutex);
     return played && !aborted;
 }
 

@@ -173,6 +173,15 @@ async def put_device(
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
     tts_voice = body.get("tts_voice")
     tts_volume = body.get("tts_volume")
+    photo_destination = body.get("photo_destination")
+    photo_chat = ""
+    if photo_destination is not None:
+        if photo_destination not in store.PHOTO_DESTINATIONS:
+            raise HTTPException(422, "Unknown camera-button destination")
+        if photo_destination != "web":
+            photo_chat = body.get("photo_telegram_chat_id")
+            if not isinstance(photo_chat, str) or photo_chat not in registry.chats_for_device(did):
+                raise HTTPException(422, "Choose a Telegram chat bound to this device")
     if tts_volume is not None and (type(tts_volume) is not int or not 0 <= tts_volume <= 200):
         raise HTTPException(422, "Speaker volume must be an integer from 0 to 200")
     if tts_voice is not None:
@@ -183,6 +192,8 @@ async def put_device(
     cfg = store.update_device_settings(
         tts_voice=tts_voice,
         tts_volume=tts_volume,
+        photo_destination=photo_destination,
+        photo_telegram_chat_id=photo_chat,
         name=body.get("name", ""),
         wake_pronunciation=body.get("wake_pronunciation"),
         timezone_iana=body.get("timezone", ""),

@@ -6,6 +6,8 @@ import json
 import logging
 import re
 import time
+import threading
+import uuid
 from typing import AsyncIterator
 
 import httpx
@@ -22,11 +24,12 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pathlib import Path
 
 from auth.device_auth import verify_device_key
 from config import settings
+import config_store as store
 from services.camera_processor import (
     camera_processor,
     camera_watch_policy,
@@ -39,7 +42,7 @@ from services.gateway_settings import gateway_settings
 from services.owner_briefing import build_owner_welcome_briefing
 from services.owner_face_service import owner_face_service
 from services.telegram_gateway import get_gateway
-from api.cloud_router import registry, record_new_photo
+from api.cloud_router import _broadcast_to_web_chat, registry, record_new_photo
 
 logger = logging.getLogger("espet-backend.camera")
 router = APIRouter(prefix="/api/camera", tags=["camera"])
@@ -47,6 +50,7 @@ _owner_watch_task: asyncio.Task | None = None
 _stream_task: asyncio.Task | None = None
 _watch_wakeup_event: asyncio.Event | None = None
 LAST_PHOTO_PATH = Path(__file__).parent.parent / "data" / "last_photo.jpg"
+_web_photo_lock = threading.Lock()
 
 
 def _clean_oled_line(s: str) -> str:
@@ -415,6 +419,30 @@ async def get_last_photo(t: str = Query("")):
     )
 
 
+def _save_web_photo(image_bytes: bytes) -> str:
+    """Give saved Web Chat photos distinct URLs across consecutive captures."""
+    directory = LAST_PHOTO_PATH.parent / "chat_photos"
+    filename = f"{uuid.uuid4().hex}.jpg"
+    with _web_photo_lock:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / filename).write_bytes(image_bytes)
+        LAST_PHOTO_PATH.write_bytes(image_bytes)
+        photos = sorted(directory.glob("*.jpg"), key=lambda path: path.stat().st_mtime_ns, reverse=True)
+        for old in photos[80:]:
+            old.unlink(missing_ok=True)
+    return f"/api/camera/chat-photo/{filename}"
+
+
+@router.get("/chat-photo/{filename}", dependencies=[Depends(verify_device_key)])
+async def chat_photo(filename: str):
+    if not re.fullmatch(r"[0-9a-f]{32}\.jpg", filename):
+        raise HTTPException(404, "Photo not found")
+    path = LAST_PHOTO_PATH.parent / "chat_photos" / filename
+    if not await asyncio.to_thread(path.is_file):
+        raise HTTPException(404, "Photo not found")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private"})
+
+
 @router.get("/status")
 async def status(device_id: str = Query("espet_s3_01"), _key: str = Depends(verify_device_key)):
     st = await camera_processor.state(device_id)
@@ -644,6 +672,19 @@ async def owner_face_preview(device_id: str = Query("espet_s3_01")):
     return Response(content=data, media_type=content_type)
 
 
+@router.post("/routed-vision-query")
+async def routed_vision_query(
+    request: Request,
+    query: str = Query(""),
+    device_id: str = Header("", alias="X-Device-Id"),
+    _key: str = Depends(verify_device_key),
+):
+    """Fail closed on older backends and require an explicit camera origin."""
+    if not request.headers.get("x-photo-origin"):
+        raise HTTPException(422, "Photo origin is required")
+    return await vision_query(request, query, device_id, _key)
+
+
 @router.post("/vision-query")
 async def vision_query(
     request: Request,
@@ -665,13 +706,63 @@ async def vision_query(
     if rot:
         image_bytes = await asyncio.to_thread(rotate_jpeg_bytes, image_bytes, rot)
 
-    # Persist the latest captured photo for web chat display
-    try:
-        LAST_PHOTO_PATH.parent.mkdir(parents=True, exist_ok=True)
-        LAST_PHOTO_PATH.write_bytes(image_bytes)
-        record_new_photo()
-    except Exception as e:
-        logger.warning("Failed to save last_photo.jpg: %r", e)
+    origin = request.headers.get("x-photo-origin", "")
+    if origin not in ("", "button", "web", "telegram"):
+        raise HTTPException(422, "Unknown photo origin")
+    if origin and not device_id:
+        raise HTTPException(422, "Device ID is required for photo routing")
+
+    # Legacy firmware sends no origin. Routed requests use a saved button
+    # destination or the explicit conversation from which the tool ran.
+    web = origin in ("", "web")
+    chat_id = None
+    if origin == "button":
+        device = store.get_config(device_id)["device"]
+        destination = device.get("photo_destination", "web")
+        web = destination != "telegram"
+        if destination in ("telegram", "both"):
+            saved_chat = device.get("photo_telegram_chat_id", "")
+            if saved_chat in registry.chats_for_device(device_id):
+                chat_id = saved_chat
+    elif origin == "telegram":
+        target = request.headers.get("x-photo-chat-id", "")
+        if target not in registry.chats_for_device(device_id):
+            raise HTTPException(403, "Telegram chat is not bound to this device")
+        chat_id = target
+    elif not origin and device_id:
+        chat_id = registry.primary_chat_for_device(device_id)
+
+    image_url = None
+    if web:
+        try:
+            image_url = await asyncio.to_thread(_save_web_photo, image_bytes)
+        except OSError as error:
+            logger.warning("Failed to save Web Chat photo: %r", error)
+
+    gw = get_gateway() if chat_id else None
+
+    async def send_photo_to_telegram(caption: str) -> bool:
+        if not gw or not chat_id:
+            return False
+        try:
+            return bool(await gw.send_photo(chat_id, image_bytes, caption=caption))
+        except Exception as error:
+            logger.warning("Failed to send Telegram photo: %r", error)
+            return False
+
+    async def send_photo_to_web(text: str) -> bool:
+        if not web or not image_url:
+            return False
+        return await _broadcast_to_web_chat("dashboard", text, image_url, device_id=device_id)
+
+    def delivery_label(web_sent: bool, telegram_sent: bool) -> str:
+        if web_sent and telegram_sent:
+            return "Web + Telegram"
+        if web_sent:
+            return "Web Chat"
+        if telegram_sent:
+            return "Telegram"
+        return "Delivery failed"
 
     # Check X-Query-B64 header if query parameter is empty
     b64_query = request.headers.get("x-query-b64", "").strip()
@@ -683,51 +774,25 @@ async def vision_query(
 
     clean_query = (query or "").strip()
 
-    # Resolve bound Telegram chat
-    chat_id = None
-    if device_id:
-        chat_id = registry.primary_chat_for_device(device_id)
-    if not chat_id and registry.chat_to_device:
-        chat_id = next(iter(registry.chat_to_device.keys()))
-
-    gw = get_gateway()
-
-    # -------------------------------------------------------------
-    # 1. Rule-based / Snapshot Branch: Capture only or explicit snapshot
-    # -------------------------------------------------------------
     if not clean_query or clean_query.startswith("📸") or "snapshot" in clean_query.lower():
-        rule_reply = "Photo captured successfully."
-        rule_caption = f"📸 [Photo Captured]\n{rule_reply}"
-        if gw and chat_id and chat_id != "dashboard":
-            try:
-                await gw.send_photo(chat_id, image_bytes, caption=rule_caption)
-                logger.info("Sent rule-based photo to Telegram chat %s", chat_id)
-            except Exception as e:
-                logger.warning("Failed to send rule-based photo to Telegram: %r", e)
+        web_sent, telegram_sent = await asyncio.gather(
+            send_photo_to_web(""),
+            send_photo_to_telegram(""),
+        )
+        sent = web_sent or telegram_sent
         return {
-            "ok": True,
+            "ok": sent,
             "rule_based": True,
-            "reply": rule_reply,
+            "reply": "Photo captured successfully." if sent else "Photo captured, but delivery failed.",
             "oled_l1": "Photo Captured",
-            "oled_l2": "Sent to Telegram",
-            "image_url": f"/api/camera/last-photo?t={int(time.time() * 1000)}",
+            "oled_l2": delivery_label(web_sent, telegram_sent),
+            "image_url": image_url,
+            "delivered": {"web": web_sent, "telegram": telegram_sent},
         }
 
-    # -------------------------------------------------------------
-    # 2. Capture & Ask Branch: Photo + User Voice Question
-    # -------------------------------------------------------------
-    user_caption = f"👤 You asked:\n\"{clean_query}\""
-    photo_task: asyncio.Task | None = None
-    if gw and chat_id and chat_id != "dashboard":
-        async def _send_question_photo() -> None:
-            try:
-                await gw.send_photo(chat_id, image_bytes, caption=user_caption)
-                logger.info("Sent user question photo to Telegram chat %s: %s", chat_id, clean_query)
-            except Exception as e:
-                logger.warning("Failed to send question photo to Telegram: %r", e)
-
-        # Upload photo concurrently with Vision LLM inference.
-        photo_task = asyncio.create_task(_send_question_photo())
+    # Upload the question photo while the Vision LLM analyzes it.
+    user_caption = f'👤 You asked:\n"{clean_query}"'
+    photo_task = asyncio.create_task(send_photo_to_telegram(user_caption))
 
     # Call Vision LLM
     cfg = gateway_settings.llm_config()
@@ -827,32 +892,24 @@ async def vision_query(
         oled_l1 = _clean_oled_line(clean_query or "Vision Query")
         oled_l2 = _clean_oled_line(ai_reply)
 
-    # Wait for question photo upload (already running in parallel) before posting reply,
-    # then send Telegram text & Web Chat broadcast concurrently.
-    if photo_task is not None:
-        await photo_task
-
-    async def _send_tg_reply() -> None:
-        if gw and chat_id and chat_id != "dashboard":
-            try:
-                await gw.send_text(chat_id, f"🤖 ESPET: {ai_reply}")
-                logger.info("Sent AI reply to Telegram chat %s: %.60s", chat_id, ai_reply)
-            except Exception as e:
-                logger.warning("Failed to send AI reply to Telegram: %r", e)
-
-    async def _send_web_reply() -> None:
+    async def send_telegram_answer() -> bool:
+        if not await photo_task:
+            return False
         try:
-            from api.cloud_router import _broadcast_to_web_chat
-            await _broadcast_to_web_chat(chat_id or "dashboard", f"🤖 ESPET: {ai_reply}")
-        except Exception as e:
-            logger.debug("Web chat broadcast skipped: %r", e)
+            await gw.send_text(chat_id, f"🤖 ESPET: {ai_reply}")
+        except Exception as error:
+            logger.warning("Failed to send Telegram vision answer: %r", error)
+        return True
 
-    await asyncio.gather(_send_tg_reply(), _send_web_reply())
-
+    web_sent, telegram_sent = await asyncio.gather(
+        send_photo_to_web(f"🤖 ESPET: {ai_reply}"),
+        send_telegram_answer(),
+    )
     return {
-        "ok": True,
+        "ok": web_sent or telegram_sent,
         "rule_based": False,
         "reply": ai_reply,
         "oled_l1": oled_l1,
-        "oled_l2": oled_l2,
+        "oled_l2": delivery_label(web_sent, telegram_sent) if origin == "button" else oled_l2,
+        "delivered": {"web": web_sent, "telegram": telegram_sent},
     }

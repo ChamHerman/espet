@@ -1,6 +1,6 @@
 /* Home — the landing surface for new ESPET owners. Answers "is my setup
-   healthy?" at a glance: an onboarding checklist, stat cards, charts derived
-   from existing APIs (no new backend), the device summary and Google OAuth. */
+   healthy?" at a glance: an onboarding checklist, stat cards, charts,
+   the device summary and Google OAuth. */
 
 import { Google } from "@lobehub/icons";
 import { Button, Progress, Statistic } from "antd";
@@ -86,6 +86,17 @@ export function HomeView({ section }: { section?: string }) {
   const { styles: s } = useS();
   const [polling, setPolling] = useState(false);
   const [catalogVersion, setCatalogVersion] = useState(0);
+  const [gatewayStatus, setGatewayStatus] = useState<"checking" | "configured" | "missing" | "unavailable">("checking");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    client.gatewayStatus(controller.signal).then(({ configured }) => {
+      if (!controller.signal.aborted) setGatewayStatus(configured ? "configured" : "missing");
+    }).catch(() => {
+      if (!controller.signal.aborted) setGatewayStatus("unavailable");
+    });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (section) document.getElementById(`sec-${section}`)?.scrollIntoView();
@@ -174,22 +185,20 @@ export function HomeView({ section }: { section?: string }) {
         icon: "sparkles",
       },
       {
-        label: "Device address saved",
-        done: !!localStorage.getItem("espet.deviceAddr"),
-        hint: "Lets the dashboard reach the device's live chat.",
-        action: () => go("#device"),
-        icon: "cpu",
-      },
-      {
         label: "Cloud Gateway & LLM configured",
-        done: false,
-        hint: "Hybrid mode: Telegram polling & LLM relay on the server.",
-        action: () => { window.location.href = "/cloud"; },
+        done: gatewayStatus === "configured",
+        hint: {
+          checking: "Checking server configuration…",
+          configured: "Telegram polling and LLM relay are configured on the server.",
+          missing: "Enable the Telegram gateway and configure the LLM relay on the server.",
+          unavailable: "Could not check server configuration.",
+        }[gatewayStatus],
+        action: gatewayStatus === "missing" ? () => { window.location.href = "/cloud"; } : undefined,
         icon: "bot",
       },
     ];
     return items;
-  }, [health, auth, config, loginWithGoogle]);
+  }, [health, auth, config, gatewayStatus, loginWithGoogle]);
 
   const doneCount = checklist.filter((c) => c.done).length;
 

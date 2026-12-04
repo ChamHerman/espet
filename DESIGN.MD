@@ -158,6 +158,10 @@ Place the speaker volume slider below Speaker voice. Use a labeled native
 range input with the monochrome accent, a 40 px control height, and the
 current percentage beside the label. Save the value with Device settings.
 
+Place the camera-button destination in Device settings. Use the standard
+Select control for Web Chat, Telegram, or both. Show the bound Telegram chat
+selector when Telegram is included. Save both values with Device settings.
+
 ### MCP Marketplace cards
 
 Home → MCP Marketplace uses glass cards in a two-column grid that stacks
@@ -234,3 +238,8 @@ Device settings previews the wake phrase and offers pronunciation suggestions in
 The Camera page keeps stream state and view controls visible. Frame rate and orientation use defaults without dashboard controls or readouts.
 
 Home places the full-width Owner Face Profile card immediately below the welcome card. It uses the standard card, status badge, and button styles. The photo preview sits beside the controls on desktop and above them on narrow screens.
+
+Home's Get started checklist uses the server's configuration status for the
+Cloud Gateway & LLM step. Show the check mark when configured and the Set up
+button when settings are missing. Dashboard Chat uses the cloud connection,
+so the checklist and Device settings omit the browser-local device address.
