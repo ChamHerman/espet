@@ -48,13 +48,14 @@ interface JobDraft {
   cron_expr: string;
   at_local: dayjs.Dayjs | null;
   message: string;
-  channel: "system" | "telegram" | "both";
+  out_device: boolean;
+  out_telegram: boolean;
   chat_id: string;
   enabled: boolean;
   delete_after_run: boolean;
 }
 
-const emptyDraft = (): JobDraft => ({
+const emptyDraft = (boundChatId = ""): JobDraft => ({
   name: "",
   ui_trigger: "every",
   execution_mode: "direct",
@@ -64,8 +65,9 @@ const emptyDraft = (): JobDraft => ({
   cron_expr: "0 8 * * *",
   at_local: null,
   message: "",
-  channel: "system",
-  chat_id: "",
+  out_device: true,
+  out_telegram: true,
+  chat_id: boundChatId,
   enabled: true,
   delete_after_run: false,
 });
@@ -151,7 +153,8 @@ const toDraft = (j: Job): JobDraft => {
     cron_expr: j.cron_expr ?? "0 8 * * *",
     at_local: j.at_epoch ? dayjs(j.at_epoch * 1000) : null,
     message: j.message,
-    channel: j.channel === "both" ? "both" : j.channel === "telegram" ? "telegram" : "system",
+    out_device: j.channel === "system" || j.channel === "both",
+    out_telegram: j.channel === "telegram" || j.channel === "both",
     chat_id: j.channel === "telegram" || j.channel === "both" ? j.chat_id : "",
     enabled: Boolean(j.enabled),
     delete_after_run: Boolean(j.delete_after_run),
@@ -174,7 +177,7 @@ const destText = (j: Job) => {
 };
 
 export function ScheduleView() {
-  const { config, patchConfig, toast, confirm, selectedDeviceId } = useApp();
+  const { config, patchConfig, toast, confirm, selectedDeviceId, devices } = useApp();
   const { styles } = useLayout();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Job | null>(null);
@@ -182,14 +185,17 @@ export function ScheduleView() {
   const uiTrigger = Form.useWatch("ui_trigger", form);
   const cronExprWatch = Form.useWatch("cron_expr", form);
   const cronDaysWatch = Form.useWatch("cron_days", form) ?? [1, 2, 3, 4, 5, 6, 0];
-  const channel = Form.useWatch("channel", form);
+  const outDevice = Form.useWatch("out_device", form);
+  const outTelegram = Form.useWatch("out_telegram", form);
   const intervalWatch = Form.useWatch("interval_s", form);
+  const boundTelegramChatId =
+    devices.find((d) => d.device_id === selectedDeviceId)?.telegram_chat_id || "";
 
   useEffect(() => {
     if (open) {
-      form.setFieldsValue(editing ? toDraft(editing) : emptyDraft());
+      form.setFieldsValue(editing ? toDraft(editing) : emptyDraft(boundTelegramChatId));
     }
-  }, [open, editing, form]);
+  }, [open, editing, form, boundTelegramChatId]);
 
   if (!config) return null;
 
@@ -215,6 +221,22 @@ export function ScheduleView() {
     } catch {
       return;
     }
+    if (!v.out_device && !v.out_telegram) {
+      toast("Enable at least one output (OLED + Voice or Telegram).", "error");
+      return;
+    }
+    const resolvedChatId = (v.chat_id || boundTelegramChatId || "").trim();
+    if (v.out_telegram && !resolvedChatId) {
+      toast(
+        "Telegram is enabled, but no Telegram chat is bound to this ESPET. Pair in Telegram first or disable Telegram output.",
+        "error"
+      );
+      return;
+    }
+
+    const derivedChannel: Job["channel"] =
+      v.out_device && v.out_telegram ? "both" : v.out_telegram ? "telegram" : "system";
+
     const backendKind: Job["kind"] =
       v.ui_trigger === "at" ? "at" : v.ui_trigger === "every" ? "every" : "cron";
 
@@ -223,8 +245,8 @@ export function ScheduleView() {
       kind: backendKind,
       execution_mode: v.execution_mode,
       message: v.message.trim(),
-      channel: v.channel,
-      chat_id: v.channel === "telegram" || v.channel === "both" ? v.chat_id.trim() : "cron",
+      channel: derivedChannel,
+      chat_id: derivedChannel === "system" ? "cron" : resolvedChatId,
       enabled: v.enabled,
       delete_after_run: backendKind === "at" ? v.delete_after_run : false,
     };
@@ -469,26 +491,49 @@ export function ScheduleView() {
               placeholder="Remind me to drink water — or ask ESPET to check unread emails"
             />
           </Form.Item>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            <Form.Item name="channel" label="Deliver reply via">
-              <Select
-                options={[
-                  { value: "system", label: "Device (OLED + voice)" },
-                  { value: "telegram", label: "Telegram" },
-                  { value: "both", label: "Both (Device + Telegram)" },
-                ]}
-              />
-            </Form.Item>
-            {(channel === "telegram" || channel === "both") && (
+          <Form.Item label="Delivery outputs">
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Form.Item name="out_device" valuePropName="checked" noStyle>
+                  <Switch />
+                </Form.Item>
+                <span style={{ color: "#d4d4d4" }}>OLED + Voice</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Form.Item name="out_telegram" valuePropName="checked" noStyle>
+                  <Switch />
+                </Form.Item>
+                <span style={{ color: "#d4d4d4" }}>
+                  Telegram{boundTelegramChatId ? ` (${boundTelegramChatId})` : " (not bound)"}
+                </span>
+              </div>
+            </div>
+            {outTelegram && !boundTelegramChatId && (
+              <div style={{ marginTop: 8, fontSize: 12, color: "#e6cf94" }}>
+                No Telegram chat is bound to this ESPET yet. Send any message to the Telegram bot to bind, or switch off Telegram for OLED + Voice only.
+              </div>
+            )}
+            {outTelegram && (
               <Form.Item
                 name="chat_id"
                 label="Telegram chat ID"
-                rules={[{ required: true, message: "Chat ID is required" }]}
+                style={{ marginTop: 10, marginBottom: 0 }}
+                rules={[
+                  {
+                    required: !boundTelegramChatId,
+                    message: "Bind Telegram to this ESPET or enter a chat ID",
+                  },
+                ]}
               >
-                <Input className="espet-mono" placeholder="123456789" />
+                <Input className="espet-mono" placeholder={boundTelegramChatId || "Not bound yet"} />
               </Form.Item>
             )}
-          </div>
+            {!outDevice && !outTelegram && (
+              <div style={{ marginTop: 8, fontSize: 12, color: "#eda7a7" }}>
+                Enable at least one output.
+              </div>
+            )}
+          </Form.Item>
           {uiTrigger === "at" && (
             <Form.Item>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

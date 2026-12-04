@@ -207,7 +207,18 @@ async def create_job(
     _key: str = Depends(verify_device_key),
 ):
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
-    cfg, error = store.add_job(body, did)
+    payload = dict(body)
+    if not payload.get("channel"):
+        payload["channel"] = "both"
+    if payload["channel"] in ("both", "telegram") and not str(payload.get("chat_id") or "").strip():
+        bound_chat = registry.primary_chat_for_device(did) or ""
+        if not bound_chat:
+            raise HTTPException(
+                422,
+                "No Telegram chat is bound to this ESPET device. Send a message to the Telegram bot first to pair, or disable Telegram to use OLED + Voice only.",
+            )
+        payload["chat_id"] = bound_chat
+    cfg, error = store.add_job(payload, did)
     if error:
         raise HTTPException(422, error)
     await notify_device_sync(did)
@@ -222,7 +233,16 @@ async def edit_job(
     _key: str = Depends(verify_device_key),
 ):
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
-    cfg, error = store.update_job(job_id, body, did)
+    payload = dict(body)
+    if payload.get("channel") in ("both", "telegram") and not str(payload.get("chat_id") or "").strip():
+        bound_chat = registry.primary_chat_for_device(did) or ""
+        if not bound_chat:
+            raise HTTPException(
+                422,
+                "No Telegram chat is bound to this ESPET device. Send a message to the Telegram bot first to pair, or disable Telegram to use OLED + Voice only.",
+            )
+        payload["chat_id"] = bound_chat
+    cfg, error = store.update_job(job_id, payload, did)
     if error:
         status = 404 if "not found" in error else 422
         raise HTTPException(status, error)

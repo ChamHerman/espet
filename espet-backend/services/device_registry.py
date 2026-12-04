@@ -135,6 +135,11 @@ class DeviceRegistry:
                 item = dict(d)
                 if did in self.connections:
                     item["online"] = True
+                bound_chat = next(
+                    (cid for cid, bound_did in self.chat_to_device.items() if bound_did == did),
+                    "",
+                )
+                item["telegram_chat_id"] = bound_chat
                 res.append(item)
             res.sort(key=lambda x: str(x.get("last_seen", "")), reverse=True)
             return res

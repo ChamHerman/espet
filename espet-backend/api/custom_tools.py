@@ -1494,19 +1494,27 @@ async def execute_manage_schedules(arguments: dict) -> dict:
 
         kind = _normalize_schedule_kind(arguments)
         execution_mode = _infer_execution_mode(arguments, name, message)
-        raw_channel = str(arguments.get("channel") or "system").strip().lower()
+        raw_channel = str(arguments.get("channel") or "both").strip().lower()
         if raw_channel in ("both", "all", "oled+voice+telegram", "oled_and_telegram", "system+telegram"):
             channel = "both"
-        elif raw_channel in ("system", "telegram"):
-            channel = raw_channel
-        else:
+        elif raw_channel in ("system", "oled", "voice", "oled+voice", "device"):
             channel = "system"
+        elif raw_channel == "telegram":
+            channel = "telegram"
+        else:
+            channel = "both"
         chat_id = str(arguments.get("chat_id") or "").strip()
         if channel in ("telegram", "both"):
             if not chat_id or chat_id in ("cron", "voice", "dashboard"):
                 chat_id = registry.primary_chat_for_device(did) or ""
             if not chat_id:
-                return {"error": "Telegram delivery requires a valid chat_id or paired Telegram chat"}
+                return {
+                    "error": (
+                        "Default OLED + Voice + Telegram delivery is blocked because no Telegram chat ID "
+                        "is bound to this ESPET yet. Send any message to the Telegram bot first to bind, "
+                        "or explicitly request OLED + Voice only (channel='system')."
+                    )
+                }
         else:
             chat_id = "cron"
 
@@ -1926,8 +1934,8 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "channel": {
                 "type": "string",
-                "enum": ["system", "telegram", "both"],
-                "description": "Delivery channel: 'system' (Device OLED + voice), 'telegram', or 'both' (Device OLED + voice AND Telegram)"
+                "enum": ["both", "system", "telegram"],
+                "description": "Delivery outputs: 'both' (default: OLED + Voice AND Telegram), 'system' (OLED + Voice only), or 'telegram' (Telegram only)"
             },
             "chat_id": {
                 "type": "string",

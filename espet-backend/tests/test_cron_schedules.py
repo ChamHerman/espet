@@ -80,7 +80,10 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         did = "ESP-CRUD1"
         future_epoch = int(time.time()) + 7200
 
-        with patch.object(custom_tools, "notify_device_sync", AsyncMock(return_value=True)) as notify:
+        with (
+            patch.object(custom_tools, "notify_device_sync", AsyncMock(return_value=True)) as notify,
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="99887766"),
+        ):
             # 1. Create recurring job using natural aliases
             res = await custom_tools.execute_manage_schedules(
                 {
@@ -504,6 +507,7 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         with (
             patch("api.custom_tools.time.time", return_value=now0),
             patch("api.custom_tools.notify_device_sync", AsyncMock()),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="99887766"),
         ):
             res_agent = await custom_tools.execute_manage_schedules({
                 "action": "create",
@@ -728,6 +732,7 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         with (
             patch("api.custom_tools.time.time", return_value=now0),
             patch("api.custom_tools.notify_device_sync", AsyncMock()),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="555666"),
         ):
             # Even if LLM mistakenly passes execution_mode='agent' on passive reminders, backend overrides to 'direct'
             r1 = await custom_tools.execute_manage_schedules({
@@ -831,6 +836,87 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         tool_names = [t["function"]["name"] for t in sent_payloads[0]["tools"]]
         self.assertNotIn("manage_schedules", tool_names)
         self.assertIn("gpio_write", tool_names)
+
+    async def test_default_both_output_requires_bound_telegram_or_explicit_system(self):
+        from fastapi import HTTPException
+        from api.config_router import create_job
+
+        with (
+            patch("api.custom_tools.notify_device_sync", AsyncMock()),
+            patch("api.config_router.notify_device_sync", AsyncMock()),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value=""),
+            patch("api.config_router.registry.primary_chat_for_device", return_value=""),
+        ):
+            # Default omitted channel -> 'both' -> blocked when Telegram not bound
+            res_blocked = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Drink water",
+                "schedule_type": "at",
+                "in_seconds": 120,
+                "message": "Drink water",
+                "device_id": "ESP-UNBOUND",
+            })
+            self.assertIn("error", res_blocked)
+            self.assertIn("bound", res_blocked["error"].lower())
+
+            # UI POST /api/ui/jobs with default omitted channel -> HTTP 422 when unbound
+            with self.assertRaises(HTTPException) as ctx:
+                await create_job(
+                    body={
+                        "name": "UI default",
+                        "kind": "every",
+                        "interval_s": 120,
+                        "message": "Test",
+                    },
+                    device_id="ESP-UNBOUND",
+                    _key="ok",
+                )
+            self.assertEqual(ctx.exception.status_code, 422)
+
+            # Explicit OLED+Voice only ('system') succeeds even when Telegram is unbound
+            res_sys = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "OLED only",
+                "schedule_type": "at",
+                "in_seconds": 120,
+                "channel": "system",
+                "message": "Stretch",
+                "device_id": "ESP-UNBOUND",
+            })
+            self.assertEqual(res_sys["status"], "success")
+            self.assertEqual(res_sys["job"]["channel"], "system")
+
+        # When Telegram IS bound, default omitted channel resolves to 'both' + bound chat_id
+        with (
+            patch("api.custom_tools.notify_device_sync", AsyncMock()),
+            patch("api.config_router.notify_device_sync", AsyncMock()),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="777888"),
+            patch("api.config_router.registry.primary_chat_for_device", return_value="777888"),
+        ):
+            res_ai = await custom_tools.execute_manage_schedules({
+                "action": "create",
+                "name": "Default both AI",
+                "schedule_type": "at",
+                "in_seconds": 120,
+                "message": "Wake up",
+                "device_id": "ESP-BOUND",
+            })
+            self.assertEqual(res_ai["job"]["channel"], "both")
+            self.assertEqual(res_ai["job"]["chat_id"], "777888")
+
+            res_ui = await create_job(
+                body={
+                    "name": "Default both UI",
+                    "kind": "every",
+                    "interval_s": 120,
+                    "message": "Stand up",
+                },
+                device_id="ESP-BOUND",
+                _key="ok",
+            )
+            self.assertTrue(res_ui["ok"])
+            self.assertEqual(res_ui["jobs"][-1]["channel"], "both")
+            self.assertEqual(res_ui["jobs"][-1]["chat_id"], "777888")
 
 
 if __name__ == "__main__":
