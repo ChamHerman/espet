@@ -3,6 +3,7 @@
 
 import { Button, Input, Select } from "antd";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { client } from "../api";
 import { Icon } from "../components/Icon";
 import { SectionDirtyChip } from "../components/StatusChips";
@@ -18,6 +19,46 @@ const PHOTO_DESTINATIONS: { value: PhotoDestination; label: string }[] = [
   { value: "telegram", label: "Telegram" },
   { value: "both", label: "Web Chat and Telegram" },
 ];
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 600,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            color: "#737373",
+          }}
+        >
+          {title}
+        </span>
+        <span style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.07)" }} />
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Field({ label, hint, aside, children }: {
+  label: string;
+  hint?: ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ fontSize: 12, color: "#a3a3a3" }}>{label}</span>
+        {aside}
+      </div>
+      {children}
+      {hint && <div style={{ fontSize: 12, lineHeight: 1.5, color: "#737373" }}>{hint}</div>}
+    </div>
+  );
+}
 
 export function DeviceView() {
   const { config, selectedDeviceId, patchConfig, setDirty, toast } = useApp();
@@ -180,196 +221,192 @@ export function DeviceView() {
             <SectionDirtyChip section="device" />
           </div>
         </div>
-        <div className={`${styles.grid} ${styles.cols2}`} style={{ marginBottom: 14 }}>
-          <div>
-            <div style={{ fontSize: 12, color: "#a3a3a3", marginBottom: 4 }}>
-              Device name
-            </div>
-            <Input
-              maxLength={31}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setPronunciation(e.target.value.trim() === dev.name ? dev.wake_pronunciation ?? "" : "");
-                setSuggestions([]);
-                setDirty(
-                  "device",
-                  e.target.value.trim() !== dev.name ||
-                    volumeDirty || photoDirty ||
-                    speakerVoice !== (dev.tts_voice ?? "") ||
-                    tz !== dev.timezone ||
-                    interval !== dev.sync_interval_s
-                );
-              }}
-            />
-            <div style={{ fontSize: 12, color: "#737373", marginTop: 4 }}>
-              Wake phrase after saving: Hey {pronunciation || name.trim() || "…"}
-            </div>
-            {(suggestions.length > 0 || pronunciation) && (
-              <div style={{ marginTop: 8 }}>
-                <div className={styles.meta}>
-                  {suggestions.length > 0
-                    ? "No English dictionary entry. Choose what to say to wake the device."
-                    : "Wake pronunciation"}
-                </div>
+        <div className={styles.stack} style={{ gap: 24 }}>
+          <Group title="Identity">
+            <div className={`${styles.grid} ${styles.cols2}`}>
+              <Field
+                label="Device name"
+                hint={`Wake phrase after saving: Hey ${pronunciation || name.trim() || "…"}`}
+              >
+                <Input
+                  maxLength={31}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setPronunciation(e.target.value.trim() === dev.name ? dev.wake_pronunciation ?? "" : "");
+                    setSuggestions([]);
+                    setDirty(
+                      "device",
+                      e.target.value.trim() !== dev.name ||
+                        volumeDirty || photoDirty ||
+                        speakerVoice !== (dev.tts_voice ?? "") ||
+                        tz !== dev.timezone ||
+                        interval !== dev.sync_interval_s
+                    );
+                  }}
+                />
+                {(suggestions.length > 0 || pronunciation) && (
+                  <div style={{ marginTop: 8 }}>
+                    <div style={{ fontSize: 12, color: "#737373", marginBottom: 4 }}>
+                      {suggestions.length > 0
+                        ? "No English dictionary entry. Choose what to say to wake the device."
+                        : "Wake pronunciation"}
+                    </div>
+                    <Select
+                      aria-label="Wake pronunciation"
+                      style={{ width: "100%" }}
+                      placeholder="Choose a wake pronunciation"
+                      value={pronunciation || undefined}
+                      allowClear
+                      onChange={(value) => {
+                        setPronunciation(value ?? "");
+                        setDirty("device", true);
+                      }}
+                      options={[...new Set([...suggestions, ...(pronunciation ? [pronunciation] : [])])]
+                        .map((value) => ({ value, label: value }))}
+                    />
+                  </div>
+                )}
+              </Field>
+              <Field
+                label="Timezone"
+                hint={`Browser is in ${Intl.DateTimeFormat().resolvedOptions().timeZone}. Applied on the device via TZ.`}
+              >
                 <Select
-                  aria-label="Wake pronunciation"
-                  style={{ width: "100%", marginTop: 4 }}
-                  placeholder="Choose a wake pronunciation"
-                  value={pronunciation || undefined}
-                  allowClear
+                  style={{ width: "100%" }}
+                  value={tz}
+                  onChange={(v) => {
+                    setTz(v);
+                    setDirty(
+                      "device",
+                      volumeDirty || photoDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || v !== dev.timezone || interval !== dev.sync_interval_s
+                    );
+                  }}
+                  options={[
+                    ...TIMEZONES.map((t) => ({ value: t, label: t })),
+                    ...(TIMEZONES.includes(dev.timezone)
+                      ? []
+                      : [{ value: dev.timezone, label: dev.timezone }]),
+                  ]}
+                />
+              </Field>
+            </div>
+          </Group>
+
+          <Group title="Sync, audio & camera">
+            <div className={`${styles.grid} ${styles.cols2}`}>
+              <Field
+                label="Config sync interval"
+                hint="How often the ESP32 pulls this config (it also pulls once at boot)."
+              >
+                <Select
+                  style={{ width: "100%" }}
+                  value={interval}
+                  onChange={(v) => {
+                    setIntervalS(v);
+                    setDirty(
+                      "device",
+                      volumeDirty || photoDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || tz !== dev.timezone || v !== dev.sync_interval_s
+                    );
+                  }}
+                  options={[
+                    ...SYNC_INTERVALS.map((s) => ({ value: s, label: `Every ${humanInterval(s)}` })),
+                    ...(SYNC_INTERVALS.includes(dev.sync_interval_s)
+                      ? []
+                      : [
+                          {
+                            value: dev.sync_interval_s,
+                            label: `Every ${humanInterval(dev.sync_interval_s)} (custom)`,
+                          },
+                        ]),
+                  ]}
+                />
+              </Field>
+              <Field
+                label="Speaker voice"
+                hint="Voice replies use this setting after saving. Restart ESPET to refresh the “Yes?” wake prompt."
+              >
+                <Select
+                  aria-label="Speaker voice"
+                  style={{ width: "100%" }}
+                  value={speakerVoice}
+                  options={speakerVoices}
+                  disabled={speakerVoices.length === 0}
                   onChange={(value) => {
-                    setPronunciation(value ?? "");
+                    setSpeakerVoice(value);
                     setDirty("device", true);
                   }}
-                  options={[...new Set([...suggestions, ...(pronunciation ? [pronunciation] : [])])]
-                    .map((value) => ({ value, label: value }))}
                 />
-              </div>
-            )}
-          </div>
-          <div>
-            <div style={{ fontSize: 12, color: "#a3a3a3", marginBottom: 4 }}>
-              Timezone
+              </Field>
+              <Field
+                label="Speaker volume"
+                aside={<span className="espet-mono" aria-hidden="true">{speakerVolume}%</span>}
+                hint="100% is the default. Changes apply to new voice replies after saving."
+              >
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  value={speakerVolume}
+                  aria-label="Speaker volume"
+                  aria-valuetext={`${speakerVolume}%`}
+                  style={{ accentColor: "var(--espet-accent)", width: "100%", height: 32, margin: 0 }}
+                  onChange={(event) => {
+                    const value = event.currentTarget.valueAsNumber;
+                    setSpeakerVolume(value);
+                    setDirty("device", otherSettingsDirty || photoDirty || value !== savedSpeakerVolume);
+                  }}
+                />
+              </Field>
+              <Field
+                label="Camera button sends to"
+                hint={
+                  needsTelegramChat && telegramChats.length === 0
+                    ? "Bind a Telegram chat to this device on the Cloud page first."
+                    : "Applies to captures started with the device’s camera button."
+                }
+              >
+                <Select<PhotoDestination>
+                  aria-label="Camera button sends to"
+                  style={{ width: "100%" }}
+                  value={photoDestination}
+                  options={PHOTO_DESTINATIONS}
+                  onChange={(destination) => {
+                    const chat = photoTelegramChat || (telegramChats.length === 1 ? telegramChats[0] : "");
+                    setPhotoDestination(destination);
+                    setPhotoTelegramChat(chat);
+                    setDirty("device", otherSettingsDirty || volumeDirty ||
+                      destination !== savedPhotoDestination || (destination !== "web" && chat !== savedPhotoChat));
+                  }}
+                />
+                {needsTelegramChat && (
+                  <Select<string>
+                    aria-label="Camera button Telegram chat"
+                    placeholder="Choose a bound Telegram chat"
+                    style={{ width: "100%", marginTop: 8 }}
+                    value={photoTelegramChat || undefined}
+                    options={telegramChats.map((chatId) => ({ value: chatId, label: `Telegram chat ${chatId}` }))}
+                    onChange={(chatId) => {
+                      setPhotoTelegramChat(chatId);
+                      setDirty("device", otherSettingsDirty || volumeDirty ||
+                        photoDestination !== savedPhotoDestination || chatId !== savedPhotoChat);
+                    }}
+                  />
+                )}
+              </Field>
             </div>
-            <Select
-              style={{ width: "100%" }}
-              value={tz}
-              onChange={(v) => {
-                setTz(v);
-                setDirty(
-                  "device",
-                  volumeDirty || photoDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || v !== dev.timezone || interval !== dev.sync_interval_s
-                );
-              }}
-              options={[
-                ...TIMEZONES.map((t) => ({ value: t, label: t })),
-                ...(TIMEZONES.includes(dev.timezone)
-                  ? []
-                  : [{ value: dev.timezone, label: dev.timezone }]),
-              ]}
-            />
-            <div style={{ fontSize: 12, color: "#737373", marginTop: 4 }}>
-              Browser is in {Intl.DateTimeFormat().resolvedOptions().timeZone}.
-              Applied on the device via TZ.
-            </div>
+          </Group>
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <Button
+              type="primary"
+              disabled={!dirty || !name.trim() || (photoDirty && !photoSelectionValid)}
+              icon={<Icon name="save" size={15} />}
+              onClick={save}
+            >
+              Save device settings
+            </Button>
           </div>
-        </div>
-        <div style={{ marginBottom: 6, maxWidth: 420 }}>
-          <div style={{ fontSize: 12, color: "#a3a3a3", marginBottom: 4 }}>
-            Config sync interval
-          </div>
-          <Select
-            style={{ width: "100%" }}
-            value={interval}
-            onChange={(v) => {
-              setIntervalS(v);
-              setDirty(
-                "device",
-                volumeDirty || photoDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || tz !== dev.timezone || v !== dev.sync_interval_s
-              );
-            }}
-            options={[
-              ...SYNC_INTERVALS.map((s) => ({ value: s, label: `Every ${humanInterval(s)}` })),
-              ...(SYNC_INTERVALS.includes(dev.sync_interval_s)
-                ? []
-                : [
-                    {
-                      value: dev.sync_interval_s,
-                      label: `Every ${humanInterval(dev.sync_interval_s)} (custom)`,
-                    },
-                  ]),
-            ]}
-          />
-          <div style={{ fontSize: 12, color: "#737373", marginTop: 4 }}>
-            How often the ESP32 pulls this config (it also pulls once at boot).
-          </div>
-        </div>
-        <div style={{ marginTop: 14, maxWidth: 420 }}>
-          <div className={styles.meta}>Speaker voice</div>
-          <Select
-            aria-label="Speaker voice"
-            style={{ width: "100%", marginTop: 4 }}
-            value={speakerVoice}
-            options={speakerVoices}
-            disabled={speakerVoices.length === 0}
-            onChange={(value) => {
-              setSpeakerVoice(value);
-              setDirty("device", true);
-            }}
-          />
-          <div className={styles.meta} style={{ marginTop: 4 }}>
-            Voice replies use this setting after saving. Restart ESPET to refresh the “Yes?” wake prompt.
-          </div>
-        </div>
-        <div style={{ marginTop: 14, maxWidth: 420 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-            <label htmlFor="speaker-volume" className={styles.meta}>Speaker volume</label>
-            <span className="espet-mono" aria-hidden="true">{speakerVolume}%</span>
-          </div>
-          <input
-            id="speaker-volume"
-            type="range"
-            min={0}
-            max={200}
-            value={speakerVolume}
-            aria-valuetext={`${speakerVolume}%`}
-            aria-describedby="speaker-volume-hint"
-            style={{ accentColor: "var(--espet-accent)", width: "100%", height: 40, margin: 0 }}
-            onChange={(event) => {
-              const value = event.currentTarget.valueAsNumber;
-              setSpeakerVolume(value);
-              setDirty("device", otherSettingsDirty || photoDirty || value !== savedSpeakerVolume);
-            }}
-          />
-          <div id="speaker-volume-hint" className={styles.meta}>
-            100% is the default. Changes apply to new voice replies after saving.
-          </div>
-        </div>
-        <div style={{ marginTop: 14, maxWidth: 420 }}>
-          <div className={styles.meta}>Camera button sends to</div>
-          <Select<PhotoDestination>
-            aria-label="Camera button sends to"
-            style={{ width: "100%", marginTop: 4 }}
-            value={photoDestination}
-            options={PHOTO_DESTINATIONS}
-            onChange={(destination) => {
-              const chat = photoTelegramChat || (telegramChats.length === 1 ? telegramChats[0] : "");
-              setPhotoDestination(destination);
-              setPhotoTelegramChat(chat);
-              setDirty("device", otherSettingsDirty || volumeDirty ||
-                destination !== savedPhotoDestination || (destination !== "web" && chat !== savedPhotoChat));
-            }}
-          />
-          {needsTelegramChat && (
-            <Select<string>
-              aria-label="Camera button Telegram chat"
-              placeholder="Choose a bound Telegram chat"
-              style={{ width: "100%", marginTop: 8 }}
-              value={photoTelegramChat || undefined}
-              options={telegramChats.map((chatId) => ({ value: chatId, label: `Telegram chat ${chatId}` }))}
-              onChange={(chatId) => {
-                setPhotoTelegramChat(chatId);
-                setDirty("device", otherSettingsDirty || volumeDirty ||
-                  photoDestination !== savedPhotoDestination || chatId !== savedPhotoChat);
-              }}
-            />
-          )}
-          <div className={styles.meta} style={{ marginTop: 4 }}>
-            {needsTelegramChat && telegramChats.length === 0
-              ? "Bind a Telegram chat to this device on the Cloud page first."
-              : "Applies to captures started with the device’s camera button."}
-          </div>
-        </div>
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-          <Button
-            type="primary"
-            disabled={!dirty || !name.trim() || (photoDirty && !photoSelectionValid)}
-            icon={<Icon name="save" size={15} />}
-            onClick={save}
-          >
-            Save device settings
-          </Button>
         </div>
       </Card>
 

@@ -124,6 +124,11 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
 - Radius scale: 999 (pills/chips) · 20-22 (nav, modal) · 16 (cards, frames) ·
   12-14 (inputs, sections; antd `borderRadius: 14`).
 - Spacing: card padding 20, stacks 18-30, grids 16.
+- **Settings forms**: never one narrow column under a full-width card. Group
+  fields under an 11 px uppercase section label with a hairline rule, and lay
+  the fields out in the shared `cols2` grid (collapses to one column at the
+  820 px breakpoint). Label 12 px `#a3a3a3` above the control, hint 12 px
+  `#737373` under it; the card's Save button sits right-aligned on its own row.
 - Control height: global `controlHeight: 40` — inputs, selects, segmented and
   buttons all share one 40 px middle size (so `addonBefore` groups line up
   with their Save button); small controls use `controlHeightSM`.
