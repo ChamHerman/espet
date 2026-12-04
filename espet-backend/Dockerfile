@@ -2,6 +2,7 @@ FROM python:3.11-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    TZ=Asia/Kuala_Lumpur \
     PIP_NO_CACHE_DIR=1 \
     DEBIAN_FRONTEND=noninteractive \
     OMP_NUM_THREADS=2 \
@@ -20,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libgles2 \
     libegl1 \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies first (cached across code-only commits)

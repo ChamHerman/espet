@@ -527,10 +527,13 @@ async def _tc13_device_registry_and_sync():
         }))
         await asyncio.sleep(0.1)
 
-        # Verify config for ESP-SYNC01 reflects reported memory and jobs
+        # Verify config bundle reflects reported memory and keeps jobs backend-only,
+        # while /api/ui/jobs stores the reported jobs.
         cfg = http.get("/api/config?device_id=ESP-SYNC01").json()
         assert cfg["memory_md"] == report_memory
-        assert any(j["id"] == "devj01" for j in cfg["jobs"])
+        assert cfg["jobs"] == []
+        ui_jobs = http.get("/api/ui/jobs?device_id=ESP-SYNC01").json()["jobs"]
+        assert any(j["id"] == "devj01" for j in ui_jobs)
 
         # 4. Trigger sync-now from backend
         sync_resp = http.post("/api/config/sync-now", json={"device_id": "ESP-SYNC01"}).json()

@@ -254,7 +254,7 @@ async def execute_list_events(arguments: dict) -> dict:
         limit = 10
 
     import datetime
-    now_iso = datetime.datetime.utcnow().isoformat() + "Z"
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
     async with httpx.AsyncClient() as client:
         resp = await client.get(
@@ -1357,19 +1357,74 @@ def _resolve_at_schedule(arguments: dict, device_tz: str) -> tuple[int, str] | t
         if re.match(r"^\d{1,2}:\d{2}(:\d{2})?$", raw):
             today = datetime.now(tz=tz).date().isoformat()
             raw = f"{today}T{raw}"
-        epoch = store.local_to_epoch(raw, device_tz or "Asia/Kuala_Lumpur")
+        epoch = store.local_to_epoch(raw, device_tz or "Asia/Kuala_Lumpur", assume_local_if_z=True)
         dt = datetime.fromtimestamp(epoch, tz=tz)
         return epoch, dt.strftime("%Y-%m-%dT%H:%M:%S")
 
     return None, None
 
 
+def _normalize_days_of_week(raw_days: object) -> str:
+    if not raw_days:
+        return "*"
+    s = str(raw_days).strip().lower()
+    if s in ("*", "all", "everyday", "daily", "every day"):
+        return "*"
+    if s in ("weekday", "weekdays", "mon-fri", "workdays"):
+        return "1-5"
+    if s in ("weekend", "weekends", "sat-sun"):
+        return "0,6"
+    return s.replace(" ", "")
+
+
+def _resolve_cron_expr(arguments: dict) -> str | None:
+    raw = str(arguments.get("cron_expr") or "").strip()
+    if raw and len(raw.split()) == 5:
+        return raw
+    cron_cand = str(arguments.get("cron") or "").strip()
+    if cron_cand and len(cron_cand.split()) == 5:
+        return cron_cand
+    daily_at = str(
+        arguments.get("daily_at") or arguments.get("time_of_day") or arguments.get("time") or ""
+    ).strip()
+    if daily_at:
+        m = re.match(r"^(\d{1,2}):(\d{2})(?::\d{2})?$", daily_at)
+        if m:
+            hh, mm = int(m.group(1)), int(m.group(2))
+            if 0 <= hh <= 23 and 0 <= mm <= 59:
+                dow = _normalize_days_of_week(arguments.get("days_of_week") or arguments.get("days"))
+                return f"{mm} {hh} * * {dow}"
+    return None
+
+
+_AGENT_TASK_HINT_RE = re.compile(
+    r"(?:\bcheck\b|\bread\b|\bsummarize\b|\bsummary\b|\bsearch\b|\bfind\b|\bget\b|\bfetch\b|"
+    r"\bhow many\b|\bemail\b|\bgmail\b|\binbox\b|\bcalendar\b|\bdrive\b|\bweather\b|\bnews\b|"
+    r"\bbrief(?:ing)?\b|\bled\b|\bgpio\b|\blight\b|\bcamera\b|\bphoto\b|\bsnapshot\b|\bbutton\b|"
+    r"\bstatus\b|\bturn on\b|\bturn off\b|\bsend\b|"
+    r"查|总结|摘要|邮件|日历|天气|新闻|简报|开灯|关灯|拍照|状态)",
+    re.IGNORECASE,
+)
+
+
+def _infer_execution_mode(arguments: dict, name: str, message: str) -> str:
+    explicit = str(arguments.get("execution_mode") or arguments.get("mode") or "").strip().lower()
+    if explicit in ("direct", "agent"):
+        return explicit
+    text = f"{name} {message}"
+    return "agent" if _AGENT_TASK_HINT_RE.search(text) else "direct"
+
+
 def _normalize_schedule_kind(arguments: dict) -> str:
     raw = str(arguments.get("kind") or arguments.get("schedule_type") or "").strip().lower()
     if raw in ("at", "once", "one-shot", "oneshot", "one_time", "onetime"):
         return "at"
-    if raw in ("every", "recurring", "repeat", "interval", "cron"):
+    if raw in ("cron", "daily", "weekly", "calendar"):
+        return "cron"
+    if raw in ("every", "recurring", "repeat", "interval"):
         return "every"
+    if any(arguments.get(k) for k in ("cron_expr", "daily_at", "time_of_day")):
+        return "cron"
     if any(arguments.get(k) for k in ("at_epoch", "at_local", "run_at", "datetime", "in_seconds", "delay_s", "in_minutes")):
         return "at"
     return "every"
@@ -1422,13 +1477,14 @@ async def execute_manage_schedules(arguments: dict) -> dict:
 
     if action in ("create", "add"):
         if not name and message:
-            name = message[:31]
+            name = message[:80]
         if not message and name:
             message = name
         if not name or not message:
             return {"error": "Parameters 'name' and 'message' are required to schedule a task"}
 
         kind = _normalize_schedule_kind(arguments)
+        execution_mode = _infer_execution_mode(arguments, name, message)
         raw_channel = str(arguments.get("channel") or "system").strip().lower()
         channel = raw_channel if raw_channel in ("system", "telegram") else "system"
         chat_id = str(arguments.get("chat_id") or "").strip()
@@ -1443,6 +1499,7 @@ async def execute_manage_schedules(arguments: dict) -> dict:
         job_data: dict = {
             "name": name,
             "kind": kind,
+            "execution_mode": execution_mode,
             "message": message,
             "channel": channel,
             "chat_id": chat_id,
@@ -1450,11 +1507,23 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             "delete_after_run": bool(arguments.get("delete_after_run", False)),
         }
 
+        sched_desc = ""
         if kind == "every":
             int_val = _parse_interval_s(arguments)
             if int_val is None:
                 return {"error": "Recurring schedule requires a positive 'interval_s' (minimum 60 seconds)"}
             job_data["interval_s"] = max(60, min(int_val, 30 * 86400))
+            sched_desc = f"every {job_data['interval_s']}s"
+        elif kind == "cron":
+            from services.cron_expr import describe_cron_expr, validate_cron_expr
+            cron_expr = _resolve_cron_expr(arguments)
+            if not cron_expr:
+                return {"error": "Calendar schedule requires 'cron_expr' (5 fields) or 'daily_at' ('HH:MM')"}
+            err = validate_cron_expr(cron_expr)
+            if err:
+                return {"error": f"Invalid cron_expr '{cron_expr}': {err}"}
+            job_data["cron_expr"] = cron_expr
+            sched_desc = f"{describe_cron_expr(cron_expr)} ({dev_tz})"
         else:
             try:
                 at_epoch, at_local = _resolve_at_schedule(arguments, dev_tz)
@@ -1469,15 +1538,17 @@ async def execute_manage_schedules(arguments: dict) -> dict:
                 return {"error": f"One-shot time ({at_local} {dev_tz}) is already in the past"}
             job_data["at_epoch"] = at_epoch
             job_data["at_local"] = at_local
+            sched_desc = f"at {at_local} ({dev_tz})"
 
         cfg, err = store.add_job(job_data, did)
         if err:
             return {"error": err}
         await notify_device_sync(did)
         created = cfg["jobs"][-1] if cfg.get("jobs") else {}
+        mode_label = "Direct Reminder" if execution_mode == "direct" else "AI Agent Task"
         return {
             "status": "success",
-            "message": f"Scheduled job '{created.get('name', name)}' created (id={created.get('id', '?')}).",
+            "message": f"Created {mode_label} '{created.get('name', name)}' (id={created.get('id', '?')}, {sched_desc}).",
             "job": created,
         }
 
@@ -1497,6 +1568,10 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             patch["enabled"] = bool(arguments["enabled"])
         if "delete_after_run" in arguments:
             patch["delete_after_run"] = bool(arguments["delete_after_run"])
+        if arguments.get("execution_mode") in ("direct", "agent"):
+            patch["execution_mode"] = arguments["execution_mode"]
+        elif arguments.get("mode") in ("direct", "agent"):
+            patch["execution_mode"] = arguments["mode"]
         if arguments.get("channel"):
             ch = str(arguments["channel"]).strip().lower()
             if ch in ("system", "telegram"):
@@ -1520,6 +1595,14 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             int_val = _parse_interval_s(arguments)
             if int_val is not None:
                 patch["interval_s"] = max(60, min(int_val, 30 * 86400))
+        elif eff_kind == "cron":
+            cron_expr = _resolve_cron_expr(arguments)
+            if cron_expr:
+                from services.cron_expr import validate_cron_expr
+                err = validate_cron_expr(cron_expr)
+                if err:
+                    return {"error": f"Invalid cron_expr '{cron_expr}': {err}"}
+                patch["cron_expr"] = cron_expr
         elif eff_kind == "at":
             try:
                 at_epoch, at_local = _resolve_at_schedule(arguments, dev_tz)
@@ -1758,8 +1841,10 @@ CUSTOM_TOOLS["manage_skills"] = {
 
 CUSTOM_TOOLS["manage_schedules"] = {
     "description": (
-        "Full CRUD manager for scheduled recurring or one-shot cron jobs synced with both the device and backend dashboard. "
-        "Actions: 'create', 'list', 'update' (edit fields), 'toggle' (enable/disable), 'delete'."
+        "Full CRUD manager for backend-scheduled jobs (up to 500 jobs, evaluated in device timezone e.g. Asia/Kuala_Lumpur). "
+        "Actions: 'create', 'list', 'update', 'toggle', 'delete'. "
+        "Choose execution_mode='direct' for passive human reminders (e.g. drink water, wake up, stretch) and "
+        "execution_mode='agent' when ESPET must run tools/AI (check email/calendar/weather/news, turn on/off LED, take photo)."
     ),
     "input_schema": {
         "type": "object",
@@ -1775,20 +1860,37 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "name": {
                 "type": "string",
-                "description": "Short job name (max 31 chars, e.g. 'water_reminder'; also used to look up job when job_id omitted)"
+                "description": "Job name (max 80 chars, e.g. 'Water reminder'; also used to look up job when job_id omitted)"
             },
             "new_name": {
                 "type": "string",
                 "description": "New job name when renaming during 'update'"
             },
+            "execution_mode": {
+                "type": "string",
+                "enum": ["direct", "agent"],
+                "description": "'direct' = instant zero-AI OLED+voice/Telegram reminder; 'agent' = run AI loop + tools"
+            },
             "schedule_type": {
                 "type": "string",
-                "enum": ["every", "at"],
-                "description": "'every' for recurring interval, 'at' for one-shot"
+                "enum": ["every", "at", "cron"],
+                "description": "'every' for interval, 'at' for one-shot, 'cron' for daily/weekly clock time"
             },
             "interval_s": {
                 "type": "integer",
-                "description": "Interval in seconds for 'every' jobs (minimum 60, e.g. 300 for 5 minutes, 3600 for 1 hour)"
+                "description": "Interval in seconds for 'every' jobs (minimum 60, e.g. 300 for 5 minutes)"
+            },
+            "cron_expr": {
+                "type": "string",
+                "description": "5-field cron expression in device timezone for 'cron' jobs (e.g. '0 8 * * 1-5')"
+            },
+            "daily_at": {
+                "type": "string",
+                "description": "Convenience 24h local time 'HH:MM' for 'cron' jobs (e.g. '08:00')"
+            },
+            "days_of_week": {
+                "type": "string",
+                "description": "Optional days for daily_at: '*', '1-5' (weekdays), '0,6' (weekends), or 'mon,wed,fri'"
             },
             "at_epoch": {
                 "type": "integer",
@@ -1796,7 +1898,7 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "at_local": {
                 "type": "string",
-                "description": "Local ISO datetime in device timezone for 'at' jobs (e.g. '2026-12-03T18:30:00')"
+                "description": "Local ISO datetime in device timezone for 'at' jobs (e.g. '2026-12-04T21:30:00', no 'Z')"
             },
             "in_seconds": {
                 "type": "integer",
@@ -1804,7 +1906,7 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "message": {
                 "type": "string",
-                "description": "Prompt message injected when the job fires to trigger the agent (max 255 chars)"
+                "description": "Reminder text ('direct') or AI prompt ('agent') when job fires (max 1000 chars)"
             },
             "channel": {
                 "type": "string",

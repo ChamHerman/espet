@@ -5,6 +5,8 @@ services:
       dockerfile: Dockerfile
     container_name: espet-backend
     restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Asia/Kuala_Lumpur}
     env_file:
       - .env
     volumes:
