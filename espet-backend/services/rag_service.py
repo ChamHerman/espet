@@ -444,7 +444,8 @@ class RAGService:
                 return {"id": top_id, "action": "duplicate_skipped", "content": content_clean}
 
             # Update existing memory with new content
-            self.update_memory(chunk_id=top_id, content=content_clean, source_type=source_type)
+            if not self.update_memory(chunk_id=top_id, content=content_clean, source_type=source_type):
+                raise RuntimeError(f"Memory {top_id} disappeared during conflict resolution")
             logger.info("Updated existing memory %d (%s -> %s)", top_id, existing_content[:40], content_clean[:40])
             return {"id": top_id, "action": "updated", "content": content_clean, "prev_content": existing_content}
 

@@ -128,7 +128,7 @@ async def put_soul(
     return {"ok": True, "versions": cfg["versions"]}
 
 
-@router.put("/ui/memory", summary="Update MEMORY.md (long-term memory)")
+@router.put("/ui/memory", summary="Update manual notes in working memory")
 async def put_memory(
     body: dict = Body(...),
     device_id: str | None = Query(None),
@@ -140,7 +140,7 @@ async def put_memory(
         raise HTTPException(422, "memory_md is required")
     cfg = store.update_markdown("memory", content, did)
     await notify_device_sync(did)
-    return {"ok": True, "versions": cfg["versions"]}
+    return {"ok": True, "versions": cfg["versions"], "memory_md": cfg["memory_md"]}
 
 
 @router.get("/ui/device/wake-name")

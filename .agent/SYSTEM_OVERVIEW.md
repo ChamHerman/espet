@@ -225,10 +225,10 @@ The compact prompt directs the model to resolve references using recent dialogue
 ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limits against long-term semantic persistence:
 
 1. **Tier 1: On-Device Hot Working Scratchpad (`/spiffs/memory/MEMORY.md`)**:
-   - Strictly bounded (< 3 KB) Markdown file stored on SPIFFS flash.
-   - Read directly into the Core 1 agent loop system prompt on every turn (fast, offline-capable, zero network latency).
-   - Contains high-priority user profile bullets, enduring preferences, and active goals.
-   - Refreshed from the backend via automated distillation (`distill_working_memory`).
+   - Markdown file on SPIFFS. The firmware includes up to 4,095 bytes when it builds the full agent context.
+   - After the cloud LLM relay sends its final conversational reply, the background `MemoryOrganizer` classifies short-term task state, durable SQLite-Vec memories, and profile updates in one pass. This includes compact voice replies and skips intermediate tool replies and scheduled jobs.
+   - The automatic `Active Tasks` section is capped at 2 KiB and preserves manual Markdown. Each matched task has one current entry. Confirmed progress and corrections replace that entry. Completed or cancelled tasks are removed after any extracted durable conclusions are persisted. If that write fails, the task stays.
+   - The backend increments the memory version and requests sync only when the section changes. Manual edits and device reports retain the backend-managed section, including when the submitted copy is stale. `POST /api/memory/distill` is a separate, explicit summary operation.
    - Session history is mutex-protected and unified across interactive owner surfaces (Telegram, Voice, Camera+Voice, Web Chat, WebSocket, Serial CLI) in `/spiffs/sessions/tg_main.jsonl` via `session_resolve_id()` (last 20 messages, tagged with origin markers like `[via voice, STT transcript]` / `[via telegram]` and compact `[Tools executed: ...]` breadcrumbs written asynchronously after outbound queuing), while background `cron`/`heartbeat` sessions stay isolated in `tg_<chat_id>.jsonl`.
 
 2. **Tier 2: Lightweight Execution Action Audit Log (`action_logs` table)**:
@@ -247,7 +247,7 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
 |---|---|---|---|
 | `/spiffs/config/SOUL.md` | web dashboard (config sync) | context builder | Personality, values, hard behavior rules |
 | `/spiffs/config/USER.md` | web dashboard / MemoryOrganizer | context builder | Who the user is, language, timezone, context |
-| `/spiffs/memory/MEMORY.md` | backend distillation / serial CLI | context builder | Bounded working memory scratchpad (< 3 KB) |
+| `/spiffs/memory/MEMORY.md` | MemoryOrganizer / dashboard / config sync / serial CLI | context builder | Current task state and manual notes |
 | `/spiffs/sessions/*` | session_mgr | agent loop | Rolling conversation history (20 msgs) |
 | `action_logs` (backend DB) | cloud_router tool interceptor | audit / diagnostics | Ephemeral execution traces (7-day TTL) |
 | `vec_memories` (backend DB) | MemoryOrganizer / agent tools | RAG injection / agent tools | Deep semantic vector memory with embeddings |
@@ -1627,3 +1627,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-04 — Kept Web camera replies aligned with Telegram by attaching the photo to the vision answer and suppressing redundant standalone camera acknowledgements (files: espet-backend/api/camera_router.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_camera_vision.py).
 - 2026-12-04 — Added explicit per-device camera-button delivery settings, original-chat routing for camera requests, and OLED delivery status (files: espet-backend/api/camera_router.py, espet-backend/api/cloud_router.py, espet-backend/api/config_router.py, espet-backend/auth/dashboard_auth.py, espet-backend/config_store.py, espet-backend/src/views/Device.tsx, main/agent/agent_loop.c, main/voice/voice_client.c, main/tools/tool_registry.c, main/mimi.c, DESIGN.MD).
 - 2026-12-04 — Removed the legacy browser-local device address controls and wired the Home cloud checklist to a boolean based on effective gateway configuration, including environment defaults and saved overrides (files: espet-backend/api/cloud_router.py, espet-backend/src/api.ts, espet-backend/src/views/Home.tsx, espet-backend/src/views/Device.tsx, espet-backend/tests/test_cloud_gateway.py, DESIGN.MD).
+- 2026-12-04 — Automatically classified active task progress and durable facts after cloud conversational replies, replaced matched device scratchpad entries in place, and removed completed entries after durable conclusions were saved (files: espet-backend/api/cloud_router.py, espet-backend/config_store.py, espet-backend/services/memory_organizer.py, espet-backend/services/working_memory.py, espet-backend/services/rag_service.py, espet-backend/api/custom_tools.py, espet-backend/api/config_router.py, espet-backend/src/views/Memory.tsx, espet-backend/tests/test_working_memory.py, espet-backend/tests/test_context_engineering.py, espet-backend/tests/test_memory_system.py).

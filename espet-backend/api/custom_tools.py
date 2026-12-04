@@ -1275,11 +1275,8 @@ async def execute_manage_memory(arguments: dict) -> dict:
     if action in ("append_working_note", "note"):
         if not content:
             return {"error": "content is required for append_working_note"}
-        cfg = store.get_config(did)
-        current_mem = cfg.get("memory_md") or "# Working Memory\n\n"
         today = datetime.now().strftime("%Y-%m-%d")
-        new_mem = current_mem.rstrip() + f"\n- {content.strip()} (added {today})\n"
-        store.update_markdown("memory", new_mem, did)
+        store.append_memory_note(f"{content.strip()} (added {today})", did)
         await notify_device_sync(did)
         return {"status": "success", "message": f"Added working note to MEMORY.md: '{content}'"}
 
