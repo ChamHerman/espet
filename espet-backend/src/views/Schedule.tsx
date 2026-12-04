@@ -1,17 +1,17 @@
-/* Schedule — web-managed cron jobs (source="web"). Each job sends a message to
-   the agent at its trigger time; replies go through the chosen channel. Device
-   limits mirrored from cron_service.h: 16 jobs, 31-char name, 255-char msg. */
+/* Schedule — backend-authoritative scheduled jobs. Each job either delivers
+   a Direct Reminder (zero-LLM OLED + TTS / Telegram) or triggers ESPET's AI
+   Agent Loop when its deadline arrives. */
 
 import {
   Button,
   DatePicker,
   Form,
   Input,
-  InputNumber,
   Modal,
   Radio,
   Select,
   Switch,
+  TimePicker,
   Tooltip,
 } from "antd";
 import dayjs from "dayjs";
@@ -22,14 +22,30 @@ import { humanInterval, useApp } from "../store";
 import { Badge, Card, useLayout } from "../ui";
 import type { Job } from "../types";
 
-const JOB_NAME_MAX = 31;
-const JOB_MSG_MAX = 255;
-const JOB_MAX = 16;
+const JOB_NAME_MAX = 80;
+const JOB_MSG_MAX = 1000;
+const JOB_MAX = 500;
+
+type UiTrigger = "every" | "daily_weekly" | "cron" | "at";
+
+const WEEKDAYS = [
+  { dow: 1, label: "Mon" },
+  { dow: 2, label: "Tue" },
+  { dow: 3, label: "Wed" },
+  { dow: 4, label: "Thu" },
+  { dow: 5, label: "Fri" },
+  { dow: 6, label: "Sat" },
+  { dow: 0, label: "Sun" },
+];
 
 interface JobDraft {
   name: string;
-  kind: "every" | "at";
+  ui_trigger: UiTrigger;
+  execution_mode: "direct" | "agent";
   interval_s: number;
+  cron_time: dayjs.Dayjs | null;
+  cron_days: number[];
+  cron_expr: string;
   at_local: dayjs.Dayjs | null;
   message: string;
   channel: "system" | "telegram";
@@ -40,8 +56,12 @@ interface JobDraft {
 
 const emptyDraft = (): JobDraft => ({
   name: "",
-  kind: "every",
+  ui_trigger: "every",
+  execution_mode: "direct",
   interval_s: 86400,
+  cron_time: dayjs().hour(8).minute(0).second(0),
+  cron_days: [1, 2, 3, 4, 5, 6, 0],
+  cron_expr: "0 8 * * *",
   at_local: null,
   message: "",
   channel: "system",
@@ -62,25 +82,90 @@ const INTERVAL_PRESETS = [
   { value: 604800, label: "1 week" },
 ];
 
-const toDraft = (j: Job): JobDraft => ({
-  name: j.name,
-  kind: j.kind,
-  interval_s: j.interval_s ?? 86400,
-  at_local: j.at_epoch ? dayjs(j.at_epoch * 1000) : null,
-  message: j.message,
-  channel: j.channel === "telegram" ? "telegram" : "system",
-  chat_id: j.channel === "telegram" ? j.chat_id : "",
-  enabled: Boolean(j.enabled),
-  delete_after_run: Boolean(j.delete_after_run),
-});
+const parseDowList = (dowRaw: string): number[] | null => {
+  const s = dowRaw.trim().toLowerCase();
+  if (s === "*") return [1, 2, 3, 4, 5, 6, 0];
+  if (s === "1-5") return [1, 2, 3, 4, 5];
+  if (s === "0,6" || s === "6,0") return [6, 0];
+  const parts = s.split(",");
+  const nums: number[] = [];
+  for (const p of parts) {
+    if (!/^[0-7]$/.test(p)) return null;
+    const n = p === "7" ? 0 : Number(p);
+    if (!nums.includes(n)) nums.push(n);
+  }
+  return nums.length ? nums : null;
+};
 
-const scheduleText = (j: Job) =>
-  j.kind === "every"
-    ? `every ${humanInterval(j.interval_s ?? 0)}`
-    : `${new Date((j.at_epoch ?? 0) * 1000).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "medium",
-      })}${j.delete_after_run ? " · once" : ""}`;
+const buildCronFromDailyWeekly = (time: dayjs.Dayjs | null, days: number[]): string => {
+  const hh = time ? time.hour() : 8;
+  const mm = time ? time.minute() : 0;
+  const sorted = [...new Set(days)];
+  let dow = "*";
+  if (sorted.length > 0 && sorted.length < 7) {
+    const weekdaysOnly = [1, 2, 3, 4, 5].every((d) => sorted.includes(d)) && sorted.length === 5;
+    dow = weekdaysOnly ? "1-5" : sorted.join(",");
+  }
+  return `${mm} ${hh} * * ${dow}`;
+};
+
+const describeCron = (expr?: string): string => {
+  const raw = (expr || "").trim();
+  const parts = raw.split(/\s+/);
+  if (parts.length !== 5) return raw || "custom cron";
+  const [m, h, dom, mon, dow] = parts;
+  if (/^\d+$/.test(m) && /^\d+$/.test(h) && dom === "*" && mon === "*") {
+    const hhmm = `${h.padStart(2, "0")}:${m.padStart(2, "0")}`;
+    const dows = parseDowList(dow);
+    if (!dows || dows.length === 7) return `Daily at ${hhmm}`;
+    if (dows.length === 5 && [1, 2, 3, 4, 5].every((d) => dows.includes(d))) return `Weekdays at ${hhmm}`;
+    if (dows.length === 2 && dows.includes(0) && dows.includes(6)) return `Weekends at ${hhmm}`;
+    const labels = WEEKDAYS.filter((w) => dows.includes(w.dow)).map((w) => w.label);
+    return `${labels.join(", ")} at ${hhmm}`;
+  }
+  return raw;
+};
+
+const toDraft = (j: Job): JobDraft => {
+  let uiTrigger: UiTrigger = j.kind === "at" ? "at" : j.kind === "cron" ? "cron" : "every";
+  let cronTime = dayjs().hour(8).minute(0).second(0);
+  let cronDays = [1, 2, 3, 4, 5, 6, 0];
+  if (j.kind === "cron" && j.cron_expr) {
+    const parts = j.cron_expr.trim().split(/\s+/);
+    if (parts.length === 5 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1]) && parts[2] === "*" && parts[3] === "*") {
+      const parsedDays = parseDowList(parts[4]);
+      if (parsedDays) {
+        uiTrigger = "daily_weekly";
+        cronTime = dayjs().hour(Number(parts[1])).minute(Number(parts[0])).second(0);
+        cronDays = parsedDays;
+      }
+    }
+  }
+  return {
+    name: j.name,
+    ui_trigger: uiTrigger,
+    execution_mode: j.execution_mode === "direct" ? "direct" : "agent",
+    interval_s: j.interval_s ?? 86400,
+    cron_time: cronTime,
+    cron_days: cronDays,
+    cron_expr: j.cron_expr ?? "0 8 * * *",
+    at_local: j.at_epoch ? dayjs(j.at_epoch * 1000) : null,
+    message: j.message,
+    channel: j.channel === "telegram" ? "telegram" : "system",
+    chat_id: j.channel === "telegram" ? j.chat_id : "",
+    enabled: Boolean(j.enabled),
+    delete_after_run: Boolean(j.delete_after_run),
+  };
+};
+
+const scheduleText = (j: Job) => {
+  if (j.kind === "every") return `every ${humanInterval(j.interval_s ?? 0)}`;
+  if (j.kind === "cron") return describeCron(j.cron_expr);
+  return `${new Date((j.at_epoch ?? 0) * 1000).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+  })}${j.delete_after_run ? " · once" : ""}`;
+};
 
 const destText = (j: Job) =>
   j.channel === "telegram" ? `Telegram · chat ${j.chat_id}` : "Device (OLED + voice)";
@@ -91,7 +176,9 @@ export function ScheduleView() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Job | null>(null);
   const [form] = Form.useForm<JobDraft>();
-  const kind = Form.useWatch("kind", form);
+  const uiTrigger = Form.useWatch("ui_trigger", form);
+  const cronExprWatch = Form.useWatch("cron_expr", form);
+  const cronDaysWatch = Form.useWatch("cron_days", form) ?? [1, 2, 3, 4, 5, 6, 0];
   const channel = Form.useWatch("channel", form);
   const intervalWatch = Form.useWatch("interval_s", form);
 
@@ -125,17 +212,26 @@ export function ScheduleView() {
     } catch {
       return;
     }
+    const backendKind: Job["kind"] =
+      v.ui_trigger === "at" ? "at" : v.ui_trigger === "every" ? "every" : "cron";
+
     const payload: Partial<Job> = {
       name: v.name.trim(),
-      kind: v.kind,
+      kind: backendKind,
+      execution_mode: v.execution_mode,
       message: v.message.trim(),
       channel: v.channel,
       chat_id: v.channel === "telegram" ? v.chat_id.trim() : "cron",
       enabled: v.enabled,
-      delete_after_run: v.kind === "at" ? v.delete_after_run : false,
+      delete_after_run: backendKind === "at" ? v.delete_after_run : false,
     };
-    if (v.kind === "every") {
+    if (backendKind === "every") {
       payload.interval_s = v.interval_s;
+    } else if (backendKind === "cron") {
+      payload.cron_expr =
+        v.ui_trigger === "daily_weekly"
+          ? buildCronFromDailyWeekly(v.cron_time, v.cron_days || [1, 2, 3, 4, 5, 6, 0])
+          : v.cron_expr.trim();
     } else {
       payload.at_epoch = Math.floor(v.at_local!.valueOf() / 1000);
       payload.at_local = v.at_local!.format("YYYY-MM-DDTHH:mm:ss");
@@ -150,7 +246,7 @@ export function ScheduleView() {
         c.versions.jobs = res.versions.jobs;
       });
       setOpen(false);
-      toast(editing ? "Job updated and pushed to device" : "Job created and pushed to device");
+      toast(editing ? "Job updated" : "Job created");
     } catch (e) {
       toast((e as Error).message, "error");
     }
@@ -197,14 +293,14 @@ export function ScheduleView() {
             <div className={styles.cardTitle}>
               <Icon name="calendar" /> Scheduled Jobs
             </div>
-            <Tooltip title="Cron jobs running autonomously on the physical ESPET device. Synced 2-way between device and backend to ensure complete alignment. Device limits: 16 jobs, 31-char name, 255-char message.">
+            <Tooltip title={`Backend scheduler running in ${config.device.timezone || "Asia/Kuala_Lumpur"}. Up to ${JOB_MAX} jobs. Direct Reminders speak/notify with zero AI; AI Tasks run tools & reasoning.`}>
               <span style={{ display: "inline-flex", alignItems: "center", cursor: "pointer", marginLeft: 8 }}>
                 <Icon name="info" size={15} style={{ color: "#a3a3a3" }} />
               </span>
             </Tooltip>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <Badge>{jobs.length}/{JOB_MAX} slots</Badge>
+            <Badge>{jobs.length}/{JOB_MAX} jobs</Badge>
             <Button
               type="primary"
               disabled={jobs.length >= JOB_MAX}
@@ -216,9 +312,8 @@ export function ScheduleView() {
           </div>
         </div>
         <p className={styles.cardSub}>
-          Each job sends a message to the agent at its trigger time. ESPET
-          acts on it like any other request and replies through the chosen
-          channel.
+          Backend-scheduled reminders and AI tasks evaluated in{" "}
+          <span className="espet-mono">{config.device.timezone || "Asia/Kuala_Lumpur"}</span>.
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {jobs.length ? (
@@ -231,11 +326,14 @@ export function ScheduleView() {
                 />
                 <div className={styles.grow}>
                   <div className={styles.name}>{j.name}</div>
-                  <div className={styles.meta}>
+                  <div className={styles.meta} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
                     <Badge tone={j.enabled ? "success" : "default"}>
                       {scheduleText(j)}
-                    </Badge>{" "}
-                    <span style={{ marginLeft: 6 }}>{destText(j)}</span>
+                    </Badge>
+                    <Badge>
+                      {j.execution_mode === "direct" ? "Direct" : "AI Task"}
+                    </Badge>
+                    <span>{destText(j)}</span>
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6 }}>
@@ -282,13 +380,21 @@ export function ScheduleView() {
           >
             <Input maxLength={JOB_NAME_MAX} placeholder="Morning briefing" />
           </Form.Item>
-          <Form.Item name="kind" label="Trigger">
+          <Form.Item name="execution_mode" label="Execution mode">
             <Radio.Group optionType="button" buttonStyle="solid">
-              <Radio.Button value="every">Recurring</Radio.Button>
+              <Radio.Button value="direct">Direct Reminder</Radio.Button>
+              <Radio.Button value="agent">AI Agent Task</Radio.Button>
+            </Radio.Group>
+          </Form.Item>
+          <Form.Item name="ui_trigger" label="Trigger">
+            <Radio.Group optionType="button" buttonStyle="solid">
+              <Radio.Button value="every">Interval</Radio.Button>
+              <Radio.Button value="daily_weekly">Daily / Weekly</Radio.Button>
+              <Radio.Button value="cron">Custom Cron</Radio.Button>
               <Radio.Button value="at">One-time</Radio.Button>
             </Radio.Group>
           </Form.Item>
-          {kind !== "at" && (
+          {uiTrigger === "every" && (
             <Form.Item
               name="interval_s"
               label="Repeat every"
@@ -297,7 +403,49 @@ export function ScheduleView() {
               <Select options={intervalOptions} />
             </Form.Item>
           )}
-          {kind === "at" && (
+          {uiTrigger === "daily_weekly" && (
+            <>
+              <Form.Item
+                name="cron_time"
+                label={`Time (${config.device.timezone || "Asia/Kuala_Lumpur"})`}
+                rules={[{ required: true, message: "Pick a time" }]}
+              >
+                <TimePicker format="HH:mm" style={{ width: "100%" }} />
+              </Form.Item>
+              <Form.Item name="cron_days" label="Repeat on days">
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {WEEKDAYS.map((w) => {
+                    const active = cronDaysWatch.includes(w.dow);
+                    return (
+                      <Button
+                        key={w.dow}
+                        size="small"
+                        type={active ? "primary" : "default"}
+                        onClick={() => {
+                          const next = active
+                            ? cronDaysWatch.filter((d) => d !== w.dow)
+                            : [...cronDaysWatch, w.dow];
+                          form.setFieldValue("cron_days", next.length ? next : [w.dow]);
+                        }}
+                      >
+                        {w.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </Form.Item>
+            </>
+          )}
+          {uiTrigger === "cron" && (
+            <Form.Item
+              name="cron_expr"
+              label={`5-field cron (${describeCron(cronExprWatch)})`}
+              rules={[{ required: true, message: "Cron expression is required" }]}
+            >
+              <Input className="espet-mono" maxLength={64} placeholder="0 8 * * 1-5" />
+            </Form.Item>
+          )}
+          {uiTrigger === "at" && (
             <Form.Item
               name="at_local"
               label="Run at (your local time)"
@@ -308,14 +456,14 @@ export function ScheduleView() {
           )}
           <Form.Item
             name="message"
-            label="Message to the agent"
+            label="Reminder text or AI prompt"
             rules={[{ required: true, message: "Message is required" }]}
           >
             <Input.TextArea
               rows={3}
               maxLength={JOB_MSG_MAX}
               showCount
-              placeholder="Give me a summary of my day and unread emails"
+              placeholder="Remind me to drink water — or ask ESPET to check unread emails"
             />
           </Form.Item>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
@@ -337,7 +485,7 @@ export function ScheduleView() {
               </Form.Item>
             )}
           </div>
-          {kind === "at" && (
+          {uiTrigger === "at" && (
             <Form.Item>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <Form.Item name="delete_after_run" valuePropName="checked" noStyle>
