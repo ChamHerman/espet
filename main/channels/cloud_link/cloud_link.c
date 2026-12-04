@@ -37,7 +37,6 @@
 #include "channels/telegram/telegram_bot.h"
 #include "bus/message_bus.h"
 #include "display/display_face.h"
-#include "memory/session_mgr.h"
 
 static const char *TAG = "cloud";
 
@@ -231,11 +230,15 @@ static void tts_say_task_fn(void *arg)
 {
     tts_say_req_t *req = (tts_say_req_t *)arg;
     if (req) {
-        voice_client_speak_with_display(req->text, req->line1, req->line2);
-        if (req->session_note && req->session_note[0] != '\0') {
-            esp_err_t serr = session_append(MIMI_UNIFIED_SESSION_ID, "assistant", req->session_note);
-            if (serr != ESP_OK) {
-                ESP_LOGW(TAG, "Failed to log reminder breadcrumb: %s", esp_err_to_name(serr));
+        bool played = voice_client_speak_with_display(req->text, req->line1, req->line2);
+        if (played && req->session_note && req->session_note[0] != '\0') {
+            /* This task's stack is in PSRAM. The outbound task writes SPIFFS
+             * from an internal RAM stack with the flash cache disabled. */
+            mimi_msg_t note = { .channel = MIMI_CHAN_SESSION_NOTE, .content = req->session_note };
+            if (message_bus_try_push_outbound(&note) == ESP_OK) {
+                req->session_note = NULL; /* Ownership transferred. */
+            } else {
+                ESP_LOGW(TAG, "Failed to queue scheduled reminder history");
             }
         }
         free(req->text);

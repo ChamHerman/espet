@@ -7,7 +7,7 @@ user can edit from the web dashboard lives in one JSON file (data/config.json):
   - user_md    : USER.md    (profile shown to the agent)
   - soul_md    : SOUL.md    (personality / behavior rules)
   - memory_md  : MEMORY.md  (long-term memory)
-  - device     : device name, timezone, sync interval
+  - device     : device name, timezone, sync interval, speaker settings
   - jobs       : web-managed cron jobs (pushed to the device as cron.json)
 
 Every section carries its own version counter. The ESP32 periodically pulls
@@ -31,6 +31,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from services.cron_expr import next_cron_epoch, validate_cron_expr
+from services.working_memory import split_markdown, update_tasks
 
 logger_name = "espet-backend.config_store"
 
@@ -38,6 +39,8 @@ _DATA_DIR = Path(__file__).resolve().parent / "data"
 _CONFIG_FILE = _DATA_DIR / "config.json"
 
 _lock = threading.Lock()
+DEFAULT_TTS_VOLUME = 100
+PHOTO_DESTINATIONS = ("web", "telegram", "both")
 
 # Backend-authoritative schedule bounds (no longer constrained by ESP32 SPIFFS cron.json)
 JOB_MAX_NAME = 80
@@ -248,6 +251,9 @@ def _default_config() -> dict:
             "name": "ESPET",
             "timezone": "Asia/Kuala_Lumpur",
             "sync_interval_s": 300,
+            "tts_volume": DEFAULT_TTS_VOLUME,
+            "photo_destination": "web",
+            "photo_telegram_chat_id": "",
         },
         "jobs": [],
         "skills": _seed_skills(),
@@ -355,10 +361,44 @@ def update_markdown(section: str, content: str, device_id: str | None = None) ->
 
     with _lock:
         cfg = _load_unlocked(device_id)
+        if section == "memory":
+            current_section, _ = split_markdown(cfg.get("memory_md", ""))
+            _, manual = split_markdown(content)
+            content = current_section + manual
         cfg[f"{section}_md"] = content
         _bump(cfg, section)
         _save_unlocked(cfg, device_id)
         return cfg
+
+
+def append_memory_note(note: str, device_id: str) -> None:
+    """Append a user note without replacing concurrent changes to either section."""
+    with _lock:
+        cfg = _load_unlocked(device_id)
+        section, manual = split_markdown(cfg.get("memory_md", ""))
+        manual = manual.rstrip() or "# Working Memory"
+        cfg["memory_md"] = section + f"{manual}\n- {note}\n"
+        _bump(cfg, "memory")
+        _save_unlocked(cfg, device_id)
+
+
+def apply_working_memory_changes(
+    device_id: str, expected_section: str, changes: list, *, allow_completion: bool,
+) -> bool:
+    """Apply task changes atomically against the section the organizer saw."""
+    with _lock:
+        cfg = _load_unlocked(device_id)
+        current = cfg.get("memory_md", "")
+        section, manual = split_markdown(current)
+        if section != expected_section:
+            return False
+        updated = update_tasks(section, manual, changes, allow_completion=allow_completion)
+        if updated == section:
+            return False
+        cfg["memory_md"] = updated + manual
+        _bump(cfg, "memory")
+        _save_unlocked(cfg, device_id)
+        return True
 
 
 def parse_user_md(md: str) -> dict:
@@ -455,7 +495,9 @@ def patch_user_profile(
 
 def update_device_settings(
     name: str, timezone_iana: str, sync_interval_s: int, device_id: str | None = None,
-    wake_pronunciation: str | None = None, tts_voice: str | None = None
+    wake_pronunciation: str | None = None, tts_voice: str | None = None,
+    tts_volume: int | None = None,
+    photo_destination: str | None = None, photo_telegram_chat_id: str = "",
 ) -> dict:
     with _lock:
         cfg = _load_unlocked(device_id)
@@ -466,6 +508,11 @@ def update_device_settings(
             dev["wake_pronunciation"] = wake_pronunciation.strip()[:63]
         if tts_voice is not None:
             dev["tts_voice"] = tts_voice
+        if tts_volume is not None:
+            dev["tts_volume"] = tts_volume
+        if photo_destination is not None:
+            dev["photo_destination"] = photo_destination
+            dev["photo_telegram_chat_id"] = photo_telegram_chat_id
         if timezone_iana:
             dev["timezone"] = timezone_iana
         if sync_interval_s:
@@ -774,8 +821,14 @@ def apply_device_report(
         changed = False
 
         if memory_md and memory_md.strip():
-            if cfg.get("memory_md") != memory_md:
-                cfg["memory_md"] = memory_md
+            section, current_manual = split_markdown(cfg.get("memory_md", ""))
+            reported_section, manual = split_markdown(memory_md)
+            # The device can report manual edits, but its task snapshot may be stale.
+            merged_memory = section + manual
+            if reported_section != section and not manual.strip():
+                merged_memory = section + current_manual
+            if cfg.get("memory_md") != merged_memory:
+                cfg["memory_md"] = merged_memory
                 _bump(cfg, "memory")
                 changed = True
 
@@ -1116,6 +1169,9 @@ def device_bundle(cfg: dict) -> dict:
             "timezone": dev["timezone"],
             "posix_tz": posix_tz_from_iana(dev["timezone"]),
             "tts_voice": dev.get("tts_voice", ""),
+            "tts_volume": dev.get("tts_volume", DEFAULT_TTS_VOLUME),
+            "photo_destination": dev.get("photo_destination", "web"),
+            "photo_telegram_chat_id": dev.get("photo_telegram_chat_id", ""),
             "sync_interval_s": dev["sync_interval_s"],
         },
         "jobs": [],

@@ -53,6 +53,17 @@ _record_session_start: dict[str, float] = {}
 # ---------------------------------------------------------------------------
 _web_chat_clients: set[WebSocket] = set()
 _HISTORY_PATH = Path("data/web_chat_history.json")
+_WORKING_MESSAGES = ("ESPETing...", "ESPeting...", "⏳ Thinking...")
+_PHOTO_ACKNOWLEDGEMENT = re.compile(
+    r"(?:i(?:(?:['’]ve| have) (?:taken|captured)| (?:took|captured)) "
+    r"(?:a |the )?(?:photo|picture|snapshot)"
+    r"|(?:photo|picture|snapshot) (?:captured|taken)(?: successfully)?)[.!]?"
+    r"(?:\s*(?:please )?check (?:the )?chat"
+    r"(?: to see (?:what i captured|the (?:photo|picture|snapshot|image)))?[.!]?)?"
+    r"|(?:我(?:已经|已)?拍(?:了|好)(?:一张)?(?:照片|相片)|(?:照片|相片)已(?:拍摄|发送))[。！!]?"
+    r"(?:\s*请(?:在)?(?:聊天(?:里|中)?|对话(?:里|中)?)查看(?:照片|相片)?[。！!]?)?",
+    re.IGNORECASE,
+)
 
 
 def _load_chat_history() -> list[dict]:
@@ -64,15 +75,17 @@ def _load_chat_history() -> list[dict]:
     return []
 
 
-def _save_chat_history(history: list[dict]) -> None:
+def _save_chat_history(history: list[dict]) -> bool:
     try:
         _HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
         _HISTORY_PATH.write_text(
             json.dumps(history[-80:], ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        return True
     except Exception as e:
         logger.warning("Failed to save chat history: %s", e)
+        return False
 
 
 _web_chat_history: list[dict] = _load_chat_history()
@@ -114,26 +127,43 @@ def pop_recent_photo_url() -> str | None:
     return None
 
 
-async def _broadcast_to_web_chat(chat_id: str, text: str, image: str | None = None) -> None:
-    if not _web_chat_clients:
-        return
-    if text in ("ESPETing...", "ESPeting...", "⏳ Thinking..."):
+async def _broadcast_to_web_chat(
+    chat_id: str, text: str, image: str | None = None, *, device_id: str = ""
+) -> bool:
+    if not _web_chat_clients and not image:
+        return False
+    delivered = False
+    if text in _WORKING_MESSAGES:
         frame = json.dumps({"type": "status", "status": "thinking"})
     else:
+        now = int(time.time() * 1000)
+        previous = _web_chat_history[-1] if _web_chat_history else {}
+        # Only suppress a standalone acknowledgement of a recent camera
+        # result already posted by this device, without an intervening turn.
+        if (
+            not image and device_id
+            and previous.get("camera_device_id") == device_id
+            and 0 <= now - previous.get("ts", 0) <= 45_000
+            and _PHOTO_ACKNOWLEDGEMENT.fullmatch(text.strip())
+        ):
+            return False
+
         img_url = image or pop_recent_photo_url()
         msg: dict[str, Any] = {
-            "id": f"{int(time.time() * 1000)}-agent",
+            "id": f"{now}-agent",
             "role": "agent",
             "text": text,
-            "ts": int(time.time() * 1000),
+            "ts": now,
         }
         if img_url:
             msg["image"] = img_url
+        if image and device_id:
+            msg["camera_device_id"] = device_id
 
         _web_chat_history.append(msg)
         if len(_web_chat_history) > 80:
             _web_chat_history.pop(0)
-        _save_chat_history(_web_chat_history)
+        delivered = _save_chat_history(_web_chat_history)
         frame = json.dumps({
             "type": "response",
             "content": text,
@@ -146,10 +176,12 @@ async def _broadcast_to_web_chat(chat_id: str, text: str, image: str | None = No
     for ws in list(_web_chat_clients):
         try:
             await ws.send_text(frame)
+            delivered = True
         except Exception:
             dead.append(ws)
     for ws in dead:
         _web_chat_clients.discard(ws)
+    return delivered
 
 
 
@@ -298,7 +330,7 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
                     continue
 
                 if chat_id == "dashboard" or chat_id.startswith("ws_"):
-                    asyncio.create_task(_broadcast_to_web_chat(chat_id, text))
+                    asyncio.create_task(_broadcast_to_web_chat(chat_id, text, device_id=device_id))
                     continue
 
                 gw = get_gateway()
@@ -844,14 +876,27 @@ def _has_tool_calls(resp_text: str) -> bool:
         return False
 
 
+def _final_reply_text(resp_text: str) -> str:
+    """Read only a completed conversational reply, never a tool intermediate."""
+    try:
+        message = json.loads(resp_text)["choices"][0]["message"]
+        content = message.get("content")
+        if not message.get("tool_calls") and isinstance(content, str):
+            return content.strip()
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        pass
+    return ""
+
+
 def _is_cron_execution_turn(body: dict) -> bool:
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         return False
-    last_msg = messages[-1]
-    if not isinstance(last_msg, dict) or last_msg.get("role") != "user":
-        return False
-    content = str(last_msg.get("content") or "")
+    last_user = next(
+        (msg for msg in reversed(messages) if isinstance(msg, dict) and msg.get("role") == "user"),
+        {},
+    )
+    content = str(last_user.get("content") or "")
     low = content.lower()
     return (
         low.startswith("[via scheduled_cron]")
@@ -939,6 +984,19 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 expand_tool_documentation(messages, device_id)
                 _ensure_manage_schedules_tool(body)
                 _add_connected_mcp_capabilities(body, user_query)
+                if user_query and body.get("tools"):
+                    guidance = (
+                        "## Automatic Memory\n"
+                        "Ordinary progress reports and generic requests to remember something are classified "
+                        "and saved by the background memory organizer after your final reply. "
+                        "For those turns, respond normally without calling memory-write tools or claiming that "
+                        "storage has completed. Use explicit memory-write tools when the user specifies a "
+                        "storage location or asks to edit or delete a stored entry. Search and list on request."
+                    )
+                    if isinstance(messages[0], dict) and messages[0].get("role") == "system":
+                        messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{guidance}"
+                    else:
+                        messages.insert(0, {"role": "system", "content": guidance})
             if user_query:
                 try:
                     rag_res, recent_actions = await asyncio.to_thread(
@@ -1048,18 +1106,22 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
         await _reply(resp.status_code == 200, resp.status_code, resp.text)
-        if resp.status_code == 200 and not compact:
-            asyncio.create_task(_capture_episodic_action(device_id, resp.text))
-            if user_query:
-                async def _safe_extract():
-                    try:
-                        await memory_organizer.extract_from_turn(device_id, user_query, resp.text)
-                    except Exception as ex:
-                        logger.warning("MemoryOrganizer extraction task failed for %s: %r", device_id, ex)
-                asyncio.create_task(_safe_extract())
+        if resp.status_code == 200:
+            if not compact:
+                asyncio.create_task(_capture_episodic_action(device_id, resp.text))
+            reply_text = _final_reply_text(resp.text)
+            if user_query and reply_text and not _is_cron_execution_turn(body):
+                asyncio.create_task(_extract_conversation_memory(device_id, user_query, reply_text))
     except Exception as e:
         logger.warning("LLM relay to %s failed: %r", url, e)
         await _reply(False, 0, json.dumps({"error": f"{type(e).__name__}: {e}"}))
+
+
+async def _extract_conversation_memory(device_id: str, user_text: str, reply_text: str) -> None:
+    try:
+        await memory_organizer.extract_from_turn(device_id, user_text, reply_text)
+    except Exception as exc:
+        logger.warning("MemoryOrganizer extraction task failed for %s: %r", device_id, exc)
 
 
 HIGH_SALIENCE_ACTIONS = {
@@ -1264,6 +1326,18 @@ async def test_llm(payload: dict | None = None,
 # ---------------------------------------------------------------------------
 # Gateway settings (Telegram bot + LLM credentials) — dashboard-editable
 # ---------------------------------------------------------------------------
+
+@router.get("/gateway-status")
+async def get_gateway_status(_key: str = Depends(verify_device_key)) -> dict[str, bool]:
+    """Report whether the effective Telegram gateway and LLM relay settings are filled in."""
+    snap = gateway_settings.get()
+    return {"configured": bool(
+        snap.get("cloud_gateway_enabled")
+        and str(snap.get("telegram_bot_token") or "").strip()
+        and str(snap.get("llm_api_key") or "").strip()
+        and str(snap.get("llm_base_url") or "").strip()
+    )}
+
 
 @router.get("/gateway-config")
 async def get_gateway_config(_key: str = Depends(verify_device_key)):

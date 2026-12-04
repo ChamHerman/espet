@@ -196,6 +196,8 @@ The persistent `snap_proc` task reserves a 16 KiB internal RAM stack before Wi-F
 
 Each voice agent turn starts with the model, including greetings and follow-ups. The compact request contains the current message, excerpts of SOUL.md (512 bytes) and USER.md (384 bytes), and up to four recent messages (384 bytes each) from the final 8 KiB of the shared session. It exposes only two conversation controls. The model can answer immediately, call `request_full_context` to rerun the original request once through the full agent below, or call `end_conversation` with its own farewell to close the follow-up window. The compact relay skips memory lookup and MCP expansion. Only the final answer is delivered and saved.
 
+The compact prompt directs the model to resolve references using recent dialogue and ask one short question when the intended action or its target is still unclear. The user's reply starts a new voice turn. A clear request that needs tools, live data, or additional history can escalate through `request_full_context`.
+
 1. **Context build** (`context_builder.c`): system prompt = `SOUL.md` (personality) +
    `USER.md` (profile) + `MEMORY.md` (long-term memory) + recent daily notes + loaded
    skill files + the tool list (local registry + remote schemas from `GET /api/tools`)
@@ -223,10 +225,10 @@ Each voice agent turn starts with the model, including greetings and follow-ups.
 ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limits against long-term semantic persistence:
 
 1. **Tier 1: On-Device Hot Working Scratchpad (`/spiffs/memory/MEMORY.md`)**:
-   - Strictly bounded (< 3 KB) Markdown file stored on SPIFFS flash.
-   - Read directly into the Core 1 agent loop system prompt on every turn (fast, offline-capable, zero network latency).
-   - Contains high-priority user profile bullets, enduring preferences, and active goals.
-   - Refreshed from the backend via automated distillation (`distill_working_memory`).
+   - Markdown file on SPIFFS. The firmware includes up to 4,095 bytes when it builds the full agent context.
+   - After the cloud LLM relay sends its final conversational reply, the background `MemoryOrganizer` classifies short-term task state, durable SQLite-Vec memories, and profile updates in one pass. This includes compact voice replies and skips intermediate tool replies and scheduled jobs.
+   - The automatic `Active Tasks` section is capped at 2 KiB and preserves manual Markdown. Each matched task has one current entry. Confirmed progress and corrections replace that entry. Completed or cancelled tasks are removed after any extracted durable conclusions are persisted. If that write fails, the task stays.
+   - The backend increments the memory version and requests sync only when the section changes. Manual edits and device reports retain the backend-managed section, including when the submitted copy is stale. `POST /api/memory/distill` is a separate, explicit summary operation.
    - Session history is mutex-protected and unified across interactive owner surfaces (Telegram, Voice, Camera+Voice, Web Chat, WebSocket, Serial CLI) in `/spiffs/sessions/tg_main.jsonl` via `session_resolve_id()` (last 20 messages, tagged with origin markers like `[via voice, STT transcript]` / `[via telegram]` and compact `[Tools executed: ...]` breadcrumbs written asynchronously after outbound queuing), while background `cron`/`heartbeat` sessions stay isolated in `tg_<chat_id>.jsonl`.
 
 2. **Tier 2: Lightweight Execution Action Audit Log (`action_logs` table)**:
@@ -245,7 +247,7 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
 |---|---|---|---|
 | `/spiffs/config/SOUL.md` | web dashboard (config sync) | context builder | Personality, values, hard behavior rules |
 | `/spiffs/config/USER.md` | web dashboard / MemoryOrganizer | context builder | Who the user is, language, timezone, context |
-| `/spiffs/memory/MEMORY.md` | backend distillation / serial CLI | context builder | Bounded working memory scratchpad (< 3 KB) |
+| `/spiffs/memory/MEMORY.md` | MemoryOrganizer / dashboard / config sync / serial CLI | context builder | Current task state and manual notes |
 | `/spiffs/sessions/*` | session_mgr | agent loop | Rolling conversation history (20 msgs) |
 | `action_logs` (backend DB) | cloud_router tool interceptor | audit / diagnostics | Ephemeral execution traces (7-day TTL) |
 | `vec_memories` (backend DB) | MemoryOrganizer / agent tools | RAG injection / agent tools | Deep semantic vector memory with embeddings |
@@ -420,7 +422,7 @@ through Read more.
 | `GET/POST/PUT/DELETE` | `/api/ui/skills[/{id}]` | device key | Web-managed skill markdown files |
 | `GET` | `/api/skills/sync` | device key | Skill bundle the device pulls when `versions.skills` advances (enabled skills only) |
 | `POST` | `/api/voice/transcribe` | device key | Raw 16 kHz mono PCM (or WAV) in → faster-whisper STT → `{"text"}` out |
-| `POST` | `/api/voice/tts` | device key | `{"text"}` in → edge-tts + ffmpeg → 16 kHz mono 16-bit WAV out |
+| `POST` | `/api/voice/tts` | device key | `{"text"}` in → edge-tts + ffmpeg with saved speaker volume → 16 kHz mono 16-bit WAV out |
 | `GET` | `/api/voice/last-capture-audio` | — | Most recent 16 kHz mono 16-bit WAV captured from hardware mic |
 | `WS` | `/api/cloud/ws/device` | query `?key=` | Bidirectional WebSocket link for hybrid device operation |
 | `WS` | `/api/camera/ws/device` | query `?key=&device_id=` | ESP32 live camera binary JPEG ingress |
@@ -430,6 +432,7 @@ through Read more.
 | `GET/POST/DELETE` | `/api/camera/owner-face/status` · `/owner-face` · `/owner-face/preview` · `/owner-face/test-detect` · `/owner-face/policy` · `/owner-face/rearm` | device key / query key for preview | Local owner face enrollment/status/deletion/preview, camera-sampled owner detection test, Presentation Demo watch-policy toggle, and instant welcome cooldown/absence re-arm using optional InsightFace + ONNXRuntime embeddings |
 | `GET/POST` | `/api/cloud/bindings` · `/bind` · `/unbind` | device key | Manage Telegram `chat_id` to `device_id` routing bindings |
 | `GET/PUT` | `/api/cloud/gateway-config` | device key | View/update runtime Telegram bot token and LLM relay settings |
+| `GET` | `/api/cloud/gateway-status` | dashboard session | Boolean onboarding status for the effective Telegram gateway and LLM relay configuration |
 | `POST` | `/api/cloud/test-telegram` · `/test-llm` | device key | Live diagnostic tests for bot token and LLM endpoint |
 | `POST` | `/api/cloud/record/start` · `/stop` · `/abort` | — / device key (`abort`) | Remotely trigger, stop, or abort ESP32 manual mic recording and Whisper transcription |
 | `GET/POST` | `/api/cloud/voice-listen` | — | Query/toggle ESP32 autonomous VAD wake word listener state |
@@ -649,6 +652,21 @@ make body a scroll container and break `window.scrollY`.
 | **Device** | Name, timezone, sync interval, **live-chat device address** (localStorage), channel overview, config-version pull table |
 | **Tools** | Searchable/filterable MCP tool explorer + JSON schema modal; `@lobehub/icons` brand marks |
 
+The cloud Telegram gateway splits long text replies into ordered messages within
+Telegram's per-message limit before calling `sendMessage`. The device's speaker
+can play the reply while the gateway sends the text.
+
+Web Chat posts camera snapshots as photos and vision replies as photos with the
+same description sent to Telegram. After a camera result, Web Chat suppresses a
+standalone photo acknowledgement from the same device.
+
+Device settings save the physical camera button destination and its selected
+Telegram chat. Button captures default to Web Chat. Telegram delivery requires
+a chat bound to the originating device and never falls back to another binding.
+Chat-initiated captures use the originating dashboard or Telegram conversation.
+The routed camera endpoint reports actual photo delivery for the button OLED.
+Web Chat retains up to 80 recent capture files with separate photo URLs.
+
 UX: dirty-state tracking with unsaved-changes navigation guard, toasts
 (antd `App` context), confirm dialogs, `prefers-reduced-motion` respected,
 cache-busted entry (`?v=<hash>` stamped by the build). **Visual tokens are
@@ -696,6 +714,10 @@ During the two-step voice interaction, the device pauses live and background-wat
 After a locally initiated voice reply plays successfully, the 700 ms echo guard runs before the OLED shows “Your turn”. The user has six seconds to start a follow-up without repeating the wake word. Subsequent commands use the same voice session, camera pause and endpoint rules. The device submits the detected speech with 250 ms margins to STT. Silence closes the window quietly. When the model recognizes a sign-off it can close the follow-up window for that turn and speak its farewell. Non-voice replies and failed or aborted playback do not open the window.
 
 Agent replies are routed via `voice_client_speak()` → `POST /api/voice/tts` → MAX98357A speaker.
+Device settings persist `tts_volume` via the existing `PUT /api/ui/device` route.
+The backend applies 0–200% PCM gain to new TTS responses, with 100% as the
+default and a peak limiter above 100%. TTS uses the request device ID when
+present and otherwise falls back to the latest registered device.
 
 **Generation-Scoped Wake-Word Barge-In, Speaker Serialization & Echo Guard**:
 The voice client separates local VAD capture state (`s_vad_busy`) from active turn tracking (`s_agent_turn_active` + monotonic `uint32_t turn_gen` propagated via `mimi_msg_t`):
@@ -718,10 +740,19 @@ The voice client separates local VAD capture state (`s_vad_busy`) from active tu
           └─ Wake only ("Hey Expert") ──▶ play "Yes?" ack (turn_gen=0) ──▶ flush stale mic samples ──▶ show “Say command” and capture
               (if no command/only wake word heard, ignore & clear cache, do not queue to agent)
 [ THINK ] Agent ReAct loop executes tools & LLM API (checks voice_client_is_turn_aborted(msg.turn_gen))
-[ SPEAK ] voice_client_speak_turn(): POST /api/voice/tts {"text"} (refcounted speaker session)
-          ──▶ backend edge-tts + ffmpeg ──▶ 16 kHz WAV ──▶ s_tx_mutex ──▶ MAX98357A 🔊 + 160 ms DMA drain
+[ SPEAK ] voice_client_speak_turn(): split at UTF-8 sentence boundaries and fetch the first WAV
+          ──▶ play on MAX98357A while tts_prefetch requests the next segment via POST /api/voice/tts
+          ──▶ repeat in order within one refcounted speaker session (160 ms I²S DMA drain per WAV)
           ──▶ playback done ──▶ ECHO_GUARD_MS (700 ms) ──▶ tool_audio_clear_cache() ──▶ turn_finished(gen) ──▶ resume LISTEN!
 ```
+
+The hardware speaker test and spoken replies use the same playback path. The
+prefetch worker holds at most one next segment in PSRAM. Long sentences split
+at a nearby word boundary or UTF-8 character boundary, with a 320-byte cap per
+request and an 800-character limit per utterance. If prefetch is unavailable,
+the caller fetches each segment in order.
+Playback can pause between segments if the next WAV is still being synthesized
+or downloaded. The browser-only speaker test still downloads one full WAV.
 
 Echo control: the listener pauses while the speaker is active (`tool_audio_is_speaker_busy()`),
 during manual/active recording (`tool_audio_is_busy()`), or while the post-playback echo guard is active,
@@ -842,6 +873,14 @@ Herman's full gap analysis and prioritized roadmap of needed tools/functions:
   words require Espressif commercial models.
 
 ---
+
+## Performance evaluation
+
+`scripts/benchmark_espet.py` provides eight separately runnable evaluation
+scenarios. It sends agent workloads over the device WebSocket, monitors button
+and heap events over UART, and triggers board-to-backend requests through the
+existing serial tool command. Each run records its samples in CSV. The operator
+guide is `scripts/benchmark_espet.md`.
 
 ## Recent Changes
 
@@ -1578,4 +1617,14 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-04 — Fixed infinite cron recursion and passive reminder classification (`direct` + `both` delivery): tightened `_AGENT_TASK_HINT_RE` and `_infer_execution_mode()` in `custom_tools.py` so passive human reminders (including `"Send reminder..."` or `"Ask Jeff to email..."`) stay `"direct"` even if the LLM passes `"agent"`; added `channel="both"` (`config_store.py`, `custom_tools.py`, `cloud_router.py`, `Schedule.tsx`, `types.ts`, `cloud_link.c`) for simultaneous OLED+Voice + Telegram reminders; tagged `cron_fire` turns with `is_cron_fire` (`message_bus.h`, `cloud_link.c`, `agent_loop.c` -> `[via scheduled_cron]:`) and stripped `manage_schedules` / schedule-enforcement in `cloud_router.py` on fired cron turns so scheduled jobs can never recursively re-schedule themselves (files: espet-backend/config_store.py, espet-backend/api/custom_tools.py, espet-backend/api/cloud_router.py, espet-backend/src/types.ts, espet-backend/src/views/Schedule.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_cron_schedules.py, main/bus/message_bus.h, main/channels/cloud_link/cloud_link.c, main/agent/agent_loop.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Made OLED + Voice + Telegram (`channel="both"`) the default output for all new jobs with Telegram-binding validation: replaced the single channel dropdown in `Schedule.tsx` with independent **OLED + Voice** and **Telegram** switches (both ON by default), exposed `telegram_chat_id` on `/api/devices` (`device_registry.py`), defaulted `channel="both"` in `create_job` (`config_router.py`), `execute_manage_schedules` (`custom_tools.py`), and `patch_tool_input_with_context` (`agent_loop.c`), and blocked default/`both` creation when no Telegram chat ID is bound to the target ESPET (allowing explicit OLED + Voice only `'system'`) (files: espet-backend/services/device_registry.py, espet-backend/api/config_router.py, espet-backend/api/custom_tools.py, espet-backend/src/api.ts, espet-backend/src/views/Schedule.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_cron_schedules.py, main/agent/agent_loop.c, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Added clean Direct Reminder text + `oled_text` support and Gmail recipient lookup/OAuth fallback: `config_store.py`, `custom_tools.py`, `cloud_router.py`, `Schedule.tsx`, and `types.ts` now store `oled_text` (<=16 chars) for `direct` jobs (`tts_say` `display_body`) and deterministically strip LLM prompt meta-instructions (`_clean_direct_reminder`) so Voice/Telegram deliver clean reminder wording; `execute_gmail_send_email` (`custom_tools.py`, `context_builder.c`) blocks `@example.com` placeholders, searches `user_md`/`soul_md`/`memory_md`/RAG memory for recipient clues, and emails the Google OAuth user a recipient-not-found notice if unknown (files: espet-backend/config_store.py, espet-backend/api/custom_tools.py, espet-backend/api/cloud_router.py, espet-backend/src/types.ts, espet-backend/src/views/Schedule.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_cron_schedules.py, main/agent/context_builder.c, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-03 — Added the ESPET evaluation runner and operator guide for WebSocket latency, burst and paced load, UART push-to-talk latency, device/backend tool timings, seeded history, heap stability, and manual outage/recovery tests with CSV output (files: scripts/benchmark_espet.py, scripts/benchmark_espet.md, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-04 — Updated the compact voice prompt to ask for clarification when an action or its target is unclear and escalate clear requests that need tools or additional context (files: main/agent/voice_context.c, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-04 — Added a Device settings speaker volume slider with persisted gain for new ESPET voice replies (files: espet-backend/src/views/Device.tsx, espet-backend/src/types.ts, espet-backend/src/api.ts, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/api/voice_router.py, DESIGN.MD).
+- 2026-12-04 — Added sentence-based ESP32 TTS playback with one-segment background prefetch for voice replies and the hardware speaker test (files: main/voice/voice_client.c, main/voice/tts_segment.c, main/voice/tts_segment.h, main/CMakeLists.txt, tests/voice/test_tts_segment.c).
+- 2026-12-04 — Fixed missing long Telegram replies in cloud mode by sending ordered text chunks within the Telegram message limit (files: espet-backend/services/telegram_gateway.py, espet-backend/tests/test_cloud_gateway.py).
+- 2026-12-04 — Prevented a panic after direct cron playback by handing successful reminder history from the PSRAM TTS task to the internal-RAM outbound task for SPIFFS writes (files: main/channels/cloud_link/cloud_link.c, main/bus/message_bus.h, main/mimi.c).
+- 2026-12-04 — Kept Web camera replies aligned with Telegram by attaching the photo to the vision answer and suppressing redundant standalone camera acknowledgements (files: espet-backend/api/camera_router.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_camera_vision.py).
+- 2026-12-04 — Added explicit per-device camera-button delivery settings, original-chat routing for camera requests, and OLED delivery status (files: espet-backend/api/camera_router.py, espet-backend/api/cloud_router.py, espet-backend/api/config_router.py, espet-backend/auth/dashboard_auth.py, espet-backend/config_store.py, espet-backend/src/views/Device.tsx, main/agent/agent_loop.c, main/voice/voice_client.c, main/tools/tool_registry.c, main/mimi.c, DESIGN.MD).
+- 2026-12-04 — Removed the legacy browser-local device address controls and wired the Home cloud checklist to a boolean based on effective gateway configuration, including environment defaults and saved overrides (files: espet-backend/api/cloud_router.py, espet-backend/src/api.ts, espet-backend/src/views/Home.tsx, espet-backend/src/views/Device.tsx, espet-backend/tests/test_cloud_gateway.py, DESIGN.MD).
+- 2026-12-04 — Automatically classified active task progress and durable facts after cloud conversational replies, replaced matched device scratchpad entries in place, and removed completed entries after durable conclusions were saved (files: espet-backend/api/cloud_router.py, espet-backend/config_store.py, espet-backend/services/memory_organizer.py, espet-backend/services/working_memory.py, espet-backend/services/rag_service.py, espet-backend/api/custom_tools.py, espet-backend/api/config_router.py, espet-backend/src/views/Memory.tsx, espet-backend/tests/test_working_memory.py, espet-backend/tests/test_context_engineering.py, espet-backend/tests/test_memory_system.py).
 - 2026-12-04 — Removed all config-version wording and local-network framing from the Dashboard: deleted `StatusDock`/`StatusChips`/`ConfigChip` (fixed bottom-right chips and mobile top-bar chips) and the `maxVersion` store value, dropped `· vN` labels from Personality/Profile/Memory headers and the Device settings card, turned the Device "What the device pulls" table into a version-free sync list, reworded the transport note and Camera/Cloud/Hybrid copy to drop "LAN"/"local server", and updated `DESIGN.MD` §4/§6 accordingly (`versions` stays in the config bundle for sync reconcile only) (files: espet-backend/src/components/StatusChips.tsx, espet-backend/src/components/GlassNav.tsx, espet-backend/src/App.tsx, espet-backend/src/store.tsx, espet-backend/src/views/Device.tsx, espet-backend/src/views/Personality.tsx, espet-backend/src/views/Profile.tsx, espet-backend/src/views/Memory.tsx, espet-backend/src/views/Cloud.tsx, espet-backend/src/routes.ts, espet-backend/src/ui.tsx, espet-backend/static/vendor/app/, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).

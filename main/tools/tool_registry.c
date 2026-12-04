@@ -10,6 +10,7 @@
 #include "tools/tool_gpio.h"
 #include "tools/tool_audio.h"
 #include "tools/tool_camera.h"
+#include "voice/voice_client.h"
 #include "channels/telegram/telegram_bot.h"
 #include "wifi/wifi_manager.h"
 #include "esp_wifi.h"
@@ -117,7 +118,8 @@ static esp_err_t oled_print_execute(const char *input_json, char *output, size_t
 static esp_err_t tool_take_photo_execute(const char *input_json, char *output, size_t output_size)
 {
     char caption_buf[128] = "📸 Snapshot from ESPET";
-    char chat_id_buf[64] = {0};
+    char chat_id_buf[96] = {0};
+    char origin[16] = {0};
 
     cJSON *root = cJSON_Parse(input_json);
     if (root) {
@@ -125,9 +127,14 @@ static esp_err_t tool_take_photo_execute(const char *input_json, char *output, s
         if (cJSON_IsString(cap_item) && cap_item->valuestring[0]) {
             snprintf(caption_buf, sizeof(caption_buf), "%s", cap_item->valuestring);
         }
-        cJSON *cid_item = cJSON_GetObjectItem(root, "chat_id");
+        cJSON *cid_item = cJSON_GetObjectItemCaseSensitive(root, "chat_id");
         if (cJSON_IsString(cid_item) && cid_item->valuestring[0]) {
             snprintf(chat_id_buf, sizeof(chat_id_buf), "%s", cid_item->valuestring);
+        }
+        const char *photo_origin = cJSON_GetStringValue(
+            cJSON_GetObjectItemCaseSensitive(root, "_photo_origin"));
+        if (photo_origin) {
+            strlcpy(origin, photo_origin, sizeof(origin));
         }
         cJSON_Delete(root);
     }
@@ -140,8 +147,15 @@ static esp_err_t tool_take_photo_execute(const char *input_json, char *output, s
         return ESP_OK;
     }
 
+    size_t photo_len = fb->len;
+    bool routed = strcmp(origin, "web") == 0 || strcmp(origin, "telegram") == 0;
     esp_err_t err;
-    if (chat_id_buf[0] != '\0') {
+    if (routed) {
+        char *reply = voice_client_vision_query_full(
+            fb->buf, fb->len, caption_buf, NULL, 0, NULL, 0, origin, chat_id_buf);
+        err = reply ? ESP_OK : ESP_FAIL;
+        free(reply);
+    } else if (strcmp(origin, "telegram_direct") == 0 || chat_id_buf[0] != '\0') {
         err = telegram_send_photo(chat_id_buf, fb->buf, fb->len, caption_buf);
     } else {
         err = telegram_send_photo_to_last_chat(fb->buf, fb->len, caption_buf);
@@ -150,10 +164,11 @@ static esp_err_t tool_take_photo_execute(const char *input_json, char *output, s
     tool_camera_return_picture(fb);
 
     if (err == ESP_OK) {
-        snprintf(output, output_size, "{\"status\": \"success\", \"message\": \"Photo captured successfully and displayed in chat.\", \"image_url\": \"/api/camera/last-photo\"}");
+        snprintf(output, output_size, "{\"status\":\"success\",\"message\":"
+                 "\"Photo delivered to the chat. The camera result is already visible there.\"}");
     } else {
         snprintf(output, output_size, "{\"status\": \"error\", \"message\": \"Photo captured (%u bytes) but upload failed (err=%d).\", \"code\": %d}",
-                 (unsigned)(fb ? fb->len : 0), (int)err, (int)err);
+                 (unsigned)photo_len, (int)err, (int)err);
     }
     return ESP_OK;
 }
@@ -443,12 +458,11 @@ esp_err_t tool_registry_init(void)
     /* Register take_photo */
     mimi_tool_t tp = {
         .name = "take_photo",
-        .description = "Capture a real-time photo with the device camera and send it to the user on Telegram. Call this when the user asks to take a photo, snap a picture, or show what you see.",
+        .description = "Capture a real-time photo with the device camera. Chat requests deliver the photo and any vision answer in the originating chat. Call this when asked to take a photo, snap a picture, or show what you see.",
         .input_schema_json =
             "{\"type\":\"object\","
             "\"properties\":{"
-            "\"caption\":{\"type\":\"string\",\"description\":\"Optional message or caption to accompany the photo\"},"
-            "\"chat_id\":{\"type\":\"string\",\"description\":\"Optional Telegram chat_id (uses current chat if omitted)\"}"
+            "\"caption\":{\"type\":\"string\",\"description\":\"Optional image caption or the user's question about the scene\"}"
             "},"
             "\"required\":[]}",
         .execute = tool_take_photo_execute,

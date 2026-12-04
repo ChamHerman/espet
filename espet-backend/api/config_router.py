@@ -8,7 +8,7 @@ Web dashboard + device config sync endpoints.
   PUT    /api/ui/profile        — USER.md content
   PUT    /api/ui/soul           — SOUL.md content
   PUT    /api/ui/memory         — MEMORY.md content
-  PUT    /api/ui/device         — device name / timezone / sync interval
+  PUT    /api/ui/device         — device identity, sync interval, speaker settings
   GET    /api/ui/jobs           — list web-managed cron jobs
   POST   /api/ui/jobs           — create a cron job
   PUT    /api/ui/jobs/{job_id}  — edit a cron job
@@ -128,7 +128,7 @@ async def put_soul(
     return {"ok": True, "versions": cfg["versions"]}
 
 
-@router.put("/ui/memory", summary="Update MEMORY.md (long-term memory)")
+@router.put("/ui/memory", summary="Update manual notes in working memory")
 async def put_memory(
     body: dict = Body(...),
     device_id: str | None = Query(None),
@@ -140,7 +140,7 @@ async def put_memory(
         raise HTTPException(422, "memory_md is required")
     cfg = store.update_markdown("memory", content, did)
     await notify_device_sync(did)
-    return {"ok": True, "versions": cfg["versions"]}
+    return {"ok": True, "versions": cfg["versions"], "memory_md": cfg["memory_md"]}
 
 
 @router.get("/ui/device/wake-name")
@@ -172,6 +172,18 @@ async def put_device(
 ):
     did = device_id or body.get("device_id") or registry.get_latest_device_id()
     tts_voice = body.get("tts_voice")
+    tts_volume = body.get("tts_volume")
+    photo_destination = body.get("photo_destination")
+    photo_chat = ""
+    if photo_destination is not None:
+        if photo_destination not in store.PHOTO_DESTINATIONS:
+            raise HTTPException(422, "Unknown camera-button destination")
+        if photo_destination != "web":
+            photo_chat = body.get("photo_telegram_chat_id")
+            if not isinstance(photo_chat, str) or photo_chat not in registry.chats_for_device(did):
+                raise HTTPException(422, "Choose a Telegram chat bound to this device")
+    if tts_volume is not None and (type(tts_volume) is not int or not 0 <= tts_volume <= 200):
+        raise HTTPException(422, "Speaker volume must be an integer from 0 to 200")
     if tts_voice is not None:
         from api.voice_router import DEBUG_VOICE_PRESETS
 
@@ -179,6 +191,9 @@ async def put_device(
             raise HTTPException(422, "Unknown speaker voice")
     cfg = store.update_device_settings(
         tts_voice=tts_voice,
+        tts_volume=tts_volume,
+        photo_destination=photo_destination,
+        photo_telegram_chat_id=photo_chat,
         name=body.get("name", ""),
         wake_pronunciation=body.get("wake_pronunciation"),
         timezone_iana=body.get("timezone", ""),
