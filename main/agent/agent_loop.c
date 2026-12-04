@@ -224,22 +224,14 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
   const char *channel =
       cJSON_IsString(channel_item) ? channel_item->valuestring : NULL;
 
-  if ((!channel || channel[0] == '\0') && msg->channel[0] != '\0') {
-    if (strcmp(msg->channel, MIMI_CHAN_TELEGRAM) == 0 ||
-        (strcmp(msg->channel, MIMI_CHAN_CLOUD) == 0 && strcmp(msg->chat_id, "dashboard") != 0)) {
-      json_set_string(root, "channel", MIMI_CHAN_TELEGRAM);
-      channel = MIMI_CHAN_TELEGRAM;
-      changed = true;
-    } else {
-      /* Voice, camera, web dashboard chat, CLI, WS default to Device OLED+voice ("system":"cron") */
-      json_set_string(root, "channel", MIMI_CHAN_SYSTEM);
-      json_set_string(root, "chat_id", "cron");
-      channel = MIMI_CHAN_SYSTEM;
-      changed = true;
-    }
+  /* Default omitted channel to "both" (OLED+Voice + Telegram); backend enforces Telegram binding. */
+  if (!channel || channel[0] == '\0') {
+    json_set_string(root, "channel", "both");
+    channel = "both";
+    changed = true;
   }
 
-  if (channel && strcmp(channel, MIMI_CHAN_TELEGRAM) == 0) {
+  if (channel && (strcmp(channel, MIMI_CHAN_TELEGRAM) == 0 || strcmp(channel, "both") == 0)) {
     cJSON *chat_item = cJSON_GetObjectItem(root, "chat_id");
     const char *chat_id =
         cJSON_IsString(chat_item) ? chat_item->valuestring : NULL;

@@ -18,6 +18,7 @@ export interface DeviceInfo {
   ip?: string;
   fw?: string;
   is_latest?: boolean;
+  telegram_chat_id?: string;
 }
 
 export interface CameraDetection {
