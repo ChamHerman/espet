@@ -12,6 +12,7 @@
 #define MIMI_CHAN_CLI        "cli"
 #define MIMI_CHAN_SYSTEM     "system"
 #define MIMI_CHAN_CLOUD      "cloud"
+#define MIMI_CHAN_SESSION_NOTE "session_note"
 
 /* Message types on the bus */
 typedef struct {

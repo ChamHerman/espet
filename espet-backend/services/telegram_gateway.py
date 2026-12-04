@@ -16,10 +16,39 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from typing import Iterator
 
 import httpx
 
 logger = logging.getLogger("espet-backend.tg-gateway")
+
+TELEGRAM_MAX_TEXT = 4096
+
+
+def _split_message(text: str) -> Iterator[str]:
+    offset = 0
+    while offset < len(text):
+        end = offset
+        units = 0
+        # Budget non-BMP characters as two UTF-16 code units.
+        for character in text[offset:offset + TELEGRAM_MAX_TEXT]:
+            units += 1 + (ord(character) > 0xFFFF)
+            if units > TELEGRAM_MAX_TEXT:
+                break
+            end += 1
+
+        if end < len(text):
+            midpoint = offset + (end - offset) // 2
+            boundary = text.rfind("\n", midpoint, end)
+            if boundary == -1:
+                boundary = text.rfind(" ", midpoint, end)
+            if boundary != -1:
+                end = boundary + 1
+
+        chunk = text[offset:end]
+        if chunk.strip():
+            yield chunk
+        offset = end
 
 
 class TelegramGateway:
@@ -168,13 +197,16 @@ class TelegramGateway:
     # ------------------------------------------------------------- outbound
 
     async def send_text(self, chat_id: str | int, text: str) -> bool:
-        resp = await self.client.post(self._url("sendMessage"),
-                                      json={"chat_id": str(chat_id), "text": text})
-        ok = resp.status_code == 200 and resp.json().get("ok", False)
-        if not ok:
-            logger.warning("sendMessage to %s failed: HTTP %d %.200s",
-                           chat_id, resp.status_code, resp.text)
-        return ok
+        sent = False
+        for part, chunk in enumerate(_split_message(text), start=1):
+            resp = await self.client.post(self._url("sendMessage"),
+                                          json={"chat_id": str(chat_id), "text": chunk})
+            if resp.status_code != 200 or not resp.json().get("ok", False):
+                logger.warning("sendMessage part %d to %s failed: HTTP %d %.200s",
+                               part, chat_id, resp.status_code, resp.text)
+                return False
+            sent = True
+        return sent
 
     # Alias to prevent method name confusion
     send_message = send_text

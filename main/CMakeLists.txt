@@ -32,6 +32,7 @@ idf_component_register(
         "tools/tool_camera.c"
         "tools/button_handler.c"
         "voice/voice_client.c"
+        "voice/tts_segment.c"
         "skills/skill_loader.c"
         "onboard/wifi_onboard_ble.c"
     INCLUDE_DIRS

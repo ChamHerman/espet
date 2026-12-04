@@ -1,5 +1,6 @@
 """Tests for cross-channel context engineering and STT repair helpers."""
 
+import asyncio
 import json
 import sys
 import unittest
@@ -121,6 +122,43 @@ class TestCompactVoiceRelay(unittest.IsolatedAsyncioTestCase):
         sent = client.post.await_args.kwargs["json"]
         self.assertEqual(sent, {**body, "stream": False, "model": "configured"})
         self.assertTrue(json.loads(socket.send_text.await_args.args[0])["ok"])
+
+    async def test_relay_extracts_memory_after_final_user_replies_only(self):
+        cfg = {"base_url": "https://example.invalid", "api_key": "test", "model": "configured"}
+        for compact, origin, tool_call, expected in (
+            (True, "voice", False, True),
+            (True, "voice", True, False),
+            (False, "telegram", False, True),
+            (False, "scheduled_cron", False, False),
+        ):
+            with self.subTest(compact=compact, origin=origin, tool_call=tool_call):
+                socket = AsyncMock()
+                message = {"content": "Latest status noted."}
+                if tool_call:
+                    message["tool_calls"] = [{"function": {"name": "request_full_context"}}]
+                body = {"messages": [{"role": "user", "content": f"[via {origin}]: Mic input confirmed."}]}
+                if not compact:
+                    body["messages"].append({"role": "tool", "content": "Tool result"})
+                    body["tools"] = [{"type": "function", "function": {"name": "manage_memory"}}]
+                client = AsyncMock()
+                client.post.return_value = Mock(status_code=200, text=json.dumps({"choices": [{"message": message}]}))
+                with (
+                    patch.object(cloud_router.gateway_settings, "llm_config", return_value=cfg),
+                    patch.object(cloud_router.httpx, "AsyncClient") as factory,
+                    patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({}, [])),
+                    patch.object(cloud_router.memory_organizer, "extract_from_turn", new_callable=AsyncMock) as extract,
+                    patch.object(cloud_router, "_capture_episodic_action", new_callable=AsyncMock),
+                ):
+                    factory.return_value.__aenter__.return_value = client
+                    await cloud_router._llm_relay(socket, 7, json.dumps(body), "test-device", compact=compact)
+                    await asyncio.sleep(0)
+                if not compact and expected:
+                    prompt = client.post.await_args.kwargs["json"]["messages"][0]["content"]
+                    self.assertIn("background memory organizer", prompt)
+                if expected:
+                    extract.assert_awaited_once_with("test-device", "Mic input confirmed.", "Latest status noted.")
+                else:
+                    extract.assert_not_awaited()
 
 
 if __name__ == "__main__":

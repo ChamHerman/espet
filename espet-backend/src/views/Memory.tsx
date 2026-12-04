@@ -115,10 +115,10 @@ export function MemoryView() {
 
   const clear = async () => {
     const ok = await confirm({
-      title: "Clear on-device working memory?",
+      title: "Clear manual working notes?",
       message:
-        "MEMORY.md on device flash will be replaced with an empty working scratchpad template at next sync. Long-term vector memory in SQLite will be preserved.",
-      okLabel: "Clear MEMORY.md",
+        "Save to remove manual notes at the next sync. Automatically managed active tasks and long-term memories are preserved.",
+      okLabel: "Clear manual notes",
       danger: true,
     });
     if (ok) apply(EMPTY_MEMORY);
@@ -139,8 +139,11 @@ export function MemoryView() {
   const save = async () => {
     try {
       const res = await client.saveMemory(draft, selectedDeviceId);
+      const saved = res.memory_md ?? draft;
+      setDraft(saved);
       patchConfig((c) => {
-        c.memory_md = draft;
+        if (res.versions.memory < c.versions.memory) return;
+        c.memory_md = saved;
         c.versions.memory = res.versions.memory;
       });
       setDirty("memory", false);

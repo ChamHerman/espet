@@ -111,7 +111,7 @@ static void snap_process_job(snap_job_t *job)
     char oled_l2[17] = {0};
     char *reply = voice_client_vision_query_full(fb->buf, fb->len, transcript ? transcript : "",
                                                  oled_l1, sizeof(oled_l1),
-                                                 oled_l2, sizeof(oled_l2));
+                                                 oled_l2, sizeof(oled_l2), "button", NULL);
     if (reply && reply[0] != '\0') {
         ESP_LOGI(TAG, "Vision response: '%s' (OLED: '%s' / '%s')",
                  reply, oled_l1, oled_l2);
@@ -141,7 +141,7 @@ static void snap_process_job(snap_job_t *job)
         free(reply);
     } else {
         ESP_LOGW(TAG, "Vision query returned no reply or failed");
-        display_status_set("Photo Sent!", "");
+        display_status_set("Photo error", "Check backend");
     }
 
     if (transcript) {
@@ -401,7 +401,12 @@ static void outbound_dispatch_task(void *arg)
 
         ESP_LOGI(TAG, "Dispatching response to %s:%s", msg.channel, msg.chat_id);
 
-        if (strcmp(msg.channel, MIMI_CHAN_TG_NOTICE) == 0) {
+        if (strcmp(msg.channel, MIMI_CHAN_SESSION_NOTE) == 0) {
+            esp_err_t err = session_append(MIMI_UNIFIED_SESSION_ID, "assistant", msg.content);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Failed to log scheduled reminder: %s", esp_err_to_name(err));
+            }
+        } else if (strcmp(msg.channel, MIMI_CHAN_TG_NOTICE) == 0) {
             esp_err_t err = telegram_send_notification(msg.chat_id, msg.content);
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "Telegram wake notification failed: %s", esp_err_to_name(err));

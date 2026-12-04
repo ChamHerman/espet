@@ -18,12 +18,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import socket
 import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import uvicorn
@@ -36,9 +38,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from api.cloud_router import router as cloud_router, registry
 from api.config_router import router as config_router
 from services.device_registry import DeviceRegistry
-from services.gateway_settings import gateway_settings
+from services.gateway_settings import GatewaySettings, gateway_settings
 from services.telegram_gateway import get_gateway
-from config import settings
+from config import Settings, settings
 
 DEVICE_KEY = "test-device-key"
 # Self-contained: override whatever the developer's local .env contains
@@ -101,6 +103,12 @@ def mock_get_updates(token: str, offset: int = 0, timeout: int = 0,
 @mock_app.post("/bot{token}/sendMessage")
 async def mock_send_message(token: str, request: Request):
     body = await request.json()
+    if len(body["text"].encode("utf-16-le")) // 2 > 4096:
+        return Response(
+            content='{"ok":false,"description":"Bad Request: message is too long"}',
+            status_code=400,
+            media_type="application/json",
+        )
     mock_records["sendMessage"].append(body)
     return {"ok": True, "result": {"message_id": 999}}
 
@@ -289,6 +297,25 @@ async def _tc04_outbound_send():
         assert len(mock_records["sendMessage"]) == 1
 
 
+async def _tc04_long_outbound_send():
+    _reset_state()
+    story = "Once upon a time. " + "\n".join(
+        f"{number}: 森林里的小猫 🐈 wandered along the trail."
+        for number in range(180)
+    )
+    async with connect(f"{GW_BASE}?key={DEVICE_KEY}") as ws:
+        await ws.send(json.dumps({"type": "hello", "device_id": "ESP-TC04-LONG"}))
+        await ws.recv()
+        await ws.send(json.dumps({"type": "message_out", "chat_id": "-100", "text": story}))
+        messages = mock_records["sendMessage"]
+        assert await _wait_for(lambda: sum(len(m["text"]) for m in messages) >= len(story)), (
+            "Telegram did not receive the full story"
+        )
+        assert len(messages) >= 2
+        assert all(m["chat_id"] == "-100" for m in messages)
+        assert "".join(m["text"] for m in messages) == story
+
+
 async def _tc05_auto_bind():
     _reset_state()
     async with connect(f"{GW_BASE}?key={DEVICE_KEY}") as ws:
@@ -374,6 +401,30 @@ async def _tc08_photo_out():
 
 async def _tc09_gateway_config():
     _reset_state()
+    env = {
+        "CLOUD_GATEWAY_ENABLED": "true",
+        "TELEGRAM_BOT_TOKEN": "test-env-token",
+        "LLM_API_KEY": "test-env-key",
+        "LLM_BASE_URL": f"{MOCK_BASE}/v1",
+        "LLM_MODEL": "",
+    }
+    with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env):
+        path = Path(directory) / "gateway_config.json"
+        with patch("services.gateway_settings.settings", Settings(_env_file=None)):
+            env_gateway = GatewaySettings(path)
+        with patch("api.cloud_router.gateway_settings", env_gateway):
+            status_url = "/api/cloud/gateway-status"
+            resp = http.get(status_url)
+            assert resp.status_code == 200, resp.text
+            assert resp.json() == {"configured": True}
+            assert http.get(status_url, headers={"Authorization": "Bearer invalid"}).status_code == 401
+
+            env_gateway.update({"cloud_gateway_enabled": False})
+            assert http.get(status_url).json() == {"configured": False}
+
+            env_gateway.update({"cloud_gateway_enabled": True, "llm_api_key": " "})
+            assert http.get(status_url).json() == {"configured": False}
+
     # Read current gateway configuration
     resp = http.get("/api/cloud/gateway-config")
     assert resp.status_code == 200, f"get gateway-config failed: {resp.text}"
@@ -577,6 +628,7 @@ CASES = [
     ("TC-02 hello_handshake", _tc02_hello_handshake),
     ("TC-03 inbound_routing", _tc03_inbound_routing),
     ("TC-04 outbound_send", _tc04_outbound_send),
+    ("TC-04 long_outbound_send", _tc04_long_outbound_send),
     ("TC-05 auto_bind", _tc05_auto_bind),
     ("TC-06 binding_persistence", _tc06_binding_persistence),
     ("TC-07 disconnect_safety", _tc07_disconnect_safety),
@@ -604,6 +656,10 @@ def test_tc03_inbound_routing():
 
 def test_tc04_outbound_send():
     asyncio.run(_tc04_outbound_send())
+
+
+def test_tc04_long_outbound_send():
+    asyncio.run(_tc04_long_outbound_send())
 
 
 def test_tc05_auto_bind():

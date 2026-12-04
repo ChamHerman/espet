@@ -199,6 +199,33 @@ static char *patch_tool_input_with_context(const llm_tool_call_t *call,
   if (!call || !msg) {
     return NULL;
   }
+  if (strcmp(call->name, "take_photo") == 0) {
+    const char *origin = "";
+    const char *chat_id = "";
+    if (strcmp(msg->channel, MIMI_CHAN_CLOUD) == 0) {
+      if (strcmp(msg->chat_id, "dashboard") == 0 || strncmp(msg->chat_id, "ws_", 3) == 0) {
+        origin = "web";
+      } else {
+        origin = "telegram";
+        chat_id = msg->chat_id;
+      }
+    } else if (strcmp(msg->channel, MIMI_CHAN_TELEGRAM) == 0) {
+      origin = "telegram_direct";
+      chat_id = msg->chat_id;
+    }
+    cJSON *original = cJSON_Parse(call->input ? call->input : "{}");
+    const char *caption = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(original, "caption"));
+    cJSON *input = cJSON_CreateObject();
+    char *patched = NULL;
+    if (input && (!caption || cJSON_AddStringToObject(input, "caption", caption)) &&
+        cJSON_AddStringToObject(input, "_photo_origin", origin) &&
+        cJSON_AddStringToObject(input, "chat_id", chat_id)) {
+      patched = cJSON_PrintUnformatted(input);
+    }
+    cJSON_Delete(input);
+    cJSON_Delete(original);
+    return patched;
+  }
   if (strcmp(call->name, "manage_schedules") != 0) {
     return NULL;
   }
@@ -284,8 +311,13 @@ static cJSON *build_tool_results(const llm_response_t *resp,
 
     /* Execute tool */
     tool_output[0] = '\0';
-    esp_err_t tool_err = tool_registry_execute(call->name, tool_input, tool_output,
-                                               tool_output_size);
+    esp_err_t tool_err;
+    if (strcmp(call->name, "take_photo") == 0 && !patched_input) {
+      snprintf(tool_output, tool_output_size, "{\"error\":\"Unable to determine photo delivery route\"}");
+      tool_err = ESP_ERR_NO_MEM;
+    } else {
+      tool_err = tool_registry_execute(call->name, tool_input, tool_output, tool_output_size);
+    }
     append_tool_breadcrumb(tool_breadcrumbs, breadcrumb_size, call->name,
                            tool_input, tool_output);
     free(patched_input);
