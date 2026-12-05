@@ -1,9 +1,17 @@
 # Build output
 build/
 build-ci/
+build-check/
 dist/
 tmp/
 releases/
+
+# Scratch / test temp output
+.test_scratch/
+.tmp-pip/
+.tmp-run*/
+.tmp-test/
+tmp*/
 
 db/
 *.db*
