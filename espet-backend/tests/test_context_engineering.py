@@ -167,6 +167,31 @@ class TestCompactVoiceRelay(unittest.IsolatedAsyncioTestCase):
 
 
 class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_name_lookup_returns_saved_value_even_with_conflicting_history(self):
+        saved, old = uuid4().hex, uuid4().hex
+        for query, compact in (
+            ("[via telegram]: what is my name now?", False),
+            ("[via voice, STT transcript]: What's my name?", True),
+            ("what is my name now", False),
+        ):
+            with self.subTest(query=query):
+                body = {"messages": [
+                    {"role": "system", "content": f"User profile excerpt: - Name: {old}"},
+                    {"role": "assistant", "content": f"Your name is {old}."},
+                    {"role": "user", "content": query},
+                ]}
+                socket = AsyncMock()
+                with (
+                    patch.object(cloud_router.store, "get_config", return_value={"user_md": f"- Name: {saved}"}) as read,
+                    patch.object(cloud_router.gateway_settings, "llm_config", return_value={"model": "", "base_url": "", "api_key": ""}),
+                ):
+                    await cloud_router._llm_relay(socket, 9, json.dumps(body), "bound-device", compact=compact)
+                frame = json.loads(socket.send_text.await_args.args[0])
+                self.assertTrue(frame["ok"])
+                answer = json.loads(frame["body"])["choices"][0]["message"]["content"]
+                self.assertEqual(answer, saved)
+                read.assert_called_once_with("bound-device")
+
     async def test_latest_saved_name_takes_priority_over_history_and_retrieved_memory(self):
         socket = AsyncMock()
         client = AsyncMock()
@@ -179,7 +204,7 @@ class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
         body = {"messages": [
             {"role": "system", "content": f"## User Profile\n\n- Name: {previous_name}"},
             history,
-            {"role": "user", "content": "[via telegram]: What is my name now?"},
+            {"role": "user", "content": "[via telegram]: Please greet me by name."},
         ]}
         rag_result = {"results": [{"source_type": "preference", "content": old_memory}]}
         device_id = "ESP-TELEGRAM-PROFILE"

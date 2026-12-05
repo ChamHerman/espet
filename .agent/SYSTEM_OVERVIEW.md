@@ -137,6 +137,8 @@ For Telegram, voice, and camera-plus-voice, the cloud LLM relay reads the reques
 over the device copy, conversation history, tool history, and retrieved
 memories when answering name questions or addressing the user. Background memory extraction may initialize an unset name from the user’s own message. Subsequent renames use the Web profile editor or the explicit profile update tool.
 
+A standalone current-name question in the cloud relay is answered from the requesting device’s saved profile on that turn. The firmware receives a normal final reply and retains its usual display and session handling.
+
 ### Rebuild the dashboard / vendor assets
 
 ```bash
@@ -906,6 +908,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-05 — Answered direct current-name questions from the live device profile so historical replies cannot supply the answer (files: espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py).
 
 - 2026-12-05 — Protected saved profile names from background conversation extraction and clarified incomplete rename requests (files: espet-backend/config_store.py, espet-backend/services/memory_organizer.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_working_memory.py, espet-backend/tests/test_context_engineering.py).
 

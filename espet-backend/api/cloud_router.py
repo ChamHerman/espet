@@ -973,6 +973,24 @@ def _is_initial_schedule_turn(body: dict, user_query: str) -> bool:
     return isinstance(last_msg, dict) and last_msg.get("role") == "user"
 
 
+def _is_current_name_query(body: dict) -> bool:
+    """Match a standalone profile read on the current turn, including older untagged clients."""
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return False
+    last = messages[-1]
+    if not isinstance(last, dict) or last.get("role") != "user" or not isinstance(last.get("content"), str):
+        return False
+    question = _strip_origin_prefix(last["content"].strip()).casefold().replace("’", "'")
+    question = " ".join(question.split()).rstrip("?.!？！。").strip()
+    return question in {
+        "what is my name", "what is my name now", "what's my name", "what's my name now",
+        "what is my current name", "what's my current name", "what is my preferred name",
+        "我叫什么", "我叫什么名字", "我现在叫什么", "我现在叫什么名字", "我的名字是什么",
+        "apa nama saya", "apa nama saya sekarang", "siapa nama saya",
+    }
+
+
 async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",
                      *, compact: bool = False) -> None:
     cfg = gateway_settings.llm_config()
@@ -986,16 +1004,30 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         except Exception as e:
             logger.warning("llm.response push failed: %r", e)
 
-    if not cfg["api_key"] or not cfg["base_url"]:
-        await _reply(False, 0, json.dumps(
-            {"error": "LLM key/base URL not configured on server — set it in "
-                      "the dashboard (System > Cloud Gateway)"}))
-        return
-
     try:
         body = json.loads(body_str)
     except json.JSONDecodeError as e:
         await _reply(False, 0, json.dumps({"error": f"bad llm body: {e}"}))
+        return
+
+    if isinstance(body, dict) and _is_current_name_query(body):
+        try:
+            config = await asyncio.to_thread(store.get_config, device_id)
+            name = store.parse_user_md(config.get("user_md") or "")["name"]
+        except (OSError, ValueError) as exc:
+            logger.warning("Profile lookup failed for device %s: %s", device_id, type(exc).__name__)
+            await _reply(False, 503, json.dumps({"error": "User profile is unavailable"}))
+            return
+        answer = name if name and name.casefold() != "(not set)" else "Your profile has no saved name."
+        await _reply(True, 200, json.dumps({"choices": [{
+            "message": {"role": "assistant", "content": answer}, "finish_reason": "stop",
+        }]}))
+        return
+
+    if not cfg["api_key"] or not cfg["base_url"]:
+        await _reply(False, 0, json.dumps(
+            {"error": "LLM key/base URL not configured on server — set it in "
+                      "the dashboard (System > Cloud Gateway)"}))
         return
 
     user_query = ""
