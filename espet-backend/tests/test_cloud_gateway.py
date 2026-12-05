@@ -496,7 +496,7 @@ async def _tc10_llm_relay():
         recorded = mock_records["chatCompletions"][0]
         assert recorded["auth"] == "Bearer sk-mock-key-12345"
         assert recorded["body"]["model"] == "mock-relay-model"
-        assert recorded["body"]["messages"][0]["content"] == "Ping mock LLM"
+        assert recorded["body"]["messages"][-1] == {"role": "user", "content": "Ping mock LLM"}
         assert recorded["body"]["stream"] is False
 
 

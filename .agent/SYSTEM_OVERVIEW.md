@@ -132,12 +132,12 @@ for Assistant settings and manual sync. The target stays fixed until the
 dashboard reloads, while device status continues to update. The Assistant
 sync card shows the target ID and status as read-only information.
 
-For Telegram, voice, and camera-plus-voice, the cloud LLM relay reads the requesting device's current
-`USER.md` from the backend for each request. Its saved name takes precedence
-over the device copy, conversation history, tool history, and retrieved
-memories when answering name questions or addressing the user. Background memory extraction may initialize an unset name from the user’s own message. Subsequent renames use the Web profile editor or the explicit profile update tool.
-
-A standalone current-name question or a short follow-up anchored to that question in the cloud relay is answered from the requesting device’s saved profile on that turn. The firmware receives a normal final reply and retains its usual display and session handling.
+The cloud LLM relay adds the requesting device's current saved name to each
+conversation request. The model interprets questions and follow-ups using
+conversation history and uses the saved profile as the source for the user's
+current name. Background memory extraction may initialize an unset name from
+the user’s own message. Subsequent renames use the Web profile editor or the
+explicit profile update tool.
 
 ### Rebuild the dashboard / vendor assets
 
@@ -908,6 +908,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-05 — Removed name-question and follow-up phrase matching. Conversational requests now include the current saved name and use model interpretation (files: espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py, espet-backend/tests/test_cloud_gateway.py).
 
 - 2026-12-05 — Routed short follow-ups on the current-name topic to a fresh profile lookup (files: espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py).
 

@@ -629,8 +629,8 @@ def _strip_origin_prefix(text: str) -> str:
     return _ORIGIN_PREFIX_RE.sub("", text or "", count=1).strip()
 
 
-def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool, str]:
-    """Extract the clean user query, RAG search query, repair flag, and channel."""
+def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool]:
+    """Extract the clean user query, RAG search query, and repair flag."""
     raw_query = ""
     last_user_idx = -1
     for idx in range(len(messages) - 1, -1, -1):
@@ -646,11 +646,9 @@ def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool,
                 last_user_idx = idx
                 break
 
-    origin_match = _ORIGIN_PREFIX_RE.match(raw_query)
-    origin = origin_match.group(1).lower() if origin_match else ""
     user_query = _strip_origin_prefix(raw_query)
     if not user_query:
-        return "", "", False, origin
+        return "", "", False
 
     words_list = re.findall(r"\b\w+\b", user_query.lower())
     words = set(words_list)
@@ -686,7 +684,7 @@ def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool,
         if context_clues:
             search_query = f"{' '.join(context_clues)} {user_query}"
 
-    return user_query, search_query, is_correction, origin
+    return user_query, search_query, is_correction
 
 
 def _run_rag_and_action_lookup(device_id: str, search_query: str, include_recent_actions: bool) -> tuple[dict, list[dict]]:
@@ -973,49 +971,6 @@ def _is_initial_schedule_turn(body: dict, user_query: str) -> bool:
     return isinstance(last_msg, dict) and last_msg.get("role") == "user"
 
 
-_CURRENT_NAME_QUESTIONS = {
-    "what is my name", "what is my name now", "what's my name", "what's my name now",
-    "what is my current name", "what's my current name", "what is my preferred name",
-    "我叫什么", "我叫什么名字", "我现在叫什么", "我现在叫什么名字", "我的名字是什么",
-    "apa nama saya", "apa nama saya sekarang", "siapa nama saya",
-}
-_NAME_FOLLOWUPS = {"how about now", "what about now", "and now", "are you sure", "现在呢", "那现在呢", "sekarang pula"}
-
-
-def _normalize_profile_question(content: object) -> str:
-    if not isinstance(content, str):
-        return ""
-    text = _strip_origin_prefix(content.strip()).casefold().replace("’", "'")
-    return " ".join(text.split()).rstrip("?.!？！。>").strip()
-
-
-def _is_current_name_query(body: dict) -> bool:
-    """Resolve a direct name question or a follow-up in the same topic."""
-    messages = body.get("messages")
-    if not isinstance(messages, list) or not messages:
-        return False
-    last = messages[-1]
-    if not isinstance(last, dict) or last.get("role") != "user":
-        return False
-    question = _normalize_profile_question(last.get("content"))
-    if question in _CURRENT_NAME_QUESTIONS:
-        return True
-    if question not in _NAME_FOLLOWUPS:
-        return False
-
-    for message in reversed(messages[:-1]):
-        if not isinstance(message, dict):
-            break
-        if message.get("role") == "assistant" and not message.get("tool_calls"):
-            continue
-        if message.get("role") != "user":
-            break
-        previous = _normalize_profile_question(message.get("content"))
-        if previous not in _NAME_FOLLOWUPS:
-            return previous in _CURRENT_NAME_QUESTIONS
-    return False
-
-
 async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",
                      *, compact: bool = False) -> None:
     cfg = gateway_settings.llm_config()
@@ -1035,20 +990,6 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         await _reply(False, 0, json.dumps({"error": f"bad llm body: {e}"}))
         return
 
-    if isinstance(body, dict) and _is_current_name_query(body):
-        try:
-            config = await asyncio.to_thread(store.get_config, device_id)
-            name = store.parse_user_md(config.get("user_md") or "")["name"]
-        except (OSError, ValueError) as exc:
-            logger.warning("Profile lookup failed for device %s: %s", device_id, type(exc).__name__)
-            await _reply(False, 503, json.dumps({"error": "User profile is unavailable"}))
-            return
-        answer = name if name and name.casefold() != "(not set)" else "Your profile has no saved name."
-        await _reply(True, 200, json.dumps({"choices": [{
-            "message": {"role": "assistant", "content": answer}, "finish_reason": "stop",
-        }]}))
-        return
-
     if not cfg["api_key"] or not cfg["base_url"]:
         await _reply(False, 0, json.dumps(
             {"error": "LLM key/base URL not configured on server — set it in "
@@ -1065,19 +1006,17 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
 
         messages = body.get("messages")
         if isinstance(messages, list) and messages:
-            user_query, search_query, include_actions, origin = _extract_query_and_rag_inputs(messages)
+            user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
             should_inject_clock = (
                 isinstance(messages[0], dict)
                 and messages[0].get("role") == "system"
                 and (not compact or _is_initial_schedule_turn(body, user_query))
             )
-            channel = origin.partition(",")[0]
-            uses_current_profile = channel in {"telegram", "voice", "camera+voice"}
             device_config = (
                 await asyncio.to_thread(store.get_config, device_id)
-                if should_inject_clock or uses_current_profile else {}
+                if should_inject_clock or user_query else {}
             )
-            if uses_current_profile:
+            if user_query:
                 current_user_md = device_config.get("user_md") or ""
             if should_inject_clock:
                 from datetime import datetime
@@ -1194,6 +1133,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
             profile_guidance = (
                 "## Current Saved User Profile\n"
                 f"Current preferred name: {json.dumps(saved_name or None, ensure_ascii=False)}\n"
+                "Interpret the latest user message in context, including which topic a short follow-up refers to. "
                 "For the user's current name and how to address them, this saved value takes precedence over "
                 "the device's profile copy, earlier messages, tool history, and retrieved memories. "
                 "If asked for the current name, report the saved value as written. "
@@ -1205,7 +1145,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
             else:
                 profile_guidance += "If the user explicitly requests a name change, use update_user_profile to save it."
             if isinstance(messages[0], dict) and messages[0].get("role") == "system":
-                messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{profile_guidance}".strip()
+                messages[0]["content"] = f"{profile_guidance}\n\n{messages[0].get('content') or ''}".strip()
             else:
                 messages.insert(0, {"role": "system", "content": profile_guidance})
     used_model = body.get("model") if isinstance(body, dict) else None

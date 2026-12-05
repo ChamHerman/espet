@@ -37,9 +37,8 @@ class TestContextEngineering(unittest.TestCase):
             },
         ]
 
-        user_query, search_query, include_actions, origin = cloud_router._extract_query_and_rag_inputs(messages)
+        user_query, search_query, include_actions = cloud_router._extract_query_and_rag_inputs(messages)
 
-        self.assertEqual(origin, "telegram")
         self.assertEqual(user_query, "it is Dr Wong, not dot the wang")
         self.assertTrue(include_actions)
         self.assertNotIn("[via telegram]", user_query)
@@ -55,9 +54,8 @@ class TestContextEngineering(unittest.TestCase):
             {"role": "user", "content": "[via telegram]: please turn on the white status LED"},
         ]
 
-        user_query, search_query, include_actions, origin = cloud_router._extract_query_and_rag_inputs(messages)
+        user_query, search_query, include_actions = cloud_router._extract_query_and_rag_inputs(messages)
 
-        self.assertEqual(origin, "telegram")
         self.assertEqual(user_query, "please turn on the white status LED")
         self.assertEqual(search_query, "please turn on the white status LED")
         self.assertFalse(include_actions)
@@ -114,6 +112,7 @@ class TestCompactVoiceRelay(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(cloud_router.gateway_settings, "llm_config", return_value=cfg),
             patch.object(cloud_router.httpx, "AsyncClient") as factory,
+            patch.object(cloud_router.store, "get_config", return_value={}),
             patch.object(cloud_router, "_run_rag_and_action_lookup") as lookup,
             patch.object(cloud_router, "expand_tool_documentation") as expand,
             patch.object(cloud_router, "_add_connected_mcp_capabilities") as inject,
@@ -167,57 +166,42 @@ class TestCompactVoiceRelay(unittest.IsolatedAsyncioTestCase):
 
 
 class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
-    async def test_direct_name_lookup_returns_saved_value_even_with_conflicting_history(self):
+    async def test_all_phrasings_go_to_model_with_current_profile(self):
         saved, old = uuid4().hex, uuid4().hex
+        cfg = {"model": "test", "base_url": "https://example.invalid", "api_key": "test"}
+        history = [
+            {"role": "user", "content": "[via telegram]: What is my name now?"},
+            {"role": "assistant", "content": f"I called you {old}."},
+        ]
         for query, compact in (
             ("[via telegram]: what is my name now?", False),
-            ("[via voice, STT transcript]: What's my name?", True),
-            ("what is my name now", False),
+            ("[via telegram]: how about now>", False),
+            ("[via voice, STT transcript]: 现在该怎么称呼我？", True),
+            ("Please check the calendar and tell me how to address the guest.", False),
         ):
             with self.subTest(query=query):
-                body = {"messages": [
-                    {"role": "system", "content": f"User profile excerpt: - Name: {old}"},
-                    {"role": "assistant", "content": f"Your name is {old}."},
-                    {"role": "user", "content": query},
-                ]}
-                socket = AsyncMock()
+                latest = {"role": "user", "content": query}
+                body = {"messages": [*history, latest]}
+                socket, client = AsyncMock(), AsyncMock()
+                reply = json.dumps({"choices": [{"message": {"content": "Model reply UUID"}}]})
+                client.post.return_value = Mock(status_code=200, text=reply)
                 with (
                     patch.object(cloud_router.store, "get_config", return_value={"user_md": f"- Name: {saved}"}) as read,
-                    patch.object(cloud_router.gateway_settings, "llm_config", return_value={"model": "", "base_url": "", "api_key": ""}),
+                    patch.object(cloud_router.gateway_settings, "llm_config", return_value=cfg),
+                    patch.object(cloud_router.httpx, "AsyncClient") as factory,
+                    patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({}, [])),
+                    patch.object(cloud_router, "_extract_conversation_memory", new_callable=AsyncMock),
+                    patch.object(cloud_router, "_capture_episodic_action", new_callable=AsyncMock),
                 ):
+                    factory.return_value.__aenter__.return_value = client
                     await cloud_router._llm_relay(socket, 9, json.dumps(body), "bound-device", compact=compact)
-                frame = json.loads(socket.send_text.await_args.args[0])
-                self.assertTrue(frame["ok"])
-                answer = json.loads(frame["body"])["choices"][0]["message"]["content"]
-                self.assertEqual(answer, saved)
+
                 read.assert_called_once_with("bound-device")
-
-    async def test_name_followup_reads_the_profile_again(self):
-        saved_name = uuid4().hex
-        socket = AsyncMock()
-        body = {"messages": [
-            {"role": "user", "content": "[via telegram]: What is my name now?"},
-            {"role": "assistant", "content": uuid4().hex},
-            {"role": "user", "content": "[via telegram]: how about now>"},
-        ]}
-        with (
-            patch.object(cloud_router.store, "get_config", return_value={"user_md": f"- Name: {saved_name}"}) as read,
-            patch.object(cloud_router.gateway_settings, "llm_config", return_value={"model": "", "base_url": "", "api_key": ""}),
-        ):
-            await cloud_router._llm_relay(socket, 9, json.dumps(body), "bound-device")
-        frame = json.loads(socket.send_text.await_args.args[0])
-        self.assertTrue(frame["ok"])
-        self.assertEqual(json.loads(frame["body"])["choices"][0]["message"]["content"], saved_name)
-        read.assert_called_once_with("bound-device")
-
-    def test_name_followup_does_not_skip_an_intervening_topic(self):
-        self.assertFalse(cloud_router._is_current_name_query({"messages": [
-            {"role": "user", "content": "What is my name?"},
-            {"role": "assistant", "content": uuid4().hex},
-            {"role": "user", "content": "Is the camera working?"},
-            {"role": "assistant", "content": "It is offline."},
-            {"role": "user", "content": "How about now?"},
-        ]}))
+                client.post.assert_awaited_once()
+                sent = client.post.await_args.kwargs["json"]["messages"]
+                self.assertIn(f'Current preferred name: "{saved}"', sent[0]["content"])
+                self.assertEqual(sent[1:], [*history, latest])
+                self.assertEqual(json.loads(socket.send_text.await_args.args[0])["body"], reply)
 
     async def test_latest_saved_name_takes_priority_over_history_and_retrieved_memory(self):
         socket = AsyncMock()
