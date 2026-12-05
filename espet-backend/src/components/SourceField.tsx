@@ -5,7 +5,7 @@
    round-trip verbatim to the device (the parser needs `# Title` as the
    literal first line and an 8 KB byte cap) — a WYSIWYG would reformat it. */
 
-import { Markdown } from "@lobehub/ui";
+import MarkdownPreview from "./MarkdownPreview";
 import { createStyles } from "antd-style";
 import { Tabs } from "antd";
 import type { ReactNode } from "react";
@@ -124,7 +124,7 @@ export function SourceField({
               label: "Preview",
               children: (
                 <div className={`${styles.preview}`}>
-                  {value.trim() ? <Markdown>{value}</Markdown> : <span style={{ color: "#737373" }}>Nothing to preview yet.</span>}
+                  {value.trim() ? <MarkdownPreview>{value}</MarkdownPreview> : <span style={{ color: "#737373" }}>Nothing to preview yet.</span>}
                 </div>
               ),
             },

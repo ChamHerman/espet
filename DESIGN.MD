@@ -267,8 +267,10 @@ footer stays put.
 - **Markdown fields — ONE unified editor**: `SourceField` (components/
   SourceField.tsx) everywhere. "Content (markdown)" caption above small
   antd Tabs **Edit | Preview** (Edit default): Edit = exact-byte JetBrains Mono
-  textarea (16/14 padding, mono 13px), Preview = lobe `Markdown` in Outfit;
-  live byte counter with `byteLimit`. `canonical()` lives here too. No
+  textarea (16/14 padding, mono 13px), Preview = shared `MarkdownPreview`
+  in Outfit (13px, 1.45 line height, compact heading scale and block margins).
+  Working Memory uses the same preview; chat messages are unchanged.
+  Live byte counter with `byteLimit`. `canonical()` lives here too. No
   Segmented "View/Edit" anywhere.
 - **Switch + label**: never a bare text node next to `<Switch />` — wrap the
   label: `<Switch />{" "}<span style={{ marginLeft: 8 }}>Label</span>` (or a

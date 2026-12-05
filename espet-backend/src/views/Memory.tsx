@@ -5,7 +5,7 @@
       with fastembed (384-dim) and sqlite-vec cosine distance search.
    Warns users prominently before modifying long-term memory to prevent factual disruption. */
 
-import { Markdown } from "@lobehub/ui";
+import MarkdownPreview from "../components/MarkdownPreview";
 import {
   Alert,
   Button,
@@ -444,7 +444,7 @@ export function MemoryView() {
             }}
           >
             {draft.trim() ? (
-              <Markdown reactMarkdownProps={{ skipHtml: true }}>{draft}</Markdown>
+              <MarkdownPreview>{draft}</MarkdownPreview>
             ) : (
               <span style={{ color: "#737373" }}>(empty working memory)</span>
             )}
