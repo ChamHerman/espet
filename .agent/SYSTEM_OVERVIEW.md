@@ -122,22 +122,22 @@ automatically forever.
 idf.py build flash monitor
 ```
 
-The device connects to WiFi, then pulls `GET /api/config` from the backend on
-every boot and every `sync_interval_s` seconds (default 5 min, configurable from
-the Device page). Any edit you make in the dashboard appears on the device after
-the next sync tick.
+The device pulls `GET /api/config` on boot and every `sync_interval_s` seconds
+(five minutes by default, configurable on the Device page). Direct provider
+requests use the last synchronized copy. Cloud Link requests use the latest
+saved backend settings on the next model request without waiting for sync.
 
 On load, the dashboard uses the latest device reported by `GET /api/devices`
 for Assistant settings and manual sync. The target stays fixed until the
 dashboard reloads, while device status continues to update. The Assistant
 sync card shows the target ID and status as read-only information.
 
-The cloud LLM relay adds the requesting device's current saved name to each
-conversation request. The model interprets questions and follow-ups using
-conversation history and uses the saved profile as the source for the user's
-current name. Background memory extraction may initialize an unset name from
-the user’s own message. Subsequent renames use the Web profile editor or the
-explicit profile update tool.
+The cloud LLM relay reads the requesting device's current USER, SOUL, and
+MEMORY on each model request. USER controls the owner's current name and other
+profile fields, even if earlier chat or retrieved memories disagree. Renames
+use the Web profile editor or the explicit profile update tool. Background
+extraction can initialize an unset name from the owner's own statement, but
+cannot overwrite a profile edit made while extraction is pending.
 
 ### Rebuild the dashboard / vendor assets
 
@@ -206,14 +206,22 @@ The persistent `snap_proc` task reserves a 16 KiB internal RAM stack before Wi-F
 
 ### 3.2 The agent loop (`agent/agent_loop.c`) — ReAct pattern
 
-Each voice agent turn starts with the model, including greetings and follow-ups. The compact request contains the current message, excerpts of SOUL.md (512 bytes) and USER.md (384 bytes), and up to four recent messages (384 bytes each) from the final 8 KiB of the shared session. It exposes only two conversation controls. The model can answer immediately, call `request_full_context` to rerun the original request once through the full agent below, or call `end_conversation` with its own farewell to close the follow-up window. The compact relay skips memory lookup and MCP expansion. Only the final answer is delivered and saved.
+Each voice turn starts with the model. The compact request contains the current
+message and up to four recent messages (384 bytes each) from the final 8 KiB of
+the shared session. Direct requests include SOUL and USER excerpts (512 and 384
+bytes); the relay uses a current SOUL excerpt and the full saved USER. Compact
+skips vector lookup and MCP expansion. The model can answer, call
+`request_full_context` for saved memory, skills, live data or additional
+history, or call `end_conversation` with a farewell. Only the final answer is
+delivered and saved.
 
-The compact prompt directs the model to resolve references using recent dialogue and ask one short question when the intended action or its target is still unclear. The user's reply starts a new voice turn. A clear request that needs tools, live data, or additional history can escalate through `request_full_context`.
-
-1. **Context build** (`context_builder.c`): system prompt = `SOUL.md` (personality) +
-   `USER.md` (profile) + `MEMORY.md` (long-term memory) + recent daily notes + loaded
-   skill files + the tool list (local registry + remote schemas from `GET /api/tools`)
-   + recent conversation history (`session_mgr.c`).
+1. **Context build** (`context_builder.c`): SOUL and enabled skills guide
+   behavior; USER controls the owner's profile; saved MEMORY provides established
+   context. Cloud Link uses the latest backend-managed skill settings and file
+   contents; device-only skills stay available. Recent daily notes and chat
+   history are references for follow-ups, not verified facts or new requests.
+   The provider receives prior dialogue in one JSON memo, separate from the
+   current request and its live tool calls and results.
 2. **LLM call** (`llm_proxy.c`): streams from the configured provider (cloud OpenAI-compatible
    such as `apihub.agnes-ai.com`, local LM Studio via `HOST_IP:1234`, or Anthropic). The OLED shows
    `ESPETing` with zero to three trailing dots, advancing every ~300 ms while the agent prepares
@@ -238,7 +246,7 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
 
 1. **Tier 1: On-Device Hot Working Scratchpad (`/spiffs/memory/MEMORY.md`)**:
    - Markdown file on SPIFFS. The firmware includes up to 4,095 bytes when it builds the full agent context.
-   - After the cloud LLM relay sends its final conversational reply, the background `MemoryOrganizer` classifies short-term task state, durable SQLite-Vec memories, and profile updates in one pass. This includes compact voice replies and skips intermediate tool replies and scheduled jobs.
+   - After the cloud LLM relay sends its final conversational reply, the background `MemoryOrganizer` classifies task progress, durable SQLite-Vec memories, and profile updates. The latest owner input is the source for new facts, not the assistant reply. Profile fields belong in USER rather than vector memory. This includes compact voice replies and skips intermediate tool replies and scheduled jobs.
    - The automatic `Active Tasks` section is capped at 2 KiB and preserves manual Markdown. Each matched task has one current entry. Confirmed progress and corrections replace that entry. Completed or cancelled tasks are removed after any extracted durable conclusions are persisted. If that write fails, the task stays.
    - The backend increments the memory version and requests sync only when the section changes. Manual edits and device reports retain the backend-managed section, including when the submitted copy is stale. `POST /api/memory/distill` is a separate, explicit summary operation.
    - Session history is mutex-protected and unified across interactive owner surfaces (Telegram, Voice, Camera+Voice, Web Chat, WebSocket, Serial CLI) in `/spiffs/sessions/tg_main.jsonl` via `session_resolve_id()` (last 20 messages, tagged with origin markers like `[via voice, STT transcript]` / `[via telegram]` and compact `[Tools executed: ...]` breadcrumbs written asynchronously after outbound queuing), while background `cron`/`heartbeat` sessions stay isolated in `tg_<chat_id>.jsonl`.
@@ -252,7 +260,7 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
    - Uses `fastembed` (BAAI/bge-small-en-v1.5, 384 dimensions) with sqlite-vec cosine distance.
    - **3-Factor Salience Rubric**: Autonomous background extraction (`MemoryOrganizer`) evaluates turns against Durability (>30 days), Actionability, and User Relevance before saving.
    - **Conflict Resolution & Upsert**: Automatically detects conflicting or updated preferences (cosine distance <= 0.18) and updates existing chunks in-place rather than accumulating duplicate contradictions.
-   - **Context-Aware Retrieval & Attention Priming**: Resolves pronouns/entities from recent turns before vector searching and formats retrieved memories into a prominent `## Established User Context (Priority: Follow Strictly)` banner directly above the active turn.
+   - **Context-Aware Retrieval**: Recent dialogue can resolve pronouns and entities before vector search. Relevant nonconflicting results enter `## Saved Long-Term Memory`; current saved Markdown takes precedence, and recent actions are for reference only.
    - **Agent Memory Tools**: Exposed via MCP / custom tools: `memory_save`, `memory_search`, `memory_update`, and `memory_forget`.
    - **Dashboard listing is server-paginated**: `GET /api/memory/list` takes `limit` (1–200) and `offset` and returns `total`; the Memory view requests 25 per page by default (10/25/50/100 selectable) and steps back a page when a delete empties the current one. Selection is ID-based and spans pages; the header checkbox is labelled "Select page".
 
@@ -1686,3 +1694,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-05 — Fixed dashboard pagination jumps and a clipped page-size dropdown: Long-Term Memory paged through a single `loadMemoryPage(page, size)` entry point guarded by a request id, so antd's combined page/page-size `onChange` re-pulls once at the new size instead of mis-setting the page to the page size, and a stale response can no longer overwrite a newer one. While Memory fetches, the current rows stay in place at reduced opacity rather than swapping to a "Loading…" placeholder, keeping card height stable. `.espet-pagination` is now `position: relative; z-index: 5` with a dropdown z-index override so the size dropdown renders above the following glass card. Marketplace and Tools clamp the page when the result set shrinks instead of resetting on every keystroke (files: espet-backend/src/views/Memory.tsx, espet-backend/src/views/Integrations.tsx, espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, espet-backend/static/index.html, espet-backend/static/vendor/app/, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-05 — Kept page-size dropdowns in Long-Term Memory, MCP Marketplace, and Tools above adjacent glass cards, including Scheduled Jobs, by rendering the menus outside the card stack (files: espet-backend/src/views/Memory.tsx, espet-backend/src/views/Integrations.tsx, espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, DESIGN.MD).
 - 2026-12-05 — Prevented long Tools catalog descriptions from spilling over adjacent cards when switching pages. Previews stay within three lines and Read more opens the full text (files: espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, DESIGN.MD).
+- 2026-12-05 — Made saved settings and durable memory authoritative over chat history, applied dashboard profile edits on the next Cloud Link request, and prevented background extraction from overwriting newer profile edits (files: main/agent/, main/llm/llm_proxy.{c,h}, espet-backend/api/cloud_router.py, espet-backend/config_store.py, espet-backend/services/memory_organizer.py).

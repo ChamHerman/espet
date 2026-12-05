@@ -502,18 +502,22 @@ def patch_user_profile(
     language: str | None = None,
     timezone: str | None = None,
     note: str | None = None,
+    *,
+    expected_user_version: int,
 ) -> bool:
     """
-    Patches USER.md if incoming fields actually differ from current values.
-    Returns True if an update was committed, False if no change.
+    Apply extracted fields only if USER.md still has the version used for extraction.
+    Returns True if an update was committed, False if stale or unchanged.
     """
     with _lock:
         cfg = _load_unlocked(device_id)
+        if cfg["versions"]["user"] != expected_user_version:
+            return False
         current_md = cfg.get("user_md", "")
         fields = parse_user_md(current_md)
         changed = False
 
-        # A delayed background extraction must respect a name saved in the meantime.
+        # Background extraction can initialize an unset name, not rename the owner.
         if initial_name and fields["name"].casefold() in ("", "(not set)"):
             clean_name = initial_name.strip()
             if clean_name and clean_name.casefold() != "(not set)":

@@ -1,5 +1,6 @@
 #include "agent_loop.h"
 #include "agent/context_builder.h"
+#include "agent/history_reference.h"
 #include "agent/voice_context.h"
 #include "bus/message_bus.h"
 #include "channels/telegram/telegram_bot.h"
@@ -519,6 +520,7 @@ static void agent_loop_task(void *arg) {
     char *final_text = NULL;
     const char *tools_json = NULL;
     cJSON *messages = NULL;
+    int history_count = 0;
     int iteration = 0;
     bool sent_working_status = false;
     bool turn_aborted = false;
@@ -541,14 +543,35 @@ static void agent_loop_task(void *arg) {
                    (unsigned)strlen(system_prompt), cJSON_GetArraySize(messages));
         } else {
           tools_json = tool_registry_get_tools_json();
-          context_build_system_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE);
-          append_turn_context_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE, &msg);
+          /* Reserve the exact routing suffix even if cached documents fill the prompt. */
+          history_json[0] = '\0';
+          append_turn_context_prompt(history_json, MIMI_CONTEXT_BUF_SIZE, &msg);
+          size_t turn_context_len = strlen(history_json);
+          context_build_system_prompt(system_prompt, MIMI_CONTEXT_BUF_SIZE - turn_context_len);
+          memcpy(system_prompt + strlen(system_prompt), history_json, turn_context_len + 1);
           session_get_history_json(session_id, history_json, MIMI_LLM_STREAM_BUF_SIZE,
                                    MIMI_AGENT_MAX_HISTORY);
-          messages = cJSON_Parse(history_json);
-          if (!messages) messages = cJSON_CreateArray();
+          messages = cJSON_ParseWithOpts(history_json, NULL, 1);
+          if (!cJSON_IsArray(messages)) {
+            cJSON_Delete(messages);
+            messages = cJSON_CreateArray();
+          }
           ESP_LOGI(TAG, "Agent route: channel=%s session=%s tools=%u bytes", msg.channel,
                    session_id, tools_json ? (unsigned)strlen(tools_json) : 0);
+        }
+        /* Count the same valid history prefix for both provider encodings. */
+        history_count = 0;
+        for (cJSON *entry = messages ? messages->child : NULL; entry;) {
+          cJSON *next = entry->next;
+          const char *role = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "role"));
+          const char *text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "content"));
+          if (role && (!strcmp(role, "user") || !strcmp(role, "assistant")) &&
+              history_has_text(text)) {
+            ++history_count;
+          } else {
+            cJSON_Delete(cJSON_DetachItemViaPointer(messages, entry));
+          }
+          entry = next;
         }
         cJSON *user_msg = cJSON_CreateObject();
         if (!messages || !user_msg || !cJSON_AddStringToObject(user_msg, "role", "user") ||
@@ -583,9 +606,9 @@ static void agent_loop_task(void *arg) {
       }
       llm_response_t resp;
       if (compact_voice) {
-        err = llm_chat_compact_voice(system_prompt, messages, &resp);
+        err = llm_chat_compact_voice(system_prompt, messages, history_count, &resp);
       } else {
-        err = llm_chat_tools(system_prompt, messages, tools_json, &resp);
+        err = llm_chat_tools(system_prompt, messages, history_count, tools_json, &resp);
       }
 
       if (voice_client_is_turn_aborted(msg.turn_gen)) {
@@ -673,7 +696,7 @@ static void agent_loop_task(void *arg) {
       cJSON_AddItemToArray(messages, summary_msg);
 
       llm_response_t final_resp;
-      esp_err_t sum_err = llm_chat_tools(system_prompt, messages, NULL, &final_resp);
+      esp_err_t sum_err = llm_chat_tools(system_prompt, messages, history_count, NULL, &final_resp);
       if (voice_client_is_turn_aborted(msg.turn_gen)) {
         if (sum_err == ESP_OK) {
           llm_response_free(&final_resp);

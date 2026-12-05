@@ -12,11 +12,14 @@ Tests:
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -299,52 +302,35 @@ def test_rest_api_endpoints(temp_db):
     finally:
         rs_mod.rag_service = orig_rag
 
-def test_llm_relay_rag_injection(temp_db):
-    """TC-MEM-10: Verify RAG context injection into LLM messages"""
-    import services.rag_service as rs_mod
-    orig_rag = rs_mod.rag_service
-    rs_mod.rag_service = temp_db
+def test_llm_relay_rag_injection(temp_db, tmp_path, monkeypatch):
+    from api import cloud_router
 
-    try:
-        # Pre-seed a fact
-        temp_db.add_memory(
-            device_id="espet_relay_test",
-            content="Consultation with Dr Wong: Thursday 2:00 PM, Block B",
-            source_type="fact",
-        )
+    device_id = "espet_relay_test"
+    fact = "Consultation with Dr Wong: Thursday 2:00 PM, Block B"
+    temp_db.add_memory(device_id=device_id, content=fact, source_type="fact")
+    monkeypatch.setattr(cloud_router, "rag_service", temp_db)
+    monkeypatch.setattr(cloud_router.settings, "rag_threshold", 0.28)
+    monkeypatch.setattr(cloud_router.store, "_DATA_DIR", tmp_path)
+    monkeypatch.setattr(cloud_router.store, "_CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(cloud_router.gateway_settings, "llm_config", lambda: {
+        "model": "test-model", "base_url": "https://example.invalid", "api_key": "test",
+    })
+    client = AsyncMock()
+    client.post.return_value = Mock(status_code=200, text='{"choices":[]}')
+    factory = AsyncMock()
+    factory.__aenter__.return_value = client
+    monkeypatch.setattr(cloud_router.httpx, "AsyncClient", Mock(return_value=factory))
+    socket = AsyncMock()
+    latest = {"role": "user", "content": "When is my consultation with Dr Wong?"}
+    body = {"messages": [{"role": "system", "content": "You are ESPET AI."}, latest]}
 
-        # Simulate query in OpenAI chat completions body
-        body = {
-            "model": "test-model",
-            "messages": [
-                {"role": "system", "content": "You are ESPET AI."},
-                {"role": "user", "content": "When is my consultation with Dr Wong?"},
-            ],
-        }
+    asyncio.run(cloud_router._llm_relay(socket, "rag-request", json.dumps(body), device_id))
 
-        # Run RAG search on the extracted user query
-        messages = body["messages"]
-        user_query = messages[-1]["content"]
-        rag_res = rs_mod.rag_service.search(
-            query=user_query,
-            device_id="espet_relay_test",
-            top_k=3,
-            threshold=0.28,
-        )
-        assert len(rag_res["results"]) > 0
-
-        # Inject into system prompt as done in cloud_router._llm_relay
-        lines = ["## Retrieved Long-Term Memory (via SQLite-Vec RAG):"]
-        for item in rag_res["results"]:
-            lines.append(f"- [{item['source_type']}]: {item['content']}")
-        injected_block = "\n".join(lines)
-        messages[0]["content"] = f"{messages[0]['content']}\n\n{injected_block}"
-
-        # Verify enriched prompt
-        assert "Retrieved Long-Term Memory (via SQLite-Vec RAG)" in messages[0]["content"]
-        assert "Thursday 2:00 PM, Block B" in messages[0]["content"]
-    finally:
-        rs_mod.rag_service = orig_rag
+    assert json.loads(socket.send_text.await_args.args[0])["ok"]
+    system, active = client.post.await_args.kwargs["json"]["messages"]
+    _, memory = system["content"].split("## Saved Long-Term Memory\n", 1)
+    assert f"- [fact]: {fact}" in memory
+    assert active == latest
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

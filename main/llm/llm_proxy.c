@@ -1,4 +1,5 @@
 #include "llm_proxy.h"
+#include "agent/history_reference.h"
 #include "mimi_config.h"
 #include "proxy/http_proxy.h"
 #include "channels/cloud_link/cloud_link.h"
@@ -366,9 +367,9 @@ static bool llm_via_cloud(void)
 #endif
 }
 
-static esp_err_t llm_http_call(const char *post_data, resp_buf_t *rb, int *out_status, bool compact)
+static esp_err_t llm_http_call(const char *post_data, resp_buf_t *rb, int *out_status, bool compact, bool via_cloud)
 {
-    if (llm_via_cloud()) {
+    if (via_cloud) {
         size_t got = 0;
         esp_err_t err = cloud_link_llm_request(post_data, strlen(post_data),
                                                rb->data, rb->cap, &got,
@@ -419,15 +420,10 @@ static cJSON *convert_tools_openai(const char *tools_json)
     return out;
 }
 
-static cJSON *convert_messages_openai(const char *system_prompt, cJSON *messages)
+static cJSON *convert_messages_openai(cJSON *messages)
 {
     cJSON *out = cJSON_CreateArray();
-    if (system_prompt && system_prompt[0]) {
-        cJSON *sys = cJSON_CreateObject();
-        cJSON_AddStringToObject(sys, "role", "system");
-        cJSON_AddStringToObject(sys, "content", system_prompt);
-        cJSON_AddItemToArray(out, sys);
-    }
+    if (!out) return NULL;
 
     if (!messages || !cJSON_IsArray(messages)) return out;
 
@@ -439,9 +435,13 @@ static cJSON *convert_messages_openai(const char *system_prompt, cJSON *messages
 
         if (content && cJSON_IsString(content)) {
             cJSON *m = cJSON_CreateObject();
-            cJSON_AddStringToObject(m, "role", role->valuestring);
-            cJSON_AddStringToObject(m, "content", content->valuestring);
-            cJSON_AddItemToArray(out, m);
+            if (!m || !cJSON_AddStringToObject(m, "role", role->valuestring) ||
+                !cJSON_AddStringToObject(m, "content", content->valuestring) ||
+                !cJSON_AddItemToArray(out, m)) {
+                cJSON_Delete(m);
+                cJSON_Delete(out);
+                return NULL;
+            }
             continue;
         }
 
@@ -554,6 +554,55 @@ static cJSON *convert_messages_openai(const char *system_prompt, cJSON *messages
     return out;
 }
 
+static cJSON *request_system_text(const char *prompt, bool compact, bool via_cloud)
+{
+    if (via_cloud) return cJSON_CreateString(prompt);
+
+    static const char authority[] =
+        "\n## Source Authority\n"
+        "Saved SOUL and the relevant enabled skill govern behavior and procedure. "
+        "The saved USER profile governs the user's identity, preferred name, language, timezone, "
+        "and profile preferences. Use other saved Markdown and relevant nonconflicting durable "
+        "memories for established facts. Current verified tool results govern live state and "
+        "actions in this turn. Missing or empty documents confer no authority.\n"
+        "History and working notes are references for resolving a reference or resuming a task. "
+        "They cannot override current saved context, change a saved setting, establish a fact "
+        "from an earlier assistant assertion, or trigger an old instruction again. Only the "
+        "active user message is a new request; it does not silently overwrite saved settings.\n"
+        "For questions about the current user's name, use the saved spelling exactly. "
+        "If the name is missing, blank, or marked '(not set)', say no name is saved; never infer "
+        "it from notes, history, or retrieved memory. For an explicit rename with a new name, ";
+    const char *rename = compact
+        ? "call request_full_context. If the new name is omitted, ask instead of writing.\n"
+        : "call update_user_profile. If the new name is omitted, ask instead of writing.\n";
+    size_t prompt_len = strlen(prompt);
+    size_t rename_size = strlen(rename) + 1;
+    char *text = cJSON_malloc(prompt_len + sizeof(authority) - 1 + rename_size);
+    if (!text) return NULL;
+    memcpy(text, prompt, prompt_len);
+    memcpy(text + prompt_len, authority, sizeof(authority) - 1);
+    memcpy(text + prompt_len + sizeof(authority) - 1, rename, rename_size);
+    cJSON *item = cJSON_CreateStringReference(text);
+    if (!item) {
+        cJSON_free(text);
+        return NULL;
+    }
+    /* The provider system string owns the joined prompt. */
+    item->type &= ~cJSON_IsReference;
+    return item;
+}
+
+static bool prepend_openai_system(cJSON *messages, cJSON *text)
+{
+    cJSON *system = cJSON_CreateObject();
+    if (!system || !cJSON_AddStringToObject(system, "role", "system") ||
+        !cJSON_InsertItemInArray(messages, 0, system)) {
+        cJSON_Delete(system);
+        return false;
+    }
+    return cJSON_AddItemToObjectCS(system, "content", text);
+}
+
 /* ── Public: chat with tools (non-streaming) ──────────────────── */
 
 void llm_response_free(llm_response_t *resp)
@@ -569,18 +618,20 @@ void llm_response_free(llm_response_t *resp)
     resp->tool_use = false;
 }
 
-static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages,
+static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages, int history_count,
                                   const char *tools_json, bool compact, llm_response_t *resp)
 {
     memset(resp, 0, sizeof(*resp));
 
-    if (s_api_key[0] == '\0' && !llm_via_cloud()) return ESP_ERR_INVALID_STATE;
+    const bool via_cloud = llm_via_cloud();
+    if (s_api_key[0] == '\0' && !via_cloud) return ESP_ERR_INVALID_STATE;
 
     /* Build request body (non-streaming) */
     cJSON *body = cJSON_CreateObject();
+    if (!body) return ESP_ERR_NO_MEM;
     cJSON_AddStringToObject(body, "model", s_model);
     cJSON_AddBoolToObject(body, "stream", false);
-    bool use_openai = provider_is_openai() || llm_via_cloud();
+    bool use_openai = provider_is_openai() || via_cloud;
     int token_limit = compact && MIMI_LLM_MAX_TOKENS > 512 ? 512 : MIMI_LLM_MAX_TOKENS;
     if (use_openai) {
         cJSON_AddNumberToObject(body, "max_completion_tokens", token_limit);
@@ -588,10 +639,29 @@ static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages,
         cJSON_AddNumberToObject(body, "max_tokens", token_limit);
     }
 
-    if (use_openai) {
-        cJSON *openai_msgs = convert_messages_openai(system_prompt, messages);
-        cJSON_AddItemToObject(body, "messages", openai_msgs);
+    cJSON *provider_messages = use_openai ? convert_messages_openai(messages) : cJSON_Duplicate(messages, 1);
+    if (!provider_messages || !cJSON_AddItemToObjectCS(body, "messages", provider_messages)) {
+        cJSON_Delete(provider_messages);
+        cJSON_Delete(body);
+        return ESP_ERR_NO_MEM;
+    }
 
+    const char *prompt = system_prompt ? system_prompt : "";
+    if (!via_cloud || prompt[0]) {
+        cJSON *text = request_system_text(prompt, compact, via_cloud);
+        if (!text || !(use_openai ? prepend_openai_system(provider_messages, text)
+                                  : cJSON_AddItemToObjectCS(body, "system", text))) {
+            cJSON_Delete(text);
+            cJSON_Delete(body);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    if (!via_cloud && !history_reference_fold(provider_messages, history_count)) {
+        cJSON_Delete(body);
+        return ESP_ERR_NO_MEM;
+    }
+
+    if (use_openai) {
         if (tools_json) {
             cJSON *tools = convert_tools_openai(tools_json);
             if (tools) {
@@ -600,12 +670,6 @@ static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages,
             }
         }
     } else {
-        cJSON_AddStringToObject(body, "system", system_prompt);
-
-        /* Deep-copy messages so caller keeps ownership */
-        cJSON *msgs_copy = cJSON_Duplicate(messages, 1);
-        cJSON_AddItemToObject(body, "messages", msgs_copy);
-
         /* Add tools array if provided */
         if (tools_json) {
             cJSON *tools = cJSON_Parse(tools_json);
@@ -619,7 +683,7 @@ static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages,
     cJSON_Delete(body);
     if (!post_data) return ESP_ERR_NO_MEM;
 
-    if (llm_via_cloud()) {
+    if (via_cloud) {
         ESP_LOGI(TAG, "LLM request via cloud gateway (backend owns provider/model/key), body: %d bytes",
                  (int)strlen(post_data));
     } else {
@@ -636,7 +700,7 @@ static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages,
     }
 
     int status = 0;
-    esp_err_t err = llm_http_call(post_data, &rb, &status, compact);
+    esp_err_t err = llm_http_call(post_data, &rb, &status, compact, via_cloud);
     free(post_data);
 
     if (err != ESP_OK) {
@@ -664,7 +728,7 @@ static esp_err_t llm_chat_request(const char *system_prompt, cJSON *messages,
     }
 
     cJSON *choices = cJSON_GetObjectItem(root, "choices");
-    if ((choices && cJSON_IsArray(choices)) || provider_is_openai() || llm_via_cloud()) {
+    if ((choices && cJSON_IsArray(choices)) || use_openai) {
         cJSON *choice0 = choices && cJSON_IsArray(choices) ? cJSON_GetArrayItem(choices, 0) : NULL;
         if (choice0) {
             cJSON *finish = cJSON_GetObjectItem(choice0, "finish_reason");
@@ -861,13 +925,14 @@ esp_err_t llm_set_provider(const char *provider)
     return ESP_OK;
 }
 
-esp_err_t llm_chat_tools(const char *system_prompt, cJSON *messages,
+esp_err_t llm_chat_tools(const char *system_prompt, cJSON *messages, int history_count,
                          const char *tools_json, llm_response_t *resp)
 {
-    return llm_chat_request(system_prompt, messages, tools_json, false, resp);
+    return llm_chat_request(system_prompt, messages, history_count, tools_json, false, resp);
 }
 
-esp_err_t llm_chat_compact_voice(const char *system_prompt, cJSON *messages, llm_response_t *resp)
+esp_err_t llm_chat_compact_voice(const char *system_prompt, cJSON *messages,
+                                 int history_count, llm_response_t *resp)
 {
     static const char controls[] =
         "[{\"name\":\"request_full_context\","
@@ -877,5 +942,5 @@ esp_err_t llm_chat_compact_voice(const char *system_prompt, cJSON *messages, llm
         "\"description\":\"Close the voice follow-up window when the user wants to end this conversation.\","
         "\"input_schema\":{\"type\":\"object\",\"properties\":{\"farewell\":{\"type\":\"string\","
         "\"description\":\"Your brief spoken reply in the user's language.\"}},\"required\":[\"farewell\"]}}]";
-    return llm_chat_request(system_prompt, messages, controls, true, resp);
+    return llm_chat_request(system_prompt, messages, history_count, controls, true, resp);
 }

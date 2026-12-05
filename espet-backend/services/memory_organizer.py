@@ -95,6 +95,8 @@ class MemoryOrganizer:
         device_id: str,
         user_text: str,
         assistant_text: str,
+        *,
+        expected_user_version: int | None = None,
     ) -> dict[str, Any]:
         """
         Analyzes a conversation turn to extract profile updates and long-term memories.
@@ -105,26 +107,38 @@ class MemoryOrganizer:
 
         # Serialize work for each device so a newer turn sees the prior task updates.
         async with self._device_locks.setdefault(device_id, asyncio.Lock()):
-            return await self._extract(device_id, user_text, assistant_text)
+            return await self._extract(
+                device_id, user_text, assistant_text, expected_user_version=expected_user_version,
+            )
 
     async def _extract(
         self, device_id: str, user_text: str, assistant_text: str,
+        *,
+        expected_user_version: int | None = None,
     ) -> dict[str, Any]:
         cfg = gateway_settings.llm_config()
         if not cfg.get("base_url"):
             return {"error": "LLM base_url not configured"}
 
-        section, _ = split_markdown(store.get_config(device_id).get("memory_md", ""))
+        device_config = store.get_config(device_id)
+        if expected_user_version is None:
+            expected_user_version = device_config["versions"]["user"]
+        section, _ = split_markdown(device_config.get("memory_md", ""))
         system_prompt = (
             "You are an autonomous memory organizer for an embodied personal AI assistant (ESPET).\n"
-            "Analyze the conversation turn between the User and the Assistant.\n"
+            "The latest owner input is the source of newly learned facts. The assistant reply is "
+            "reference only, not evidence of what is true or wanted. Do not extract assistant guesses "
+            "or treat questions about old facts as new facts.\n"
             "Apply the 3-Factor Salience Rubric to extract durable knowledge worth remembering:\n"
             "1. Durability: Will this fact/preference remain true and useful 30+ days from now? (Reject momentary states like 'I am hungry', 'I had rice today', 'I am tired').\n"
             "2. Actionability: Does this fact impact how ESPET should act, speak, or assist the user in future turns? (e.g. dietary restrictions, technical setup, preferred name/language, persistent schedules).\n"
             "3. User Relevance: Is it directly tied to the user's identity, preferences, commitments, or specific environment?\n\n"
             "Extract:\n"
-            "- User profile updates (Name, Language, Timezone, User notes)\n"
-            "- Long-term memories (Preferences, Enduring facts, Major scheduled events, Important commitments).\n"
+            "- User profile updates explicitly provided in the latest owner input. USER.md owns the saved "
+            "preferred name, language, timezone, profile preferences, and profile notes. Put updates to "
+            "these fields only in profile_update, never in the durable vector memories list.\n"
+            "- Long-term memories (independent preferences, enduring facts, major scheduled events, and "
+            "important commitments not owned by USER.md).\n"
             "- Working memory: ongoing projects, confirmed investigation progress or blockers, current decisions, "
             "and the next step that would matter in a later conversation. Skip one-off commands and casual chat. "
             "Save routine task progress only to working memory. Use both stores when an active task also "
@@ -162,8 +176,8 @@ class MemoryOrganizer:
 
         turn_content = (
             f"Existing active tasks: {json.dumps(read_tasks(section), ensure_ascii=False)}\n"
-            f"User: {user_text}\n"
-            f"Assistant: {assistant_text}\n"
+            f"Latest owner input: {json.dumps(user_text, ensure_ascii=False)}\n"
+            f"Assistant reply (reference only): {json.dumps(assistant_text, ensure_ascii=False)}\n"
         )
 
         url = cfg["base_url"].rstrip("/") + "/chat/completions"
@@ -232,6 +246,7 @@ class MemoryOrganizer:
                     language=lang,
                     timezone=tz,
                     note=note,
+                    expected_user_version=expected_user_version,
                 )
                 if profile_changed:
                     logger.info("MemoryOrganizer patched profile for %s", device_id)

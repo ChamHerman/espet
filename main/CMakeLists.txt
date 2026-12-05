@@ -12,6 +12,7 @@ idf_component_register(
         "agent/agent_loop.c"
         "agent/voice_context.c"
         "agent/context_builder.c"
+        "agent/history_reference.c"
         "memory/memory_store.c"
         "memory/session_mgr.c"
         "gateway/ws_server.c"
