@@ -9,6 +9,9 @@ import{b as gt}from"./chunk-W3S3AH6R.js";import{a as Qe}from"./chunk-IUYXQW4O.js
     align-items: flex-end;
     gap: 18px;
     padding: 10px 0;
+    /* only the dots are hit targets — the nav box itself must not swallow
+       clicks on the right edge of the cards the open label floats over */
+    pointer-events: none;
     @media (max-width: 819px) {
       right: 10px;
       gap: 12px;
