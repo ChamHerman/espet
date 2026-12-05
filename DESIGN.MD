@@ -208,6 +208,11 @@ Names can span two lines. Descriptions are clamped to three lines from first
 paint, including during pagination. When the preview is clipped, Read more
 appears beside Schema and opens the full description in a modal.
 
+### Working Memory
+
+Render the scratchpad as a read-only Markdown preview in the card. Keep raw
+Markdown in the editor modal, opened by **Edit Working Memory** with a pencil icon.
+
 ### Long-Term Memory
 
 Keep the card title and add/cleanup actions in the header. Place search and

@@ -5,6 +5,7 @@
       with fastembed (384-dim) and sqlite-vec cosine distance search.
    Warns users prominently before modifying long-term memory to prevent factual disruption. */
 
+import { Markdown } from "@lobehub/ui";
 import {
   Alert,
   Button,
@@ -437,15 +438,16 @@ export function MemoryView() {
               border: "1px solid #262626",
               borderRadius: 8,
               padding: 12,
-              fontFamily: "monospace",
-              fontSize: 13,
               color: "#d4d4d4",
-              whiteSpace: "pre-wrap",
               wordBreak: "break-word",
               lineHeight: 1.5,
             }}
           >
-            {draft.trim() ? draft : <span style={{ color: "#525252" }}>(empty working memory)</span>}
+            {draft.trim() ? (
+              <Markdown reactMarkdownProps={{ skipHtml: true }}>{draft}</Markdown>
+            ) : (
+              <span style={{ color: "#737373" }}>(empty working memory)</span>
+            )}
           </div>
           <div
             style={{
@@ -460,7 +462,7 @@ export function MemoryView() {
               <Tag color="default">{new TextEncoder().encode(draft).length} bytes</Tag>
             </div>
             <Button
-              icon={<Icon name="edit" size={14} />}
+              icon={<Icon name="pencil" size={14} />}
               onClick={() => setMemoryModalOpen(true)}
             >
               Edit Working Memory
