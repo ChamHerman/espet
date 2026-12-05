@@ -270,7 +270,7 @@ export function PersonalityView() {
                   />
                   <div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ fontWeight: 600, color: "#f5f5f5" }}>
+                      <span style={{ fontSize: 15, fontWeight: 600, color: "#f5f5f5" }}>
                         {preset.name}
                       </span>
                       <Tag color="cyan" style={{ fontSize: 11 }}>
