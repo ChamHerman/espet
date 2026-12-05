@@ -1141,6 +1141,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 "the device's profile copy, earlier messages, tool history, and retrieved memories. "
                 "If asked for the current name, report the saved value as written. "
                 "When the name is null, address the user without a name. "
+                "If the user mentions a name change without supplying a new name, ask for it before editing. "
             )
             if compact:
                 profile_guidance += "If the user explicitly requests a name change, call request_full_context."
