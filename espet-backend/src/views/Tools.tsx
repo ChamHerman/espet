@@ -1,8 +1,8 @@
 /* Tools — MCP tools discovered from the backend's connected servers.
    client-side search + category filter, schema viewer modal. */
 
-import { Input, Modal, Pagination, Segmented, Typography } from "antd";
-import { useEffect, useState } from "react";
+import { Input, Modal, Pagination, Segmented } from "antd";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { client } from "../api";
 import { Icon, type IconName } from "../components/Icon";
 import { useApp } from "../store";
@@ -33,6 +33,52 @@ const CAT_ICON: Record<Exclude<Cat, "all">, IconName> = {
   system: "cpu",
 };
 
+type ToolDetailView = "description" | "schema";
+
+function ToolCard({ tool, onOpen }: { tool: McpTool; onOpen: (view: ToolDetailView) => void }) {
+  const category = toolCategory(tool.name);
+  const description = tool.description || "No description provided.";
+  const previewRef = useRef<HTMLParagraphElement>(null);
+  const [overflow, setOverflow] = useState(false);
+
+  useLayoutEffect(() => {
+    const preview = previewRef.current!;
+    // CSS clamps on first paint; measuring only controls the Read more action.
+    const measure = () => setOverflow(preview.scrollHeight > preview.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(preview);
+    document.fonts.addEventListener("loadingdone", measure);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", measure);
+    };
+  }, [description]);
+
+  return (
+    <article className="espet-tool-card espet-glass-hover">
+      <div className="espet-tool-card-heading">
+        <span className="espet-tool-card-name espet-mono" title={tool.name}>{tool.name}</span>
+        <Badge className="espet-tool-provider" title={tool.server_label ?? category}>
+          <Icon name={CAT_ICON[category]} size={13} />
+          <span>{tool.server_label ?? category}</span>
+        </Badge>
+      </div>
+      <p ref={previewRef} className="espet-tool-description">{description}</p>
+      <div className="espet-tool-card-actions">
+        {overflow && (
+          <button type="button" className="espet-mini-btn" onClick={() => onOpen("description")}>
+            Read more
+          </button>
+        )}
+        <button type="button" className="espet-mini-btn" onClick={() => onOpen("schema")}>
+          <Icon name="info" size={14} /> Schema
+        </button>
+      </div>
+    </article>
+  );
+}
+
 export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
   const { toast } = useApp();
   const [tools, setTools] = useState<McpTool[] | null>(null);
@@ -44,7 +90,7 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
   const [pageSize, setPageSize] = useState(24);
   const [detail, setDetail] = useState<{
     tool: McpTool;
-    view: "description" | "schema";
+    view: ToolDetailView;
   } | null>(null);
 
   useEffect(() => {
@@ -131,42 +177,9 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
               gap: 12,
             }}
           >
-            {paged.map((t) => {
-              const c = toolCategory(t.name);
-              return (
-                <article key={t.name} className="espet-tool-card espet-glass-hover">
-                  <div className="espet-tool-card-heading">
-                    <span className="espet-tool-card-name espet-mono" title={t.name}>
-                      {t.name}
-                    </span>
-                    <Badge className="espet-tool-provider" title={t.server_label ?? c}>
-                      <Icon name={CAT_ICON[c]} size={13} />
-                      <span>{t.server_label ?? c}</span>
-                    </Badge>
-                  </div>
-                  <Typography.Paragraph
-                    className="espet-tool-description"
-                    ellipsis={{
-                      rows: 3,
-                      expandable: true,
-                      expanded: false,
-                      symbol: "Read more",
-                      onExpand: () => setDetail({ tool: t, view: "description" }),
-                    }}
-                  >
-                    {t.description || "No description provided."}
-                  </Typography.Paragraph>
-                  <div className="espet-tool-card-actions">
-                    <button
-                      className="espet-mini-btn"
-                      onClick={() => setDetail({ tool: t, view: "schema" })}
-                    >
-                      <Icon name="info" size={14} /> Schema
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
+            {paged.map((tool) => (
+              <ToolCard key={tool.name} tool={tool} onOpen={(view) => setDetail({ tool, view })} />
+            ))}
           </div>
         ) : (
           <div style={{ color: "#737373", padding: 40, textAlign: "center" }}>

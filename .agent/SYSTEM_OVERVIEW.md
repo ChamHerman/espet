@@ -416,9 +416,10 @@ Providers enforce account permissions and the
 backend rejects calls after disconnect. Large results are paged from a
 short-lived, device-scoped cache; the tool is executed once. Built-in Google
 tools still use their direct REST clients. The Dashboard Tools catalog previews up to three
-lines of each description in equal-height cards and opens full descriptions
-through Read more. The catalog paginates client-side (24 per page by default,
-12/24/48/96 selectable); search and category changes reset to page 1.
+lines of each description in equal-height cards, including on first paint, and
+opens clipped descriptions through Read more beside Schema. The catalog paginates
+client-side (24 per page by default, 12/24/48/96 selectable); search and category
+changes reset to page 1.
 
 ### 4.2 API surface
 
@@ -1684,3 +1685,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-05 — Made every backend and dashboard timestamp Kuala Lumpur time regardless of server or browser timezone: added `services/kl_time.py` (aware KL clock + `sqlite_utc_to_kl`), relabelled the zone-less UTC `CURRENT_TIMESTAMP` values returned by `rag_service.py` (memory rows, search hits, action logs) and `token_updated_at` as KL ISO 8601 instants, derived the working-note date from the KL clock instead of the process timezone, converted calendar briefing event times to KL explicitly (replacing the Linux-only `%-I`), and added `src/time.ts` so the dashboard renders all timestamps with `timeZone: Asia/Kuala_Lumpur` (Memory, Assistant, Camera, Schedule); added `tests/test_kl_time.py` (files: espet-backend/services/kl_time.py, espet-backend/services/rag_service.py, espet-backend/services/owner_briefing.py, espet-backend/api/custom_tools.py, espet-backend/api/auth_router.py, espet-backend/src/time.ts, espet-backend/src/views/Memory.tsx, espet-backend/src/views/AssistantPage.tsx, espet-backend/src/views/Camera.tsx, espet-backend/src/views/Schedule.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_kl_time.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-05 — Fixed dashboard pagination jumps and a clipped page-size dropdown: Long-Term Memory paged through a single `loadMemoryPage(page, size)` entry point guarded by a request id, so antd's combined page/page-size `onChange` re-pulls once at the new size instead of mis-setting the page to the page size, and a stale response can no longer overwrite a newer one. While Memory fetches, the current rows stay in place at reduced opacity rather than swapping to a "Loading…" placeholder, keeping card height stable. `.espet-pagination` is now `position: relative; z-index: 5` with a dropdown z-index override so the size dropdown renders above the following glass card. Marketplace and Tools clamp the page when the result set shrinks instead of resetting on every keystroke (files: espet-backend/src/views/Memory.tsx, espet-backend/src/views/Integrations.tsx, espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, espet-backend/static/index.html, espet-backend/static/vendor/app/, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-05 — Kept page-size dropdowns in Long-Term Memory, MCP Marketplace, and Tools above adjacent glass cards, including Scheduled Jobs, by rendering the menus outside the card stack (files: espet-backend/src/views/Memory.tsx, espet-backend/src/views/Integrations.tsx, espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, DESIGN.MD).
+- 2026-12-05 — Prevented long Tools catalog descriptions from spilling over adjacent cards when switching pages. Previews stay within three lines and Read more opens the full text (files: espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, DESIGN.MD).

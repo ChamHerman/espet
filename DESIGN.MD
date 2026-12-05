@@ -196,10 +196,10 @@ description, compatibility badge, and available actions. Load more continues
 the current search. Add prefills the connection modal with the service and
 its compatible remote endpoints.
 
-Tools catalog cards use fixed rows for the tool name, description, and Schema
-action. Names can span two lines and descriptions can span three. Overflowing
-descriptions end with an ellipsis and a Read more action that opens the full
-text in a modal, keeping all card heights and Schema actions aligned.
+Tools catalog cards use fixed rows for the tool name, description, and actions.
+Names can span two lines. Descriptions are clamped to three lines from first
+paint, including during pagination. When the preview is clipped, Read more
+appears beside Schema and opens the full description in a modal.
 
 ### Pagination
 

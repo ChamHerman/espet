@@ -306,7 +306,11 @@ body {
   font-size: 13px;
   font-weight: 600;
 }
-.ant-typography.espet-tool-description {
+.espet-tool-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -314,20 +318,11 @@ body {
   font-size: 0.8125rem;
   line-height: 1.1875rem;
 }
-.espet-tool-description .ant-typography-expand {
-  color: #d4d4d4;
-  text-decoration: underline;
-  white-space: nowrap;
-}
-.espet-tool-description .ant-typography-expand:hover { color: #f5f5f5; }
-.espet-tool-description .ant-typography-expand:focus-visible {
-  outline: 2px solid #d4d4d4;
-  outline-offset: 2px;
-}
 .espet-tool-card-actions {
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
+  gap: 8px;
 }
 .espet-tool-detail-title, .espet-tool-full-description { overflow-wrap: anywhere; }
 .espet-tool-full-description {
