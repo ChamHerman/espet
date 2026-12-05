@@ -262,17 +262,10 @@ body {
 
 /* Shared pagination footer for Long-Term Memory, MCP Marketplace and the Tools catalog. */
 .espet-pagination {
-  position: relative;
-  z-index: 5;
   display: flex;
   justify-content: center;
   margin-top: 16px;
 }
-
-/* antd renders the page-size dropdown in a portal; without a token it can land
-   under a following glass card. Force it above card stacking. */
-.espet-pagination .ant-pagination-options .ant-select-dropdown,
-.ant-pagination-options .ant-select-dropdown { z-index: 1050; }
 
 /* While a page loads the previous rows stay in place and dim, so the card keeps
    its height and the footer does not jump between pages. */

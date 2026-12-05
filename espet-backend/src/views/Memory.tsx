@@ -799,7 +799,8 @@ export function MemoryView() {
               current={page}
               pageSize={pageSize}
               total={totalCount}
-              showSizeChanger
+              // Portal to body so the next glass card can't cover the menu.
+              showSizeChanger={{ getPopupContainer: () => document.body }}
               pageSizeOptions={[10, 25, 50, 100]}
               showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} records`}
               // antd fires onChange for page *and* page-size changes. On a size

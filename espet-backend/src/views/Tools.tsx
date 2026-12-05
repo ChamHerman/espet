@@ -180,7 +180,7 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
               current={page}
               pageSize={pageSize}
               total={filtered.length}
-              showSizeChanger
+              showSizeChanger={{ getPopupContainer: () => document.body }}
               pageSizeOptions={[12, 24, 48, 96]}
               showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} tools`}
               // Page and page-size changes arrive through the same callback;

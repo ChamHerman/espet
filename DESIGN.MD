@@ -207,8 +207,8 @@ Long-Term Memory, MCP Marketplace, and the Tools catalog all end with a
 centered `Pagination` footer (`.espet-pagination`, 16 px top margin). Memory
 always renders its footer once it has any records, so the controls are
 discoverable on a short list; Marketplace and Tools hide theirs until the
-result set exceeds one page. The footer carries `position: relative` with
-`z-index: 5` so the page-size dropdown never lands behind the next card.
+result set exceeds one page. Portal the page-size dropdown to `document.body`
+so it stays above adjacent glass cards without a custom stacking override.
 Memory pages on the server
 (25 per page default, 10/25/50/100 selectable, `showTotal` reads
 "N–M of T records"); Marketplace pages client-side at 6 per page

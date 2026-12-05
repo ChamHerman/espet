@@ -235,7 +235,7 @@ export function IntegrationsView({ onChange }: { onChange: () => void }) {
                 current={page}
                 pageSize={pageSize}
                 total={matching.length}
-                showSizeChanger
+                showSizeChanger={{ getPopupContainer: () => document.body }}
                 pageSizeOptions={[6, 12, 24]}
                 showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} services`}
                 onChange={(nextPage, nextSize) => {
