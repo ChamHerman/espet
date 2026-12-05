@@ -7,6 +7,7 @@ import {
   DatePicker,
   Form,
   Input,
+  InputNumber,
   Modal,
   Radio,
   Select,
@@ -51,6 +52,9 @@ interface JobDraft {
   oled_text: string;
   out_device: boolean;
   out_telegram: boolean;
+  out_email: boolean;
+  email_to: string;
+  max_runs: number;
   chat_id: string;
   enabled: boolean;
   delete_after_run: boolean;
@@ -69,6 +73,9 @@ const emptyDraft = (boundChatId = ""): JobDraft => ({
   oled_text: "",
   out_device: true,
   out_telegram: true,
+  out_email: false,
+  email_to: "",
+  max_runs: 0,
   chat_id: boundChatId,
   enabled: true,
   delete_after_run: false,
@@ -158,6 +165,9 @@ const toDraft = (j: Job): JobDraft => {
     oled_text: j.oled_text ?? "",
     out_device: j.channel === "system" || j.channel === "both",
     out_telegram: j.channel === "telegram" || j.channel === "both",
+    out_email: j.channel === "email",
+    email_to: j.email_to ?? "",
+    max_runs: j.max_runs ?? 0,
     chat_id: j.channel === "telegram" || j.channel === "both" ? j.chat_id : "",
     enabled: Boolean(j.enabled),
     delete_after_run: Boolean(j.delete_after_run),
@@ -176,7 +186,15 @@ const scheduleText = (j: Job) => {
 const destText = (j: Job) => {
   if (j.channel === "both") return `OLED+Voice & Telegram · chat ${j.chat_id}`;
   if (j.channel === "telegram") return `Telegram · chat ${j.chat_id}`;
+  if (j.channel === "email") return `Email → ${j.email_to || "no address"}`;
   return "Device (OLED + voice)";
+};
+
+const runText = (j: Job): string | null => {
+  const runs = j.run_count ?? 0;
+  const cap = j.max_runs ?? 0;
+  if (!runs && !cap) return null;
+  return cap > 0 ? `${runs}/${cap} runs` : `${runs} run${runs === 1 ? "" : "s"}`;
 };
 
 export function ScheduleView() {
@@ -191,6 +209,7 @@ export function ScheduleView() {
   const cronDaysWatch = Form.useWatch("cron_days", form) ?? [1, 2, 3, 4, 5, 6, 0];
   const outDevice = Form.useWatch("out_device", form);
   const outTelegram = Form.useWatch("out_telegram", form);
+  const outEmail = Form.useWatch("out_email", form);
   const intervalWatch = Form.useWatch("interval_s", form);
   const boundTelegramChatId =
     devices.find((d) => d.device_id === selectedDeviceId)?.telegram_chat_id || "";
@@ -225,8 +244,8 @@ export function ScheduleView() {
     } catch {
       return;
     }
-    if (!v.out_device && !v.out_telegram) {
-      toast("Enable at least one output (OLED + Voice or Telegram).", "error");
+    if (!v.out_device && !v.out_telegram && !v.out_email) {
+      toast("Enable at least one output (OLED + Voice, Telegram or Email).", "error");
       return;
     }
     const resolvedChatId = (v.chat_id || boundTelegramChatId || "").trim();
@@ -237,9 +256,19 @@ export function ScheduleView() {
       );
       return;
     }
+    const emailTo = (v.email_to || "").trim();
+    if (v.out_email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailTo)) {
+      toast("Email output needs a valid recipient address.", "error");
+      return;
+    }
 
-    const derivedChannel: Job["channel"] =
-      v.out_device && v.out_telegram ? "both" : v.out_telegram ? "telegram" : "system";
+    const derivedChannel: Job["channel"] = v.out_email
+      ? "email"
+      : v.out_device && v.out_telegram
+        ? "both"
+        : v.out_telegram
+          ? "telegram"
+          : "system";
 
     const backendKind: Job["kind"] =
       v.ui_trigger === "at" ? "at" : v.ui_trigger === "every" ? "every" : "cron";
@@ -251,7 +280,9 @@ export function ScheduleView() {
       message: v.message.trim(),
       oled_text: v.execution_mode === "direct" ? (v.oled_text || "").trim().slice(0, 16) : "",
       channel: derivedChannel,
-      chat_id: derivedChannel === "system" ? "cron" : resolvedChatId,
+      chat_id: derivedChannel === "system" || derivedChannel === "email" ? "cron" : resolvedChatId,
+      email_to: derivedChannel === "email" ? emailTo : "",
+      max_runs: backendKind === "at" ? 0 : Math.max(0, Math.min(1000, Number(v.max_runs) || 0)),
       enabled: v.enabled,
       delete_after_run: backendKind === "at" ? v.delete_after_run : false,
     };
@@ -363,6 +394,8 @@ export function ScheduleView() {
                     <Badge>
                       {j.execution_mode === "direct" ? "Direct" : "AI Task"}
                     </Badge>
+                    {runText(j) && <Badge>{runText(j)}</Badge>}
+                    {j.completed_at && <Badge tone="success">Completed</Badge>}
                     <span>{destText(j)}</span>
                   </div>
                 </div>
@@ -516,19 +549,49 @@ export function ScheduleView() {
             <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <Form.Item name="out_device" valuePropName="checked" noStyle>
-                  <Switch />
+                  <Switch onChange={(on) => on && form.setFieldValue("out_email", false)} />
                 </Form.Item>
                 <span style={{ color: "#d4d4d4" }}>OLED + Voice</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <Form.Item name="out_telegram" valuePropName="checked" noStyle>
-                  <Switch />
+                  <Switch onChange={(on) => on && form.setFieldValue("out_email", false)} />
                 </Form.Item>
                 <span style={{ color: "#d4d4d4" }}>
                   Telegram{boundTelegramChatId ? ` (${boundTelegramChatId})` : " (not bound)"}
                 </span>
               </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Form.Item name="out_email" valuePropName="checked" noStyle>
+                  <Switch
+                    onChange={(on) => {
+                      if (on) {
+                        form.setFieldsValue({ out_device: false, out_telegram: false });
+                      }
+                    }}
+                  />
+                </Form.Item>
+                <span style={{ color: "#d4d4d4" }}>Email</span>
+              </div>
             </div>
+            {outEmail && (
+              <>
+                <Form.Item
+                  name="email_to"
+                  label="Email recipient"
+                  style={{ marginTop: 10, marginBottom: 0 }}
+                  rules={[
+                    { required: true, message: "Recipient address is required" },
+                    { type: "email", message: "Enter a valid email address" },
+                  ]}
+                >
+                  <Input className="espet-mono" placeholder="you@example.com" />
+                </Form.Item>
+                <div style={{ marginTop: 8, fontSize: 12, color: "#9c9c9c" }}>
+                  Delivered by the backend and counted as a run. Gmail must be connected; email cannot be combined with OLED/voice or Telegram.
+                </div>
+              </>
+            )}
             {outTelegram && !boundTelegramChatId && (
               <div style={{ marginTop: 8, fontSize: 12, color: "#e6cf94" }}>
                 No Telegram chat is bound to this ESPET yet. Send any message to the Telegram bot to bind, or switch off Telegram for OLED + Voice only.
@@ -549,12 +612,21 @@ export function ScheduleView() {
                 <Input className="espet-mono" placeholder={boundTelegramChatId || "Not bound yet"} />
               </Form.Item>
             )}
-            {!outDevice && !outTelegram && (
+            {!outDevice && !outTelegram && !outEmail && (
               <div style={{ marginTop: 8, fontSize: 12, color: "#eda7a7" }}>
                 Enable at least one output.
               </div>
             )}
           </Form.Item>
+          {uiTrigger !== "at" && (
+            <Form.Item
+              name="max_runs"
+              label="Stop after (runs)"
+              extra="0 keeps it running forever. Progress shows on the job card and in receipts."
+            >
+              <InputNumber min={0} max={1000} style={{ width: "100%" }} placeholder="0" />
+            </Form.Item>
+          )}
           {uiTrigger === "at" && (
             <Form.Item>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

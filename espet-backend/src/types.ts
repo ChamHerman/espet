@@ -32,8 +32,14 @@ export interface Job {
   cron_expr?: string;
   message: string;
   oled_text?: string;
-  channel: "system" | "telegram" | "both";
+  channel: "system" | "telegram" | "both" | "email";
   chat_id: string;
+  email_to?: string;
+  max_runs?: number;
+  run_count?: number;
+  completed_at?: string | null;
+  last_error?: string | null;
+  last_result?: string | null;
   delete_after_run: boolean;
   created_at?: string;
   interval_s?: number;

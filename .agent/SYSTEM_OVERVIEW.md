@@ -40,20 +40,20 @@
 │        └──────────────────┘      │                          │      │
 │                                  │  1. Build context        │      │
 │  ┌──────────── DAEMONS ───────┐  │     (SOUL+USER+MEMORY+   │      │
-│  │ cron_service  — schedules  │─▶│      skills + history)   │      │
-│  │ heartbeat     — periodic   │  │  2. Call LLM             │      │
-│  │ config_sync   — web config │  │  3. tool_use? → dispatch │      │
-│  └────────────────────────────┘  │  4. Feed result back     │      │
+│  │ heartbeat     — periodic   │─▶│      skills + history)   │      │
+│  │ config_sync   — web config │  │  2. Call LLM             │      │
+│  └────────────────────────────┘  │  3. tool_use? → dispatch │      │
+│                                  │  4. Feed result back     │      │
 │                                  │  5. Repeat until done    │      │
 │  ┌──────────── TOOLS ─────────┐  └────────────┬─────────────┘      │
 │  │ LOCAL  : gpio, audio,      │               │                    │
-│  │ camera, files, cron, time, │               │ remote tool        │
+│  │ camera, files, time,       │               │ remote tool        │
 │  │ web_search                 │               │                    │
 │  │ REMOTE : gmail / calendar /│               │                    │
 │  │ docs / drive  ─────────────┼───────┐       │                    │
 │  └────────────────────────────┘       │       │                    │
 │                                       ▼       ▼                    │
-│  SPIFFS: SOUL.md · USER.md · MEMORY.md · cron.json · sync_state   │
+│  SPIFFS: SOUL.md · USER.md · MEMORY.md · sync_state              │
 └───────────────────────────────────────┼───────────────────────────┘
                                         │ WiFi · HTTP + Bearer device key
                                         ▼
@@ -181,13 +181,13 @@ Full wiring reference: [`.agent/ESPET_PINS.MD`](./.agent/ESPET_PINS.MD), photo `
 ```
 nvs_flash → SPIFFS → message_bus → memory_store → skill_loader → session_mgr
 → wifi_manager → http_proxy → telegram_bot → feishu_bot → llm_proxy
-→ tool_registry → camera → snap_proc → button_handler → cron_service → heartbeat
+→ tool_registry → camera → snap_proc → button_handler → heartbeat
 → config_sync → agent_loop → serial_cli
 │
 wifi start ──fail──▶ BLE Wi-Fi onboarding (PROV_ESPET_XXXX, Web Bluetooth/app, reboots on success)
 │ok
 outbound dispatch task → agent_loop_start → backend_discovery_start (last)
-→ telegram/feishu start → cron_start → heartbeat_start → ws_server → config_sync_start
+→ telegram/feishu start → heartbeat_start → ws_server → config_sync_start
 ```
 
 The persistent `snap_proc` task reserves a 16 KiB internal RAM stack before Wi-Fi startup. After playback, it appends the photo or camera-and-voice exchange to the shared SPIFFS session. Flash access can disable the PSRAM cache, so the task needs an internal stack for this operation.
@@ -215,7 +215,7 @@ The compact prompt directs the model to resolve references using recent dialogue
    and outbound delivery, and pushes to `s_outbound_queue`. Outbound dispatcher transmits voice
    immediately without blocking on Telegram network roundtrips. Each tool_use goes to the **tool registry**:
    - tool exists locally → executed on-chip (`tool_gpio`, `tool_audio`,
-     `tool_camera` (`take_photo`), `get_device_status`, `restart_device`, `tool_files`, `tool_cron`, `tool_get_time`, `tool_web_search`)
+     `tool_camera` (`take_photo`), `get_device_status`, `restart_device`, `tool_files`, `tool_get_time`, `tool_web_search`)
    - otherwise → `POST /api/mcp/execute` to the backend (`tool_registry.c`). The firmware receives the HTTP response in a 16 KiB PSRAM buffer. It reports oversized or malformed responses and results that exceed the caller's output buffer. The agent's tool output buffer is 8 KiB.
 4. **Loop**: the tool result is fed back as a new LLM message. Max 16 iterations /
    4 tool calls per request, with a final tool-free summary pass if max iterations are reached. Safety: GPIO writes go through `gpio_policy.c`.
@@ -254,8 +254,10 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
 
 ### 3.4 Proactive daemons
 
-- **`cron/cron_service.c` & Backend Scheduler (`cloud_router.py`, `services/cron_expr.py`)** — Backend-authoritative schedule engine storing up to **500 jobs** (80-char name, 1000-char message) in `config_store.py`, evaluated in the device's IANA timezone (`Asia/Kuala_Lumpur`, container `TZ=Asia/Kuala_Lumpur`). Supports three kinds (`every`, `at`, and 5-field `cron`) and two execution modes: **`direct`** (zero-LLM `tts_say` with OLED + `session_note` breadcrumb on device, or direct Telegram Bot API even when ESP32 is offline) and **`agent`** (`cron_fire` -> ESP32 `agent_loop`, with a backend LLM+MCP fallback for non-hardware Telegram jobs when ESP32 is offline). `/spiffs/cron.json` sync and firmware `cron_*` tool registrations are retired so `manage_schedules` is the single CRUD source of truth across Voice (with compact-mode `request_full_context` escalation), Text/Telegram, and Dashboard UI; `cron_service.c` keeps its timer loop strictly for `heartbeat_trigger()`.
+- **Backend Scheduler (`api/cloud_router.py`, `services/cron_expr.py`, `config_store.py`)** — the only schedule engine in the system; the firmware ships no cron service, no `/spiffs/cron.json` and no `tool_cron` (the stale file is removed once at boot). Stores up to **500 jobs** (80-char name, 1000-char message) in `config_store.py`, evaluated in the device's IANA timezone (`Asia/Kuala_Lumpur`; container `TZ=Asia/Kuala_Lumpur`, `tzdata` on Windows). Supports three kinds (`every`, `at`, and 5-field `cron`) and two execution modes: **`direct`** (zero-LLM `tts_say` with OLED + `session_note` breadcrumb on device, or direct Telegram Bot API even when ESP32 is offline) and **`agent`** (`cron_fire` -> ESP32 `agent_loop`, with a backend LLM+MCP fallback for non-hardware Telegram jobs when ESP32 is offline). `manage_schedules` is the single CRUD source of truth across Voice (with compact-mode `request_full_context` escalation), Text/Telegram, and Dashboard UI. Device reports and websocket `device_jobs_update` / `device_job_deleted` frames can no longer write jobs (a report carrying `jobs` is rejected with 400), and legacy `source="device"` jobs are dropped on load.
   New schedules default to the ESPET speaker, OLED, and Telegram (`channel="both"`). When a spoken request leaves delivery unspecified, the cloud relay enforces this default before forwarding the create tool call to the ESP32. Telegram delivery requires a target chat.
+  An explicit interval always wins over a relative timestamp: "every 1 minute from now" is `kind="every"` + `interval_s=60` (+ optional `in_seconds` as the first-fire delay); sending both an interval and an absolute `at_local`/`at_epoch` is rejected as **ambiguous**. `max_runs` (0 = unlimited, max 1000) caps repeats and the job is disabled with `completed_at` set when the budget is spent; a failed delivery records `last_error` and refunds the run. `channel="email"` delivers through the connected Gmail executor (10 s timeout, one retry, outside the store lock) and is not counted as a run when it fails.
+  Every create/update/toggle returns a **receipt read back from the store** (`verified: true`, `job`, `jobs_total`, `summary`); identical creates dedupe to the existing job (`deduped: true`). The relay prompt requires the assistant to quote that summary instead of inventing a job.
   Job schema (backend-managed):
   ```json
   {
@@ -266,16 +268,18 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
     "at_epoch": 1789088400,       // for "at"
     "cron_expr": "0 8 * * 1-5",   // for "cron"
     "message": "Give me a summary of my day",
-    "channel": "system" | "telegram",
-    "chat_id": "cron",
+    "channel": "system" | "telegram" | "both" | "email",
+    "chat_id": "cron", "email_to": "",
+    "max_runs": 0, "run_count": 0, "completed_at": null,
+    "last_error": null, "last_result": null,
     "delete_after_run": false,
     "last_run": 0, "next_run": 0
   }
   ```
 - **`heartbeat/heartbeat.c`** — every 30 min injects a heartbeat prompt so the
   agent can check for due context and act unprompted (Herman's proactive loop).
-  Dispatched via `cron_service.c` (`cron_task_main`, 4KB stack) instead of FreeRTOS
-  software timer to protect `Tmr Svc` daemon stack from SPIFFS VFS I/O overflow.
+  Runs as its own 3 KB / priority 3 / core 0 FreeRTOS task (`heartbeat_start()`),
+  which replaced the cron task's timer loop; SPIFFS VFS I/O stays off `Tmr Svc`.
 - **`sync/backend_discovery.c`** — runtime backend discovery. After Wi-Fi
   connects (and on every config-sync cycle) it queries mDNS for
   `_espet._tcp.local.` (advertised by the FastAPI backend via python-zeroconf)
@@ -463,8 +467,7 @@ on LAN; put TLS in front before leaving the local network.
     "timezone": "Asia/Kuala_Lumpur",
     "posix_tz": "KUALAL-8",
     "sync_interval_s": 120
-  },
-  "jobs": [ { "...": "exact cron.json job schema, see §3.4" } ]
+  }
 }
 ```
 
@@ -526,14 +529,10 @@ Rules implemented in `main/sync/config_sync.c`:
 3. **Timezone**: backend converts the IANA zone to a POSIX TZ string; device
    applies it with `setenv("TZ") + tzset()` so cron "at" jobs and timestamps
    are local. (DST rules are simplified to the standard-time offset.)
-4. **Cron merge** (protects voice-created jobs):
-   - the sync state remembers which job IDs came from the web (`synced_ids`);
-   - on pull: web jobs are upserted by ID (schedule change ⇒ `next_run`
-     recomputed), web-deleted jobs are removed;
-   - local jobs **not** in `synced_ids` (agent-created via `cron_add`) are
-     left untouched;
-   - afterwards `cron_reload_jobs()` reloads the file into the running service.
-5. **Skills ownership** (mirrors the cron contract, tracked by filename):
+4. **Schedules**: the bundle carries no jobs and the device no longer merges a
+   job list. Schedules are created, updated and fired by the backend only
+   (§3.4); the device applies memory/skills/timezone and nothing else.
+5. **Skills ownership** (tracked by filename):
    - the sync state remembers which skill filenames came from the web
      (`synced_skills`); web skills are written/overwritten, web-deleted or
      web-disabled skills are unlinked from `/spiffs/skills/`;
@@ -784,7 +783,7 @@ speaker reply
 ### 7.3 Proactive (Herman): scheduled briefing
 
 ```
-cron.json job due → cron_service pushes "Give me a summary of my day"
+backend scheduler (job due) → cron_fire frame "Give me a summary of my day"
 → agent loop (identical to a user message)
 → tools (calendar_list_events, gmail_search_threads…) → reply to channel
   (system = voice, or telegram chat_id)
@@ -844,7 +843,7 @@ work**. Above that:
 | | **Jeff — Reactive** | **Herman — Proactive** |
 |---|---|---|
 | Question | How can an edge agent parse multimodal requests and execute multi-step tools reliably? | How can an embodied agent initiate helpful actions and adapt without commands? |
-| Owns (code) | `agent_loop.c`, `tool_registry.c`, `tool_*.c`, backend MCP router + OAuth | `cron_service.c`, `heartbeat.c`, `memory_store.c`, `context_builder.c`, delivery stack |
+| Owns (code) | `agent_loop.c`, `tool_registry.c`, `tool_*.c`, backend MCP router + OAuth | `heartbeat.c`, `memory_store.c`, `context_builder.c`, backend scheduler (`config_store.py` / `cloud_router.py`), delivery stack |
 | Metrics | tool-selection accuracy, multi-step success, e2e latency | trigger precision/recall, false-interruption rate, memory retention |
 
 The web dashboard + config sync span both halves (it configures Jeff's
@@ -1638,3 +1637,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-04 — Removed all config-version wording and local-network framing from the Dashboard: deleted `StatusDock`/`StatusChips`/`ConfigChip` (fixed bottom-right chips and mobile top-bar chips) and the `maxVersion` store value, dropped `· vN` labels from Personality/Profile/Memory headers and the Device settings card, turned the Device "What the device pulls" table into a version-free sync list, reworded the transport note and Camera/Cloud/Hybrid copy to drop "LAN"/"local server", and updated `DESIGN.MD` §4/§6 accordingly (`versions` stays in the config bundle for sync reconcile only) (files: espet-backend/src/components/StatusChips.tsx, espet-backend/src/components/GlassNav.tsx, espet-backend/src/App.tsx, espet-backend/src/store.tsx, espet-backend/src/views/Device.tsx, espet-backend/src/views/Personality.tsx, espet-backend/src/views/Profile.tsx, espet-backend/src/views/Memory.tsx, espet-backend/src/views/Cloud.tsx, espet-backend/src/routes.ts, espet-backend/src/ui.tsx, espet-backend/static/vendor/app/, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Regrouped the System page (Device settings) from a single narrow column into labelled sections ("Identity", "Sync, audio & camera") laid out on the shared two-column `cols2` grid, moved the timezone/sync/volume/voice/camera hints under their controls, and right-aligned Save on its own row; documented the settings-form pattern in `DESIGN.MD` §4 (files: espet-backend/src/views/Device.tsx, DESIGN.MD, espet-backend/static/vendor/app/, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-04 — Enforced OLED, speaker, and Telegram delivery when a spoken schedule request leaves its outputs unspecified, and recognized wake-up phrasing during schedule tool enforcement (files: espet-backend/api/cloud_router.py, espet-backend/tests/test_cron_schedules.py).
+- 2026-12-05 — Made the backend the only schedule engine and fixed recurring reminders: `_normalize_schedule_kind` now resolves an explicit interval before any absolute timestamp (`in_seconds` with `interval_s` is a first-fire delay), so "every 1 minute from now" stays `kind=every` instead of collapsing into a one-shot; interval + absolute time is rejected as ambiguous. Jobs gained `max_runs`/`run_count`/`completed_at`/`last_error`/`last_result`, the scheduler completes a job when its budget is spent and refunds a run on failed delivery, and `channel=email` delivers through the connected Gmail executor (10 s timeout, one retry) outside the store lock, including while the device is offline. Create/update/toggle return a receipt read back from the store (`verified`, `job`, `jobs_total`, `summary`) and duplicate creates dedupe. `POST /api/config/report` now rejects a `jobs` payload with 400, the `device_jobs_update`/`device_job_deleted` frames are ignored, and legacy `source="device"` jobs are dropped on load. Firmware: deleted `main/cron/cron_service.{c,h}` and `main/tools/tool_cron.{c,h}`; `heartbeat.c` owns a 3 KB / prio 3 / core 0 ticker task, `/spiffs/cron.json` is removed once at boot, and the `cron_start` console command became `heartbeat_start`. UI: job cards show run progress and a Completed badge, email targets, and the editor gained an email switch (exclusive with OLED/Telegram) plus a stop-after-N-runs field. (files: espet-backend/config_store.py, espet-backend/api/custom_tools.py, espet-backend/api/cloud_router.py, espet-backend/api/config_router.py, espet-backend/services/rag_service.py, espet-backend/requirements.txt, espet-backend/tests/test_cron_schedules.py, espet-backend/src/types.ts, espet-backend/src/views/Schedule.tsx, main/CMakeLists.txt, main/mimi.c, main/mimi_config.h, main/heartbeat/heartbeat.c, main/sync/config_sync.{c,h}, main/cli/serial_cli.c, main/agent/context_builder.c, main/cron/, main/tools/tool_cron.{c,h}, .agent/SYSTEM_OVERVIEW.md)
