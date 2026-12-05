@@ -127,6 +127,16 @@ every boot and every `sync_interval_s` seconds (default 5 min, configurable from
 the Device page). Any edit you make in the dashboard appears on the device after
 the next sync tick.
 
+On load, the dashboard uses the latest device reported by `GET /api/devices`
+for Assistant settings and manual sync. The target stays fixed until the
+dashboard reloads, while device status continues to update. The Assistant
+sync card shows the target ID and status as read-only information.
+
+For Telegram chat, the cloud LLM relay reads the bound device's current
+`USER.md` from the backend for each request. Its saved name takes precedence
+over the device copy, conversation history, tool history, and retrieved
+memories when answering name questions or addressing the user.
+
 ### Rebuild the dashboard / vendor assets
 
 ```bash
@@ -492,6 +502,8 @@ containerized on **Oracle Cloud Infrastructure (OCI) Always Free** (`ap-singapor
   persistent mounts for `./data`, `./db`, `./.env:ro`, and `./.cache` (with
   `HF_HOME` and `FASTEMBED_CACHE_PATH` pointing inside `/root/.cache` so
   `faster-whisper` `base` and `fastembed` weights persist across rebuilds).
+  The build context excludes the entire runtime `db/` directory, including
+  private MCP integration state. The container accesses it through its mount.
 - **TLS & Ingress (`deploy/Caddyfile`)**: Native Host **Caddy** terminates automatic
   Let's Encrypt HTTPS/WSS on port `443` behind a **Cloudflare DNS-only (Grey Cloud)**
   `A` record, proxying directly to `127.0.0.1:8000` (`flush_interval -1`) with zero
@@ -894,6 +906,14 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-05 — Excluded the runtime database directory from the backend image build context so restricted MCP integration files do not block deployment (files: espet-backend/.dockerignore).
+
+- 2026-12-05 — Made the saved User Profile name authoritative for Telegram replies while retaining conversation history and retrieved memories (files: espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py).
+
+- 2026-12-05 — Automatically targeted the latest device on dashboard load and removed the Assistant device selector (files: espet-backend/src/store.tsx, espet-backend/src/views/AssistantPage.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, DESIGN.MD).
+
+- 2026-12-05 — Fixed boot-time `main` task stack overflow (`***ERROR*** A stack overflow in task main has been detected`) right after Wi-Fi connect: `config_sync_first_sync()` was executing `sync_once()` (HTTPS/TLS + cJSON + skills sync) directly on `app_main()`'s 3584-byte stack; it now runs on a dedicated `MIMI_CONFIG_SYNC_STACK` (12 KB) worker task (`cfg_first`) synchronized via a static binary semaphore, and `sync_task_main` waits for any in-flight first sync before starting (files: main/sync/config_sync.c, .agent/SYSTEM_OVERVIEW.md).
 
 - 2026-12-05 — Paginated the Long-Term Memory list (server-side via `/api/memory/list` `limit`/`offset`, 25 per page default, page clamp after deletes, cross-page ID selection with "Select page" header), the MCP Marketplace grid (client-side, 6 per page) and the Tools catalog (client-side, 24 per page), all sharing a centered `.espet-pagination` footer (files: espet-backend/src/views/Memory.tsx, espet-backend/src/views/Integrations.tsx, espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 

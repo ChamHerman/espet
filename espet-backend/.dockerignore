@@ -13,9 +13,6 @@ tests/
 .env
 *.pem
 *.key
-db/*.db
-db/*.db-journal
-db/*.db-wal
-db/*.db-shm
+db/
 data/
 .cache/

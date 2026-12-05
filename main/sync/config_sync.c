@@ -10,6 +10,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
@@ -566,9 +567,18 @@ static bool sync_or_reconnect(void)
     return true;
 }
 
+static StaticSemaphore_t s_first_sync_sem_buf;
+static SemaphoreHandle_t s_first_sync_sem;
+static volatile bool s_first_sync_running;
+static volatile bool s_first_sync_ok;
+
 static void sync_task_main(void *arg)
 {
     (void)arg;
+
+    while (s_first_sync_running) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
 
     check_backend_on_startup();
 
@@ -620,27 +630,59 @@ void config_sync_trigger(void)
     }
 }
 
+static void first_sync_task(void *arg)
+{
+    uint32_t timeout_ms = (uint32_t)(uintptr_t)arg;
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+    char base_url[96];
+    backend_discovery_base_url(base_url, sizeof(base_url));
+
+    bool ok = sync_once(base_url);
+    if (!ok && (int32_t)(deadline - xTaskGetTickCount()) > 0 &&
+        backend_discovery_try_lan_fallback(base_url, backend_is_healthy)) {
+        backend_discovery_base_url(base_url, sizeof(base_url));
+        ok = sync_once(base_url);
+    }
+
+    s_first_sync_ok = ok;
+    s_first_sync_running = false;
+    xSemaphoreGive(s_first_sync_sem);
+    vTaskDelete(NULL);
+}
+
 bool config_sync_first_sync(uint32_t timeout_ms)
 {
     if (!wifi_manager_is_connected()) {
         return false;
     }
 
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
-    char base_url[96];
-    backend_discovery_base_url(base_url, sizeof(base_url));
-
-    if (sync_once(base_url)) {
-        return true;
+    if (!s_first_sync_sem) {
+        s_first_sync_sem = xSemaphoreCreateBinaryStatic(&s_first_sync_sem_buf);
     }
+    xSemaphoreTake(s_first_sync_sem, 0);
 
-    /* One LAN fallback attempt if the discovery host did not answer in time. */
-    if ((int32_t)(deadline - xTaskGetTickCount()) <= 0 ||
-        !backend_discovery_try_lan_fallback(base_url, backend_is_healthy)) {
+    s_first_sync_ok = false;
+    s_first_sync_running = true;
+
+    BaseType_t created = xTaskCreatePinnedToCore(
+        first_sync_task,
+        "cfg_first",
+        MIMI_CONFIG_SYNC_STACK,
+        (void *)(uintptr_t)timeout_ms,
+        MIMI_CONFIG_SYNC_PRIO,
+        NULL,
+        MIMI_CONFIG_SYNC_CORE
+    );
+    if (created != pdPASS) {
+        s_first_sync_running = false;
+        ESP_LOGE(TAG, "Failed to create first config sync task");
         return false;
     }
-    backend_discovery_base_url(base_url, sizeof(base_url));
-    return sync_once(base_url);
+
+    if (xSemaphoreTake(s_first_sync_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+        return s_first_sync_ok;
+    }
+    return false;
 }
 
 uint32_t config_sync_applied_version(int sec)

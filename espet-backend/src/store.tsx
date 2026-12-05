@@ -29,7 +29,6 @@ interface Store {
   serverOnline: boolean;
   selectedDeviceId: string;
   devices: DeviceInfo[];
-  setSelectedDeviceId: (id: string) => void;
   refreshDevices: () => Promise<void>;
   loadConfig: (device_id?: string) => Promise<ConfigBundle>;
   refreshAuth: () => Promise<void>;
@@ -60,35 +59,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [dirty, setDirtyMap] = useState<Partial<Record<Section, boolean>>>({});
-  const [selectedDeviceId, setSelectedDeviceIdState] = useState<string>(
-    () => localStorage.getItem("espet.selected_device_id") || ""
-  );
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
-  const selectedDevRef = useRef(selectedDeviceId);
-  selectedDevRef.current = selectedDeviceId;
+  const selectedDevRef = useRef("");
   const configRef = useRef<ConfigBundle | null>(null);
   configRef.current = config;
-
-  const setSelectedDeviceId = useCallback((id: string) => {
-    setSelectedDeviceIdState(id);
-    localStorage.setItem("espet.selected_device_id", id);
-  }, []);
-
-  const refreshDevices = useCallback(async () => {
-    try {
-      const res = await client.devices();
-      setDevices(res.devices || []);
-      const saved = localStorage.getItem("espet.selected_device_id");
-      const matched = res.devices.find((d) => d.device_id === saved);
-      const chosen = matched ? matched.device_id : (res.latest_device_id || "espet_s3_01");
-      if (chosen !== selectedDevRef.current) {
-        setSelectedDeviceIdState(chosen);
-        localStorage.setItem("espet.selected_device_id", chosen);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   const loadConfig = useCallback(async (device_id?: string) => {
     const target = device_id || selectedDevRef.current || undefined;
@@ -97,6 +72,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setConfig(merged);
     return merged;
   }, []);
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      const res = await client.devices();
+      setDevices(res.devices);
+      const target = res.latest_device_id || res.devices[0]?.device_id;
+      if (!selectedDevRef.current && target) {
+        // Keep the target stable while the dashboard is open, including during edits.
+        selectedDevRef.current = target;
+        setSelectedDeviceId(target);
+        await loadConfig(target);
+      }
+    } catch {
+      /* Retry transient device or config errors on the next poll. */
+    }
+  }, [loadConfig]);
 
   const checkVersion = useCallback(async () => {
     const devId = selectedDevRef.current;
@@ -141,21 +132,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    (async () => {
-      let initialDev = localStorage.getItem("espet.selected_device_id") || "";
-      try {
-        const res = await client.devices();
-        setDevices(res.devices || []);
-        if (!initialDev || !res.devices.some((d) => d.device_id === initialDev)) {
-          initialDev = res.latest_device_id || (res.devices[0]?.device_id ?? "espet_s3_01");
-          localStorage.setItem("espet.selected_device_id", initialDev);
-        }
-        setSelectedDeviceIdState(initialDev);
-      } catch {
-        if (!initialDev) initialDev = "espet_s3_01";
-      }
-      loadConfig(initialDev).catch(() => setConfig(null));
-    })();
+    refreshDevices();
     refreshHealth();
     refreshAuth();
     const t = setInterval(refreshHealth, 30000);
@@ -185,10 +162,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const data = JSON.parse(ev.data);
           if (data.type === "config_updated") {
             const devId = selectedDevRef.current;
-            if (data.device_id && devId && data.device_id !== devId) return;
+            if (!devId || (data.device_id && data.device_id !== devId)) return;
             const curr = configRef.current;
             if (!curr) {
-              loadConfig(devId || undefined).catch(() => {});
+              loadConfig(devId).catch(() => {});
               return;
             }
             const incomingVer = (data.versions || {}) as Record<string, number>;
@@ -212,7 +189,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               });
             }
             if (nonJobChanged || !Array.isArray(data.jobs)) {
-              loadConfig(devId || undefined).catch(() => {});
+              loadConfig(devId).catch(() => {});
             }
           } else if (data.type === "device_status") {
             refreshDevices();
@@ -302,7 +279,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     serverOnline: !!health,
     selectedDeviceId,
     devices,
-    setSelectedDeviceId,
     refreshDevices,
     loadConfig,
     refreshHealth,
