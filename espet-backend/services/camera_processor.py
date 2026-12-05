@@ -175,6 +175,8 @@ class CameraStreamState:
     manual_fps: int = 0
     sample_fps: int = 0
     last_stream_request_ts: float = 0.0
+    last_force_restart_ts: float = 0.0
+    last_rx_ts: float = 0.0
     stream_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     mode: str = "processed"
     cv_backend: str = "none"
@@ -439,6 +441,9 @@ class CameraStreamState:
         last_frame_age_ms = 0.0
         if self.frame_ts:
             last_frame_age_ms = max(0.0, (now - self.frame_ts) * 1000.0)
+        last_rx_age_ms = 0.0
+        if self.last_rx_ts:
+            last_rx_age_ms = max(0.0, (now - self.last_rx_ts) * 1000.0)
         policy = camera_watch_policy.get()
         cooldown_remaining_s = (
             max(0.0, round(policy["cooldown_s"] - (now - self.owner_welcome_last_ts), 1))
@@ -473,6 +478,7 @@ class CameraStreamState:
             "frame_width": self.frame_width,
             "frame_height": self.frame_height,
             "last_frame_age_ms": round(last_frame_age_ms, 0),
+            "device_last_rx_age_ms": round(last_rx_age_ms, 0),
             "inference_ms": round(self.inference_ms, 2),
             "detections": self.latest_detections,
             "gestures": self.latest_gestures,

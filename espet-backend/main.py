@@ -193,8 +193,20 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # ---------------------------------------------------------------------------
-# Run with: python main.py  or  uvicorn main:app --reload
+# Run with: python main.py  or  uvicorn main:app --reload ...
 # ---------------------------------------------------------------------------
+# --reload watches the whole working directory. Without these excludes every
+# runtime write (SQLite WAL, saved photos, config.json, logs) restarts the
+# server, which drops the ESP32 camera socket and stalls the live stream.
+RELOAD_EXCLUDES = [
+    # Absolute directory paths: uvicorn turns an existing directory into an
+    # exclude_dirs entry, which covers every file below it. Glob patterns only
+    # match the tail of a path, so they miss nested files.
+    str(Path(__file__).resolve().parent / "data"),
+    str(Path(__file__).resolve().parent / "db"),
+    "tmp*/*",
+]
+
 if __name__ == "__main__":
     import uvicorn
 
@@ -203,5 +215,6 @@ if __name__ == "__main__":
         host=settings.host,
         port=settings.port,
         reload=True,
+        reload_excludes=RELOAD_EXCLUDES,
         log_level="info",
     )

@@ -57,9 +57,14 @@ cp .env.example .env
 
 ```bash
 python main.py
-# or
-uvicorn main:app --reload --port 8000
+# or, passing the same excludes by hand (absolute dirs so nested files match)
+uvicorn main:app --reload --port 8000 \
+  --reload-exclude "$PWD/data" --reload-exclude "$PWD/db" --reload-exclude 'tmp*/*'
 ```
+
+Those excludes matter: without them every runtime write (SQLite WAL, saved camera
+photos, `data/config.json`) restarts the server, which drops the ESP32 camera
+socket and stalls the live stream. `python main.py` already applies them.
 
 Open the dashboard at `http://localhost:8000/` and sign in with
 `DASHBOARD_MASTER_PASSWORD`. Browser sessions last up to 12 hours and end on

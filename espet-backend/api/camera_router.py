@@ -52,6 +52,20 @@ _watch_wakeup_event: asyncio.Event | None = None
 LAST_PHOTO_PATH = Path(__file__).parent.parent / "data" / "last_photo.jpg"
 _web_photo_lock = threading.Lock()
 
+# A stream that has produced no frame for this long is treated as wedged and is
+# escalated to a forced restart instead of another polite start.
+CAMERA_STREAM_STALL_S = 6.0
+# Re-sending the same target is pointless before this window; it keeps a dead
+# device from being carpet-bombed with start frames every reconcile tick.
+CAMERA_STREAM_REQUEST_WINDOW_S = 8.0
+# At most one forced restart per window, so a wedged device gets one recovery
+# attempt, not a restart loop.
+CAMERA_STREAM_FORCE_WINDOW_S = 8.0
+# Device socket must deliver bytes this often, else it is closed so the firmware
+# reconnects instead of holding a half-dead TLS session open forever.
+CAMERA_DEVICE_RX_TIMEOUT_S = 15.0
+CAMERA_DEVICE_RX_POLL_S = 2.0
+
 
 def _clean_oled_line(s: str) -> str:
     """Ensure string is strictly ASCII and at most 16 characters."""
@@ -292,15 +306,29 @@ async def _sync_stream(device_id: str) -> bool:
             fps = policy["watch_fps"]
 
         now = time.time()
-        stale = fps and now - max(st.frame_ts, st.last_stream_request_ts) >= 8.0
-        if st.target_fps == fps and not stale:
+        reference = st.frame_ts or st.last_stream_request_ts
+        stalled = bool(fps) and bool(st.streaming_requested) and bool(reference) and (
+            now - reference >= CAMERA_STREAM_STALL_S
+        )
+        force = stalled and now - st.last_force_restart_ts >= CAMERA_STREAM_FORCE_WINDOW_S
+        stale = fps and now - max(st.frame_ts, st.last_stream_request_ts) >= CAMERA_STREAM_REQUEST_WINDOW_S
+        if st.target_fps == fps and not stale and not force:
             return True
         frame = {"type": "camera_stream_start", "fps": fps} if fps else {"type": "camera_stream_stop"}
+        if force:
+            frame["force"] = True
         if not await _send_camera_control(device_id, frame):
             return False
         st.target_fps = fps
         st.streaming_requested = bool(fps)
         st.last_stream_request_ts = now
+        if force:
+            st.last_force_restart_ts = now
+            logger.warning(
+                "Camera stream stalled for %s (%.1fs without frames); forcing restart",
+                device_id,
+                now - reference,
+            )
         if not fps:
             st.clear_detections()
         return True
@@ -323,18 +351,39 @@ async def camera_ws_device(websocket: WebSocket, key: str = Query(""), device_id
         await websocket.close(code=4401)
         return
     await websocket.accept()
+    st = await camera_processor.state(device_id)
+    st.last_rx_ts = time.time()
+    st.last_force_restart_ts = 0.0
     logger.info("Camera device stream connected: %s", device_id)
     try:
         while True:
-            msg = await websocket.receive()
+            try:
+                msg = await asyncio.wait_for(websocket.receive(), timeout=CAMERA_DEVICE_RX_POLL_S)
+            except asyncio.TimeoutError:
+                if time.time() - st.last_rx_ts >= CAMERA_DEVICE_RX_TIMEOUT_S:
+                    logger.warning(
+                        "Camera device socket silent for %.0fs (%s); closing it so the device reconnects",
+                        CAMERA_DEVICE_RX_TIMEOUT_S,
+                        device_id,
+                    )
+                    await websocket.close(code=1011)
+                    break
+                continue
             data = msg.get("bytes")
             if data:
-                await camera_processor.update_frame(device_id, data)
+                st.last_rx_ts = time.time()
+                try:
+                    await camera_processor.update_frame(device_id, data)
+                except Exception:
+                    logger.exception("Camera frame ingest failed for %s", device_id)
             elif msg.get("type") == "websocket.disconnect":
                 break
     except WebSocketDisconnect:
         pass
     finally:
+        st.last_rx_ts = 0.0
+        st.target_fps = 0
+        st.streaming_requested = False
         logger.info("Camera device stream disconnected: %s", device_id)
 
 
