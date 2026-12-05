@@ -2,6 +2,8 @@
 
 #include "esp_err.h"
 
+#include <stdbool.h>
+
 /**
  * Configuration sync — device pulls the web dashboard's config.
  *
@@ -24,6 +26,36 @@
  * Call once during init, before start.
  */
 esp_err_t config_sync_init(void);
+
+/* Config sections, used with config_sync_applied_version(). Keep in sync with
+ * SEC_NAMES[] in config_sync.c — the .c asserts the same order. */
+typedef enum {
+    CONFIG_SYNC_SEC_USER = 0,
+    CONFIG_SYNC_SEC_SOUL,
+    CONFIG_SYNC_SEC_MEMORY,
+    CONFIG_SYNC_SEC_JOBS,
+    CONFIG_SYNC_SEC_DEVICE,
+    CONFIG_SYNC_SEC_SKILLS,
+    CONFIG_SYNC_SEC_COUNT,
+} config_sync_section_t;
+
+/**
+ * Version of a config section the device has actually applied.
+ * Used in the cloud-link hello frame so the backend can tell whether the
+ * device is behind (e.g. settings edited while it was offline).
+ */
+uint32_t config_sync_applied_version(int sec);
+
+/**
+ * Synchronous first pull, used right after WiFi comes up and before the
+ * agent/channels start serving requests. Applies whatever the dashboard
+ * changed while the device was offline.
+ *
+ * @param timeout_ms  Budget for the LAN fallback retry (the HTTP calls inside
+ *                    one attempt are bounded by their own timeouts).
+ * @return true when the config bundle was fetched.
+ */
+bool config_sync_first_sync(uint32_t timeout_ms);
 
 /**
  * Create the background sync task. Safe to call before WiFi is up —

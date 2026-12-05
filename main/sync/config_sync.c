@@ -34,7 +34,15 @@ static const char *TAG = "cfg_sync";
 #define MIMI_BACKEND_RECONNECT_INTERVAL_S 10
 
 /* Section indexes */
-enum { SEC_USER = 0, SEC_SOUL, SEC_MEMORY, SEC_JOBS, SEC_DEVICE, SEC_SKILLS, SEC_COUNT };
+enum {
+    SEC_USER = CONFIG_SYNC_SEC_USER,
+    SEC_SOUL = CONFIG_SYNC_SEC_SOUL,
+    SEC_MEMORY = CONFIG_SYNC_SEC_MEMORY,
+    SEC_JOBS = CONFIG_SYNC_SEC_JOBS,
+    SEC_DEVICE = CONFIG_SYNC_SEC_DEVICE,
+    SEC_SKILLS = CONFIG_SYNC_SEC_SKILLS,
+    SEC_COUNT = CONFIG_SYNC_SEC_COUNT,
+};
 
 static const char *SEC_NAMES[SEC_COUNT] = { "user", "soul", "memory", "jobs", "device", "skills" };
 
@@ -53,6 +61,13 @@ static char s_synced_skills[1280];
 
 static TaskHandle_t s_task = NULL;
 static volatile uint32_t s_interval_s = MIMI_CONFIG_SYNC_INTERVAL_S;
+
+/* Set when a section failed to fetch/apply. The task then retries on the
+   short MIMI_CONFIG_SYNC_RETRY_S backoff instead of the full interval, for
+   at most MIMI_CONFIG_SYNC_MAX_RETRY_STREAK cycles, so a permanently broken
+   section (e.g. a missing endpoint) cannot turn into a 15 s poll loop. */
+static volatile bool s_sync_incomplete;
+static int s_retry_streak;
 
 /* ── SPIFFS helpers ──────────────────────────────────────────── */
 
@@ -377,24 +392,28 @@ static cJSON *fetch_config_bundle(const char *base_url)
     return fetch_json(base_url, "/api/config", SYNC_BUF_SIZE, true);
 }
 
-static cJSON *fetch_skills_bundle(void)
+static cJSON *fetch_skills_bundle(const char *base_url)
 {
-    return fetch_json(NULL, "/api/skills/sync", SKILLS_BUF_SIZE, true);
+    return fetch_json(base_url, "/api/skills/sync", SKILLS_BUF_SIZE, true);
 }
 
 /**
  * Skills ride their own endpoint (content is far bigger than the config
  * bundle), so they are applied outside the generic apply_section loop:
  * fetch the bundle, apply it, record the version + synced filenames.
+ * base_url is the host that just served the config bundle, so skills never
+ * lag behind a backend switch (e.g. after the LAN fallback kicks in).
  */
-static void sync_skills(int64_t incoming_version)
+static bool sync_skills(const char *base_url, int64_t incoming_version)
 {
-    cJSON *bundle = fetch_skills_bundle();
-    if (!bundle) return;
+    cJSON *bundle = fetch_skills_bundle(base_url);
+    if (!bundle) return false;
 
+    bool applied = false;
     cJSON *skills = cJSON_GetObjectItem(bundle, "skills");
     if (skills && cJSON_IsArray(skills)) {
         if (apply_skills(skills) == ESP_OK) {
+            applied = true;
             /* Rebuild the web-managed filename list from what we applied */
             size_t off = 0;
             s_synced_skills[0] = '\0';
@@ -420,6 +439,7 @@ static void sync_skills(int64_t incoming_version)
     }
 
     cJSON_Delete(bundle);
+    return applied;
 }
 
 /* ── Sync cycle & task ───────────────────────────────────────── */
@@ -448,6 +468,7 @@ static bool sync_once(const char *base_url)
     wifi_onboard_ble_backend_reachable();
 
     bool changed = false;
+    bool incomplete = false;
     for (int sec = 0; sec < SEC_COUNT; sec++) {
         /* Skills need their own fetch (bundle too big for the config buffer) */
         if (sec == SEC_SKILLS) continue;
@@ -458,6 +479,8 @@ static bool sync_once(const char *base_url)
 
         if (apply_section(sec, bundle) == ESP_OK) {
             changed = true;
+        } else {
+            incomplete = true;
         }
     }
 
@@ -465,13 +488,18 @@ static bool sync_once(const char *base_url)
     cJSON *sv = cJSON_GetObjectItem(versions, "skills");
     if (sv && cJSON_IsNumber(sv) &&
         (int64_t)sv->valuedouble != s_applied_version[SEC_SKILLS]) {
-        sync_skills((int64_t)sv->valuedouble);
+        if (sync_skills(base_url, (int64_t)sv->valuedouble)) {
+            changed = true;
+        } else {
+            incomplete = true;
+        }
     }
 
     if (changed) {
         save_state();
     }
 
+    s_sync_incomplete = incomplete;
     cJSON_Delete(bundle);
     return true;
 }
@@ -548,8 +576,23 @@ static void sync_task_main(void *arg)
 
     for (;;) {
         bool backend_online = sync_or_reconnect();
+        /* A section that failed to apply gets a short retry; anything else
+         * waits the full interval (or the reconnect interval when offline). */
+        uint32_t wait_s;
+        if (!backend_online) {
+            s_retry_streak = 0;
+            wait_s = MIMI_BACKEND_RECONNECT_INTERVAL_S;
+        } else if (s_sync_incomplete && s_retry_streak < MIMI_CONFIG_SYNC_MAX_RETRY_STREAK) {
+            s_retry_streak++;
+            wait_s = MIMI_CONFIG_SYNC_RETRY_S;
+            ESP_LOGW(TAG, "Sync incomplete; retrying in %us (%d/%d)",
+                     (unsigned)wait_s, s_retry_streak, MIMI_CONFIG_SYNC_MAX_RETRY_STREAK);
+        } else {
+            s_retry_streak = 0;
+            wait_s = s_interval_s;
+        }
         /* Sleep in 1s slices so a new interval from the web takes effect */
-        uint32_t remaining = backend_online ? s_interval_s : MIMI_BACKEND_RECONNECT_INTERVAL_S;
+        uint32_t remaining = wait_s;
         while (remaining > 0 && s_task) {
             if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) > 0) {
                 break;
@@ -575,6 +618,37 @@ void config_sync_trigger(void)
     if (s_task) {
         xTaskNotifyGive(s_task);
     }
+}
+
+bool config_sync_first_sync(uint32_t timeout_ms)
+{
+    if (!wifi_manager_is_connected()) {
+        return false;
+    }
+
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+    char base_url[96];
+    backend_discovery_base_url(base_url, sizeof(base_url));
+
+    if (sync_once(base_url)) {
+        return true;
+    }
+
+    /* One LAN fallback attempt if the discovery host did not answer in time. */
+    if ((int32_t)(deadline - xTaskGetTickCount()) <= 0 ||
+        !backend_discovery_try_lan_fallback(base_url, backend_is_healthy)) {
+        return false;
+    }
+    backend_discovery_base_url(base_url, sizeof(base_url));
+    return sync_once(base_url);
+}
+
+uint32_t config_sync_applied_version(int sec)
+{
+    if (sec < 0 || sec >= SEC_COUNT) {
+        return 0;
+    }
+    return (uint32_t)s_applied_version[sec];
 }
 
 

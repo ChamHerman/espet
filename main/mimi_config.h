@@ -114,6 +114,11 @@
 #define MIMI_CONFIG_SYNC_PRIO 4
 #define MIMI_CONFIG_SYNC_CORE 0
 #define MIMI_CONFIG_SYNC_INTERVAL_S 300 /* default; overridden by web device settings */
+/* Boot-time pull before the agent/channels start, and the short retry used
+ * when a section failed to apply (bounded by MIMI_CONFIG_SYNC_MAX_RETRY_STREAK). */
+#define MIMI_CONFIG_SYNC_FIRST_TIMEOUT_MS 20000
+#define MIMI_CONFIG_SYNC_RETRY_S 15
+#define MIMI_CONFIG_SYNC_MAX_RETRY_STREAK 5
 
 /* GPIO */
 #define MIMI_GPIO_CONFIG_SECTION 1 /* enable GPIO tools */

@@ -577,6 +577,15 @@ void app_main(void)
         return;  /* unreachable */
     }
 
+#if MIMI_CONFIG_SYNC_ENABLED
+    /* Settings edited in the dashboard while the device was offline must be
+     * applied before anything can serve a request (agent, channels).
+     * Bounded: on failure the background sync task retries. */
+    if (!config_sync_first_sync(MIMI_CONFIG_SYNC_FIRST_TIMEOUT_MS)) {
+        ESP_LOGW(TAG, "First config sync did not complete; background sync will retry");
+    }
+#endif
+
     {
         /* Outbound dispatch task should start first to avoid dropping early replies. */
         ESP_ERROR_CHECK((xTaskCreatePinnedToCore(

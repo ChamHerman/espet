@@ -79,15 +79,47 @@ static void send_json(const char *json)
     }
 }
 
+/* Section keys in the same order as config_sync_section_t / SEC_NAMES[]. */
+static const char *const k_section_keys[] = {
+    "user", "soul", "memory", "jobs", "device", "skills",
+};
+
+static bool config_is_behind(const cJSON *versions)
+{
+    if (!versions || !cJSON_IsObject(versions)) {
+        return false;
+    }
+    for (int i = 0; i < CONFIG_SYNC_SEC_COUNT; i++) {
+        const cJSON *v = cJSON_GetObjectItem(versions, k_section_keys[i]);
+        if (v && cJSON_IsNumber(v) &&
+            (uint32_t)v->valuedouble != config_sync_applied_version(i)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void send_hello(void)
 {
-    char hello[96];
+    /* Report what we have actually applied so the backend can see whether it
+     * is ahead (settings edited while the device was offline). The sync report
+     * is deliberately NOT sent here: it used to go out before any pull, so a
+     * stale MEMORY.md was merged over the dashboard copy. It is sent from the
+     * hello_ack handler instead, once the pull has happened. */
+    char hello[320];
     snprintf(hello, sizeof(hello),
-             "{\"type\":\"hello\",\"device_id\":\"%s\",\"fw\":\"%s\"}",
-             s_device_id, esp_get_idf_version());
+             "{\"type\":\"hello\",\"device_id\":\"%s\",\"fw\":\"%s\","
+             "\"versions\":{\"user\":%u,\"soul\":%u,\"memory\":%u,"
+             "\"jobs\":%u,\"device\":%u,\"skills\":%u}}",
+             s_device_id, esp_get_idf_version(),
+             (unsigned)config_sync_applied_version(CONFIG_SYNC_SEC_USER),
+             (unsigned)config_sync_applied_version(CONFIG_SYNC_SEC_SOUL),
+             (unsigned)config_sync_applied_version(CONFIG_SYNC_SEC_MEMORY),
+             (unsigned)config_sync_applied_version(CONFIG_SYNC_SEC_JOBS),
+             (unsigned)config_sync_applied_version(CONFIG_SYNC_SEC_DEVICE),
+             (unsigned)config_sync_applied_version(CONFIG_SYNC_SEC_SKILLS));
     send_json(hello);
     ESP_LOGI(TAG, "hello sent as %s", s_device_id);
-    cloud_link_send_sync_report();
 }
 esp_err_t cloud_link_send_sync_report(void)
 {
@@ -101,6 +133,18 @@ esp_err_t cloud_link_send_sync_report(void)
     }
     cJSON_AddStringToObject(root, "type", "device_sync_report");
     cJSON_AddStringToObject(root, "device_id", s_device_id);
+
+    /* Versions we built this report from; the backend rejects a snapshot that
+     * predates a dashboard edit instead of overwriting it. */
+    cJSON *versions = cJSON_AddObjectToObject(root, "versions");
+    if (versions) {
+        cJSON_AddNumberToObject(versions, "user", config_sync_applied_version(CONFIG_SYNC_SEC_USER));
+        cJSON_AddNumberToObject(versions, "soul", config_sync_applied_version(CONFIG_SYNC_SEC_SOUL));
+        cJSON_AddNumberToObject(versions, "memory", config_sync_applied_version(CONFIG_SYNC_SEC_MEMORY));
+        cJSON_AddNumberToObject(versions, "jobs", config_sync_applied_version(CONFIG_SYNC_SEC_JOBS));
+        cJSON_AddNumberToObject(versions, "device", config_sync_applied_version(CONFIG_SYNC_SEC_DEVICE));
+        cJSON_AddNumberToObject(versions, "skills", config_sync_applied_version(CONFIG_SYNC_SEC_SKILLS));
+    }
 
     /* 1. Read MEMORY.md */
     FILE *f_mem = fopen(MIMI_MEMORY_FILE, "r");
@@ -463,6 +507,14 @@ static void handle_frame(char *json_str)
             wifi_manager_on_server_clock_synced();
             ESP_LOGI(TAG, "Clock synced from hello_ack: epoch %lld", (long long)tv.tv_sec);
         }
+        /* Settings may have changed while we were offline (or during a
+         * reconnect): pull before reporting so this device does not push a
+         * stale MEMORY.md over the dashboard copy. */
+        if (config_is_behind(cJSON_GetObjectItem(root, "versions"))) {
+            ESP_LOGI(TAG, "backend config is ahead of this device; pulling now");
+            config_sync_trigger();
+        }
+        cloud_link_send_sync_report();
     } else if (strcmp(type_str, "time_sync") == 0) {
         const cJSON *ep = cJSON_GetObjectItem(root, "epoch");
         if (ep && cJSON_IsNumber(ep) && ep->valuedouble > MIMI_MIN_VALID_EPOCH) {
