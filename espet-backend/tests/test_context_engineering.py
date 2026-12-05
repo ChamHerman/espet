@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import unittest
+from uuid import uuid4
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
@@ -171,13 +172,16 @@ class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
         client = AsyncMock()
         client.post.return_value = Mock(status_code=200, text='{"choices":[]}')
         gateway_config = {"base_url": "https://example.invalid", "api_key": "test", "model": "test"}
-        history = {"role": "assistant", "content": "I'll call you Mami."}
+        previous_name = uuid4().hex
+        updated_name = uuid4().hex
+        old_memory = f"The user prefers {previous_name}."
+        history = {"role": "assistant", "content": f"I'll call you {previous_name}."}
         body = {"messages": [
-            {"role": "system", "content": "## User Profile\n\n- Name: Mami"},
+            {"role": "system", "content": f"## User Profile\n\n- Name: {previous_name}"},
             history,
             {"role": "user", "content": "[via telegram]: What is my name now?"},
         ]}
-        rag_result = {"results": [{"source_type": "preference", "content": "The user prefers Mami."}]}
+        rag_result = {"results": [{"source_type": "preference", "content": old_memory}]}
         device_id = "ESP-TELEGRAM-PROFILE"
 
         with (
@@ -192,7 +196,7 @@ class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
                 patch.object(cloud_router.store, "_DATA_DIR", data_dir),
                 patch.object(cloud_router.store, "_CONFIG_FILE", data_dir / "config.json"),
             ):
-                for name in ("Mami", "Debbie"):
+                for name in (previous_name, updated_name):
                     with self.subTest(name=name):
                         cloud_router.store.update_markdown("user", f"# User Profile\n\n- Name: {name}\n", device_id)
                         await cloud_router._llm_relay(socket, 7, json.dumps(body), device_id)
@@ -201,7 +205,7 @@ class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
                         self.assertIn(f'Current preferred name: "{name}"', system)
                         self.assertIn("takes precedence over", system)
                         self.assertNotIn("Priority: Follow Strictly", system)
-                        self.assertIn("The user prefers Mami.", system)
+                        self.assertIn(old_memory, system)
                         self.assertEqual(sent[1], history)
 
 

@@ -156,7 +156,8 @@ class MemoryOrganizer:
             '"status": "latest progress and next step, or empty for complete"}]\n'
             "}\n"
             "Use null for an unchanged profile, and [] for either memory list when there are no changes.\n"
-            "Preserve user introductions ('im Cham Herman' -> name: 'Cham Herman')."
+            "Extract a name only when the user supplies their own preferred name in the current message. "
+            "A name in the assistant reply or a question about a name is insufficient."
         )
 
         turn_content = (
@@ -218,6 +219,8 @@ class MemoryOrganizer:
         profile_update = parsed_data.get("profile_update")
         if profile_update and isinstance(profile_update, dict):
             name = profile_update.get("name")
+            if not isinstance(name, str) or name.strip().casefold() not in user_text.casefold():
+                name = None
             lang = profile_update.get("language")
             tz = profile_update.get("timezone")
             note = profile_update.get("note")
@@ -225,7 +228,7 @@ class MemoryOrganizer:
             if any((name, lang, tz, note)):
                 profile_changed = store.patch_user_profile(
                     device_id=device_id,
-                    name=name,
+                    initial_name=name,
                     language=lang,
                     timezone=tz,
                     note=note,

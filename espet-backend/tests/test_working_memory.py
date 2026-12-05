@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from uuid import uuid4
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -41,6 +42,24 @@ class TestWorkingMemory(unittest.IsolatedAsyncioTestCase):
             "choices": [{"message": {"content": json.dumps(data)}}],
         }))
         return await self.worker.extract_from_turn(self.device, "Audio test progress", "Got it.")
+
+    async def test_extracted_names_cannot_replace_a_saved_name(self):
+        saved, inferred = uuid4().hex, uuid4().hex
+        response = {"profile_update": {"name": inferred}}
+        self.client.post.return_value = Mock(status_code=200, json=Mock(return_value={
+            "choices": [{"message": {"content": json.dumps(response)}}],
+        }))
+        def saved_name():
+            return store.parse_user_md(store.get_config(self.device)["user_md"])["name"]
+
+        store.update_markdown("user", "- Name: (not set)", self.device)
+        await self.worker.extract_from_turn(self.device, "What is my name?", inferred)
+        self.assertEqual(saved_name(), "(not set)")
+        await self.worker.extract_from_turn(self.device, f"Call me {inferred}", "Understood")
+        self.assertEqual(saved_name(), inferred)
+        store.update_markdown("user", f"- Name: {saved}", self.device)
+        await self.worker.extract_from_turn(self.device, f"I used to go by {inferred}", inferred)
+        self.assertEqual(saved_name(), saved)
 
     async def test_create_update_complete_and_ignore_stale_device_copy(self):
         await self.turn("create", "Next: test microphone")

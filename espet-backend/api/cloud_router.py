@@ -1014,7 +1014,8 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 and messages[0].get("role") == "system"
                 and (not compact or _is_initial_schedule_turn(body, user_query))
             )
-            uses_current_profile = not compact and origin == "telegram"
+            channel = origin.partition(",")[0]
+            uses_current_profile = channel in {"telegram", "voice", "camera+voice"}
             device_config = (
                 await asyncio.to_thread(store.get_config, device_id)
                 if should_inject_clock or uses_current_profile else {}
@@ -1130,21 +1131,26 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 except Exception as ex:
                     logger.warning("rag: search/injection failed: %r", ex)
 
-            if current_user_md:
-                name = store.parse_user_md(current_user_md)["name"]
-                saved_name = name if name.casefold() != "(not set)" else ""
-                profile_guidance = (
-                    "## Current Saved User Profile\n"
-                    f"Current preferred name: {json.dumps(saved_name or None, ensure_ascii=False)}\n"
-                    "For the user's current name and how to address them, this saved value takes precedence over "
-                    "the device's profile copy, earlier messages, tool history, and retrieved memories. "
-                    "When the name is null, address the user without a name. "
-                    "If the user explicitly requests a change, use update_user_profile to save it."
-                )
-                if isinstance(messages[0], dict) and messages[0].get("role") == "system":
-                    messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{profile_guidance}".strip()
-                else:
-                    messages.insert(0, {"role": "system", "content": profile_guidance})
+        if current_user_md:
+            name = store.parse_user_md(current_user_md)["name"]
+            saved_name = name if name.casefold() != "(not set)" else ""
+            profile_guidance = (
+                "## Current Saved User Profile\n"
+                f"Current preferred name: {json.dumps(saved_name or None, ensure_ascii=False)}\n"
+                "For the user's current name and how to address them, this saved value takes precedence over "
+                "the device's profile copy, earlier messages, tool history, and retrieved memories. "
+                "If asked for the current name, report the saved value as written. "
+                "When the name is null, address the user without a name. "
+                "If the user mentions a name change without supplying a new name, ask for it before editing. "
+            )
+            if compact:
+                profile_guidance += "If the user explicitly requests a name change, call request_full_context."
+            else:
+                profile_guidance += "If the user explicitly requests a name change, use update_user_profile to save it."
+            if isinstance(messages[0], dict) and messages[0].get("role") == "system":
+                messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{profile_guidance}".strip()
+            else:
+                messages.insert(0, {"role": "system", "content": profile_guidance})
     used_model = body.get("model") if isinstance(body, dict) else None
 
     url = cfg["base_url"].rstrip("/") + "/chat/completions"

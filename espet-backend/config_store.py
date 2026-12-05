@@ -498,7 +498,7 @@ def build_user_md(fields: dict) -> str:
 
 def patch_user_profile(
     device_id: str | None = None,
-    name: str | None = None,
+    initial_name: str | None = None,
     language: str | None = None,
     timezone: str | None = None,
     note: str | None = None,
@@ -513,9 +513,10 @@ def patch_user_profile(
         fields = parse_user_md(current_md)
         changed = False
 
-        if name is not None:
-            clean_name = name.strip()
-            if clean_name and clean_name != "(not set)" and fields.get("name") != clean_name:
+        # A delayed background extraction must respect a name saved in the meantime.
+        if initial_name and fields["name"].casefold() in ("", "(not set)"):
+            clean_name = initial_name.strip()
+            if clean_name and clean_name.casefold() != "(not set)":
                 fields["name"] = clean_name
                 changed = True
 

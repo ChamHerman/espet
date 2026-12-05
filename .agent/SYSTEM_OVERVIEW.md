@@ -132,10 +132,10 @@ for Assistant settings and manual sync. The target stays fixed until the
 dashboard reloads, while device status continues to update. The Assistant
 sync card shows the target ID and status as read-only information.
 
-For Telegram chat, the cloud LLM relay reads the bound device's current
+For Telegram, voice, and camera-plus-voice, the cloud LLM relay reads the requesting device's current
 `USER.md` from the backend for each request. Its saved name takes precedence
 over the device copy, conversation history, tool history, and retrieved
-memories when answering name questions or addressing the user.
+memories when answering name questions or addressing the user. Background memory extraction may initialize an unset name from the user’s own message. Subsequent renames use the Web profile editor or the explicit profile update tool.
 
 ### Rebuild the dashboard / vendor assets
 
@@ -906,6 +906,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-05 — Protected saved profile names from background conversation extraction and clarified incomplete rename requests (files: espet-backend/config_store.py, espet-backend/services/memory_organizer.py, espet-backend/api/cloud_router.py, espet-backend/tests/test_working_memory.py, espet-backend/tests/test_context_engineering.py).
 
 - 2026-12-05 — Excluded the runtime database directory from the backend image build context so restricted MCP integration files do not block deployment (files: espet-backend/.dockerignore).
 
