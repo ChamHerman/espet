@@ -38,7 +38,6 @@ const CATEGORIES = [
   { value: "fact", label: "Fact", color: "green" },
   { value: "preference", label: "Preference", color: "blue" },
   { value: "daily_note", label: "Daily Note", color: "gold" },
-  { value: "action", label: "Action", color: "purple" },
   { value: "event", label: "Event", color: "cyan" },
   { value: "note", label: "Note", color: "default" },
 ];
@@ -334,7 +333,7 @@ export function MemoryView() {
     setItemDraft({
       id: item.id,
       content: item.content,
-      category: item.source_type,
+      category: item.source_type === "action" ? "" : item.source_type,
     });
     setModalOpen(true);
   };
@@ -342,6 +341,7 @@ export function MemoryView() {
   const saveMemoryItem = async () => {
     const content = itemDraft.content.trim();
     if (!content) return toast("Memory content is required", "error");
+    if (!itemDraft.category) return toast("Select a memory category", "error");
 
     setSavingItem(true);
     try {
@@ -845,13 +845,13 @@ export function MemoryView() {
             <div style={{ fontSize: 12, color: "#a3a3a3", marginBottom: 4 }}>Category</div>
             <Select
               style={{ width: "100%" }}
-              value={itemDraft.category}
+              value={itemDraft.category || undefined}
+              placeholder="Select a category"
               onChange={(val) => setItemDraft((d) => ({ ...d, category: val }))}
               options={[
                 { value: "fact", label: "Fact (objective facts, deadlines, locations)" },
                 { value: "preference", label: "Preference (habits, communication style, coffee)" },
                 { value: "daily_note", label: "Daily Note (episodic notes archived from device)" },
-                { value: "action", label: "Action (tool executions, sent emails, created events)" },
                 { value: "event", label: "Event (scheduled routines, milestone dates)" },
                 { value: "note", label: "Note (general timestamped observation)" },
               ]}
