@@ -97,18 +97,17 @@
 #define MIMI_CONTEXT_BUF_SIZE (16 * 1024)
 #define MIMI_SESSION_MAX_MSGS 20
 
-/* Cron / Heartbeat */
-#define MIMI_CRON_FILE MIMI_SPIFFS_BASE "/cron.json"
-#define MIMI_CRON_MAX_JOBS 16
-#define MIMI_CRON_CHECK_INTERVAL_MS (10 * 1000)
+/* Heartbeat */
 #define MIMI_HEARTBEAT_FILE MIMI_SPIFFS_BASE "/HEARTBEAT.md"
 #define MIMI_HEARTBEAT_INTERVAL_MS (30 * 60 * 1000)
+#define MIMI_HEARTBEAT_STACK 3072
+#define MIMI_HEARTBEAT_PRIO 3
+#define MIMI_HEARTBEAT_CORE 0
 
 
-/* Timekeeping & Cron staleness */
+/* Timekeeping */
 #define MIMI_MIN_VALID_EPOCH 1700000000LL /* Nov 2023 sanity barrier */
-#define MIMI_CRON_STALE_THRESHOLD_S 900    /* 15 min expiration window */
-/* Config Sync (device pulls USER/SOUL/MEMORY/cron/timezone from backend) */
+/* Config Sync (device pulls USER/SOUL/MEMORY/timezone from backend) */
 #define MIMI_SYNC_STATE_FILE MIMI_SPIFFS_CONFIG_DIR "/sync_state.json"
 #define MIMI_CONFIG_SYNC_ENABLED 1
 #define MIMI_CONFIG_SYNC_STACK (12 * 1024)

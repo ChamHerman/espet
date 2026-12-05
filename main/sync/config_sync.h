@@ -12,8 +12,7 @@
  *   - USER.md   -> MIMI_USER_FILE
  *   - SOUL.md   -> MIMI_SOUL_FILE
  *   - MEMORY.md -> MIMI_MEMORY_FILE
- *   - cron jobs -> merged into MIMI_CRON_FILE (web jobs upserted; jobs the
- *                  agent created on-device are preserved)
+ *   - jobs      -> ignored; schedules are backend-owned and never stored here
  *   - device    -> timezone via setenv("TZ") + tzset(), sync interval
  *
  * Last-applied versions live in MIMI_SYNC_STATE_FILE on SPIFFS.
@@ -37,7 +36,8 @@ esp_err_t config_sync_init(void);
 void config_sync_trigger(void);
 
 /**
- * Push current on-device cron jobs to backend over HTTP (fallback when WS is down).
+ * Compatibility no-op: schedules are backend-owned, so the device has no
+ * on-device job list to report.
  */
 esp_err_t config_sync_push_report(void);
 

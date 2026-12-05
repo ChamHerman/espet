@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <ctype.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 
 static const char *TAG = "heartbeat";
@@ -102,6 +103,22 @@ static bool heartbeat_send(void)
     return true;
 }
 
+/* ── Periodic ticker ──────────────────────────────────────────── */
+
+static TaskHandle_t s_heartbeat_task = NULL;
+
+static void heartbeat_task(void *arg)
+{
+    (void)arg;
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(MIMI_HEARTBEAT_INTERVAL_MS));
+        if (!s_heartbeat_enabled) {
+            continue;
+        }
+        heartbeat_send();
+    }
+}
+
 /* ── Public API ───────────────────────────────────────────────── */
 
 esp_err_t heartbeat_init(void)
@@ -115,7 +132,19 @@ esp_err_t heartbeat_init(void)
 esp_err_t heartbeat_start(void)
 {
     s_heartbeat_enabled = true;
-    ESP_LOGI(TAG, "Heartbeat started (every %d min, dispatched via cron task)",
+    if (s_heartbeat_task == NULL) {
+        BaseType_t ok = xTaskCreatePinnedToCore(heartbeat_task, "heartbeat",
+                                                MIMI_HEARTBEAT_STACK, NULL,
+                                                MIMI_HEARTBEAT_PRIO,
+                                                &s_heartbeat_task,
+                                                MIMI_HEARTBEAT_CORE);
+        if (ok != pdPASS) {
+            s_heartbeat_task = NULL;
+            ESP_LOGE(TAG, "Failed to create heartbeat task");
+            return ESP_FAIL;
+        }
+    }
+    ESP_LOGI(TAG, "Heartbeat started (every %d min)",
              MIMI_HEARTBEAT_INTERVAL_MS / 60000);
     return ESP_OK;
 }

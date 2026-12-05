@@ -11,7 +11,6 @@
 #include "proxy/http_proxy.h"
 #include "tools/tool_registry.h"
 #include "tools/tool_web_search.h"
-#include "cron/cron_service.h"
 #include "heartbeat/heartbeat.h"
 #include "skills/skill_loader.h"
 #include "sync/backend_discovery.h"
@@ -683,16 +682,18 @@ static int cmd_heartbeat_trigger(int argc, char **argv)
     return 0;
 }
 
-/* --- cron_start command --- */
-static int cmd_cron_start(int argc, char **argv)
+/* --- heartbeat_start command --- */
+static int cmd_heartbeat_start(int argc, char **argv)
 {
-    esp_err_t err = cron_service_start();
+    (void)argc;
+    (void)argv;
+    esp_err_t err = heartbeat_start();
     if (err == ESP_OK) {
-        printf("Cron service started.\n");
+        printf("Heartbeat started.\n");
         return 0;
     }
 
-    printf("Failed to start cron service: %s\n", esp_err_to_name(err));
+    printf("Failed to start heartbeat: %s\n", esp_err_to_name(err));
     return 1;
 }
 
@@ -1150,13 +1151,13 @@ esp_err_t serial_cli_init(void)
     };
     esp_console_cmd_register(&heartbeat_cmd);
 
-    /* cron_start */
-    esp_console_cmd_t cron_start_cmd = {
-        .command = "cron_start",
-        .help = "Start cron scheduler timer now",
-        .func = &cmd_cron_start,
+    /* heartbeat_start */
+    esp_console_cmd_t heartbeat_start_cmd = {
+        .command = "heartbeat_start",
+        .help = "Start the heartbeat ticker now",
+        .func = &cmd_heartbeat_start,
     };
-    esp_console_cmd_register(&cron_start_cmd);
+    esp_console_cmd_register(&heartbeat_start_cmd);
 
     /* tool_exec */
     esp_console_cmd_t tool_exec_cmd = {

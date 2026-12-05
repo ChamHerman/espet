@@ -27,7 +27,6 @@
 #include "cli/serial_cli.h"
 #include "proxy/http_proxy.h"
 #include "tools/tool_registry.h"
-#include "cron/cron_service.h"
 #include "heartbeat/heartbeat.h"
 #include "sync/config_sync.h"
 #include "sync/backend_discovery.h"
@@ -529,10 +528,15 @@ void app_main(void)
     ESP_ERROR_CHECK(tool_camera_init());
     snap_worker_ensure_started();
     ESP_ERROR_CHECK(button_handler_init(on_camera_button_down, on_camera_button_up));
-    ESP_ERROR_CHECK(cron_service_init());
     ESP_ERROR_CHECK(heartbeat_init());
     ESP_ERROR_CHECK(config_sync_init());
     ESP_ERROR_CHECK(agent_loop_init());
+
+    /* Schedules are backend-owned: drop the legacy device cron list once so
+     * no orphan jobs survive the update. */
+    if (remove("/spiffs/cron.json") == 0) {
+        ESP_LOGI(TAG, "Removed legacy /spiffs/cron.json");
+    }
 
     bool backend_setup_requested = wifi_onboard_ble_take_backend_request();
 
@@ -594,7 +598,6 @@ void app_main(void)
 #if MIMI_FEISHU_ENABLE
         ESP_ERROR_CHECK(feishu_bot_start());
 #endif
-        cron_service_start();
         heartbeat_start();
         ESP_ERROR_CHECK(ws_server_start());
 

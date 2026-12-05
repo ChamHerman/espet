@@ -20,7 +20,6 @@
 #include "mimi_config.h"
 #include "onboard/wifi_onboard_ble.h"
 #include "wifi/wifi_manager.h"
-#include "cron/cron_service.h"
 
 static const char *TAG = "cfg_sync";
 
