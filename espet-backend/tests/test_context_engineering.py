@@ -5,6 +5,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -35,8 +36,9 @@ class TestContextEngineering(unittest.TestCase):
             },
         ]
 
-        user_query, search_query, include_actions = cloud_router._extract_query_and_rag_inputs(messages)
+        user_query, search_query, include_actions, origin = cloud_router._extract_query_and_rag_inputs(messages)
 
+        self.assertEqual(origin, "telegram")
         self.assertEqual(user_query, "it is Dr Wong, not dot the wang")
         self.assertTrue(include_actions)
         self.assertNotIn("[via telegram]", user_query)
@@ -52,8 +54,9 @@ class TestContextEngineering(unittest.TestCase):
             {"role": "user", "content": "[via telegram]: please turn on the white status LED"},
         ]
 
-        user_query, search_query, include_actions = cloud_router._extract_query_and_rag_inputs(messages)
+        user_query, search_query, include_actions, origin = cloud_router._extract_query_and_rag_inputs(messages)
 
+        self.assertEqual(origin, "telegram")
         self.assertEqual(user_query, "please turn on the white status LED")
         self.assertEqual(search_query, "please turn on the white status LED")
         self.assertFalse(include_actions)
@@ -145,6 +148,7 @@ class TestCompactVoiceRelay(unittest.IsolatedAsyncioTestCase):
                 with (
                     patch.object(cloud_router.gateway_settings, "llm_config", return_value=cfg),
                     patch.object(cloud_router.httpx, "AsyncClient") as factory,
+                    patch.object(cloud_router.store, "get_config", return_value={}),
                     patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({}, [])),
                     patch.object(cloud_router.memory_organizer, "extract_from_turn", new_callable=AsyncMock) as extract,
                     patch.object(cloud_router, "_capture_episodic_action", new_callable=AsyncMock),
@@ -159,6 +163,46 @@ class TestCompactVoiceRelay(unittest.IsolatedAsyncioTestCase):
                     extract.assert_awaited_once_with("test-device", "Mic input confirmed.", "Latest status noted.")
                 else:
                     extract.assert_not_awaited()
+
+
+class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
+    async def test_latest_saved_name_takes_priority_over_history_and_retrieved_memory(self):
+        socket = AsyncMock()
+        client = AsyncMock()
+        client.post.return_value = Mock(status_code=200, text='{"choices":[]}')
+        gateway_config = {"base_url": "https://example.invalid", "api_key": "test", "model": "test"}
+        history = {"role": "assistant", "content": "I'll call you Mami."}
+        body = {"messages": [
+            {"role": "system", "content": "## User Profile\n\n- Name: Mami"},
+            history,
+            {"role": "user", "content": "[via telegram]: What is my name now?"},
+        ]}
+        rag_result = {"results": [{"source_type": "preference", "content": "The user prefers Mami."}]}
+        device_id = "ESP-TELEGRAM-PROFILE"
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value=gateway_config),
+            patch.object(cloud_router.httpx, "AsyncClient") as factory,
+            patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=(rag_result, [])),
+        ):
+            factory.return_value.__aenter__.return_value = client
+            data_dir = Path(directory)
+            with (
+                patch.object(cloud_router.store, "_DATA_DIR", data_dir),
+                patch.object(cloud_router.store, "_CONFIG_FILE", data_dir / "config.json"),
+            ):
+                for name in ("Mami", "Debbie"):
+                    with self.subTest(name=name):
+                        cloud_router.store.update_markdown("user", f"# User Profile\n\n- Name: {name}\n", device_id)
+                        await cloud_router._llm_relay(socket, 7, json.dumps(body), device_id)
+                        sent = client.post.await_args.kwargs["json"]["messages"]
+                        system = sent[0]["content"]
+                        self.assertIn(f'Current preferred name: "{name}"', system)
+                        self.assertIn("takes precedence over", system)
+                        self.assertNotIn("Priority: Follow Strictly", system)
+                        self.assertIn("The user prefers Mami.", system)
+                        self.assertEqual(sent[1], history)
 
 
 if __name__ == "__main__":

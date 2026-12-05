@@ -609,7 +609,7 @@ async def _photo_logged(gateway, chat_id: str, image: bytes, caption: str) -> No
 # provider, returning the raw provider response to the device.
 # ---------------------------------------------------------------------------
 
-_ORIGIN_PREFIX_RE = re.compile(r"^\[via [^\]]+\]:\s*", re.IGNORECASE)
+_ORIGIN_PREFIX_RE = re.compile(r"^\[via ([^\]]+)\]:\s*", re.IGNORECASE)
 _TOOLS_FOOTER_RE = re.compile(r"\n\[Tools executed:.*$", re.DOTALL)
 _PRONOUN_OR_FOLLOWUP = frozenset({
     "he", "she", "it", "they", "that", "this", "his", "her", "him", "them", "there", "then",
@@ -629,8 +629,8 @@ def _strip_origin_prefix(text: str) -> str:
     return _ORIGIN_PREFIX_RE.sub("", text or "", count=1).strip()
 
 
-def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool]:
-    """Extract clean user_query, reformulated RAG search_query, and repair flag."""
+def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool, str]:
+    """Extract the clean user query, RAG search query, repair flag, and channel."""
     raw_query = ""
     last_user_idx = -1
     for idx in range(len(messages) - 1, -1, -1):
@@ -646,9 +646,11 @@ def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool]
                 last_user_idx = idx
                 break
 
+    origin_match = _ORIGIN_PREFIX_RE.match(raw_query)
+    origin = origin_match.group(1).lower() if origin_match else ""
     user_query = _strip_origin_prefix(raw_query)
     if not user_query:
-        return "", "", False
+        return "", "", False, origin
 
     words_list = re.findall(r"\b\w+\b", user_query.lower())
     words = set(words_list)
@@ -684,7 +686,7 @@ def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool]
         if context_clues:
             search_query = f"{' '.join(context_clues)} {user_query}"
 
-    return user_query, search_query, is_correction
+    return user_query, search_query, is_correction, origin
 
 
 def _run_rag_and_action_lookup(device_id: str, search_query: str, include_recent_actions: bool) -> tuple[dict, list[dict]]:
@@ -998,6 +1000,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
 
     user_query = ""
     messages = None
+    current_user_md = ""
     if isinstance(body, dict):
         body.setdefault("stream", False)
         if cfg["model"]:
@@ -1005,17 +1008,24 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
 
         messages = body.get("messages")
         if isinstance(messages, list) and messages:
-            user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
+            user_query, search_query, include_actions, origin = _extract_query_and_rag_inputs(messages)
             should_inject_clock = (
                 isinstance(messages[0], dict)
                 and messages[0].get("role") == "system"
                 and (not compact or _is_initial_schedule_turn(body, user_query))
             )
+            uses_current_profile = not compact and origin == "telegram"
+            device_config = (
+                await asyncio.to_thread(store.get_config, device_id)
+                if should_inject_clock or uses_current_profile else {}
+            )
+            if uses_current_profile:
+                current_user_md = device_config.get("user_md") or ""
             if should_inject_clock:
                 from datetime import datetime
                 from zoneinfo import ZoneInfo
 
-                dev_tz = store.get_config(device_id).get("device", {}).get("timezone", "Asia/Kuala_Lumpur")
+                dev_tz = device_config.get("device", {}).get("timezone", "Asia/Kuala_Lumpur")
                 try:
                     now_dt = datetime.now(ZoneInfo(dev_tz))
                 except Exception:
@@ -1081,6 +1091,9 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                     sections: list[str] = []
                     if rag_res.get("results"):
                         lines = [
+                            "## Retrieved User Context",
+                            "Use these memories where relevant and consistent with the current saved profile.",
+                        ] if current_user_md else [
                             "## Established User Context (Priority: Follow Strictly)",
                             "The following verified facts, preferences, and commitments must guide your response:",
                         ]
@@ -1116,6 +1129,22 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                         )
                 except Exception as ex:
                     logger.warning("rag: search/injection failed: %r", ex)
+
+            if current_user_md:
+                name = store.parse_user_md(current_user_md)["name"]
+                saved_name = name if name.casefold() != "(not set)" else ""
+                profile_guidance = (
+                    "## Current Saved User Profile\n"
+                    f"Current preferred name: {json.dumps(saved_name or None, ensure_ascii=False)}\n"
+                    "For the user's current name and how to address them, this saved value takes precedence over "
+                    "the device's profile copy, earlier messages, tool history, and retrieved memories. "
+                    "When the name is null, address the user without a name. "
+                    "If the user explicitly requests a change, use update_user_profile to save it."
+                )
+                if isinstance(messages[0], dict) and messages[0].get("role") == "system":
+                    messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{profile_guidance}".strip()
+                else:
+                    messages.insert(0, {"role": "system", "content": profile_guidance})
     used_model = body.get("model") if isinstance(body, dict) else None
 
     url = cfg["base_url"].rstrip("/") + "/chat/completions"

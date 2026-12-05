@@ -4,7 +4,7 @@
    the right-side bubble rail tracks scroll position and deep-links sections. */
 
 import { useEffect, useState } from "react";
-import { Button, Select, Tag, Tooltip } from "antd";
+import { Button, Tag, Tooltip } from "antd";
 import { client } from "../api";
 import { Icon } from "../components/Icon";
 import { SectionRail } from "../components/SectionRail";
@@ -22,7 +22,6 @@ export function DeviceSyncBar() {
   const { styles } = useLayout();
   const {
     selectedDeviceId,
-    setSelectedDeviceId,
     devices,
     refreshDevices,
     loadConfig,
@@ -51,16 +50,6 @@ export function DeviceSyncBar() {
     }
   };
 
-  const handleDeviceChange = async (val: string) => {
-    setSelectedDeviceId(val);
-    try {
-      await loadConfig(val);
-      toast(`Switched to target device ${val}`);
-    } catch (e) {
-      toast((e as Error).message, "error");
-    }
-  };
-
   return (
     <Card>
       <div
@@ -76,7 +65,7 @@ export function DeviceSyncBar() {
           <div className={styles.cardTitle} style={{ margin: 0 }}>
             <Icon name="cpu" size={18} /> Target ESPET Device
           </div>
-          <Tooltip title="Select which physical ESPET device to synchronize with. All personality, profile, memory, and scheduled jobs in this tab directly mirror the physical flash of the selected device.">
+          <Tooltip title="The dashboard uses the latest ESPET device when it loads. Assistant settings and Sync Now use this device.">
             <span style={{ display: "inline-flex", alignItems: "center", cursor: "pointer", marginLeft: 4 }}>
               <Icon name="info" size={15} style={{ color: "#a3a3a3" }} />
             </span>
@@ -84,37 +73,13 @@ export function DeviceSyncBar() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <Select
-            style={{ minWidth: 260 }}
-            value={selectedDeviceId || undefined}
-            onChange={handleDeviceChange}
-            placeholder="Select ESPET Device"
-            options={devices.map((d, idx) => ({
-              value: d.device_id,
-              label: (
-                <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "space-between" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <span
-                      style={{
-                        display: "inline-block",
-                        width: 8,
-                        height: 8,
-                        borderRadius: "50%",
-                        background: d.online ? "#52c41a" : "#8c8c8c",
-                      }}
-                    />
-                    <span className="espet-mono" style={{ fontWeight: 500 }}>
-                      {d.device_id}
-                    </span>
-                    {d.name && d.name !== d.device_id && (
-                      <span style={{ color: "#a3a3a3", fontSize: 12 }}>({d.name})</span>
-                    )}
-                  </div>
-                  {idx === 0 && <Tag color="blue" style={{ fontSize: 10, margin: 0 }}>Latest</Tag>}
-                </div>
-              ),
-            }))}
-          />
+          {selectedDeviceId ? (
+            <span className="espet-mono" style={{ fontWeight: 500 }}>
+              {selectedDeviceId}
+            </span>
+          ) : (
+            <Tag style={{ margin: 0 }}>Device unavailable</Tag>
+          )}
 
           {currentDev && (
             <Tag color={currentDev.online ? "success" : "default"} style={{ margin: 0 }}>
@@ -125,6 +90,7 @@ export function DeviceSyncBar() {
           <Button
             type="primary"
             icon={<Icon name="refresh" size={14} />}
+            disabled={!selectedDeviceId}
             loading={syncing}
             onClick={onSyncNow}
           >

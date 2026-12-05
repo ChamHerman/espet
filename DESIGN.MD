@@ -214,6 +214,9 @@ text in a modal, keeping all card heights and Schema actions aligned.
   (sections `soul/profile/memory/device`).
 - **Primary button**: antd/lobe `Button type="primary"` — global CSS paints the
   dim-blue gradient; never hand-roll a colored button.
+- **Assistant device sync**: Show the automatically assigned device ID in
+  monospace text beside its status tag and the standard Sync Now button.
+  Disable Sync Now while the target is unavailable.
 - **Toggles & selection**: checked `Switch`, selected `Segmented` item and
   solid `Radio.Button` all take the dim-blue accent family (§2); selection
   states must never be grey-with-white-text. Switch labels keep an 8 px gap.
