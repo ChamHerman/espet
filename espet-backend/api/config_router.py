@@ -62,10 +62,13 @@ async def post_config_report(
     _key: str = Depends(verify_device_key),
 ):
     did = device_id or x_device_id or body.get("device_id") or registry.get_latest_device_id()
-    prev_ver = store.get_config(did).get("versions", {}).get("jobs", 0)
-    cfg = store.apply_device_report(did, body.get("memory_md"), body.get("jobs"))
-    if cfg.get("versions", {}).get("jobs", 0) != prev_ver:
-        await broadcast_config_updated(did)
+    if body.get("jobs"):
+        # Schedules are backend-owned; a device snapshot must never write them.
+        raise HTTPException(
+            status_code=400,
+            detail="Device reports cannot carry schedules: jobs are managed by the backend only.",
+        )
+    cfg = store.apply_device_report(did, body.get("memory_md"))
     return {"ok": True, "device_id": did, "versions": cfg["versions"], "jobs": cfg["jobs"]}
 
 

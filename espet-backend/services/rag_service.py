@@ -32,7 +32,11 @@ def get_embedding_model() -> TextEmbedding:
 class RAGService:
     def __init__(self, db: MemoryDB | None = None):
         self.db = db or MemoryDB()
-        self.model = get_embedding_model()
+
+    @property
+    def model(self) -> TextEmbedding:
+        """Loaded on first use so importing the API never downloads weights."""
+        return get_embedding_model()
 
     def get_embedding(self, text: str) -> list[float]:
         clean_text = text.strip()

@@ -1447,6 +1447,20 @@ def _parse_interval_s(arguments: dict) -> int | None:
     return None
 
 
+def _parse_max_runs(arguments: dict) -> int | None:
+    """Repeat cap; 0 means unlimited. None signals an invalid value."""
+    raw = arguments.get("max_runs")
+    if raw in (None, ""):
+        raw = arguments.get("repeat_times") or arguments.get("repeat_count") or arguments.get("times") or 0
+    try:
+        runs = int(float(raw or 0))
+    except (TypeError, ValueError):
+        return None
+    if runs < 0 or runs > 1000:
+        return None
+    return runs
+
+
 def _resolve_at_schedule(arguments: dict, device_tz: str) -> tuple[int, str] | tuple[None, None]:
     """Resolve one-shot (at_epoch, at_local) in the device's configured IANA timezone."""
     from zoneinfo import ZoneInfo
@@ -1611,6 +1625,50 @@ def _infer_execution_mode(arguments: dict, name: str, message: str) -> str:
     return "agent" if needs_agent else "direct"
 
 
+_INTERVAL_ARG_KEYS = (
+    "interval_s",
+    "interval",
+    "every_s",
+    "seconds",
+    "repeat_every",
+    "interval_minutes",
+    "minutes",
+    "interval_hours",
+    "hours",
+    "interval_days",
+    "days",
+)
+_ABSOLUTE_AT_ARG_KEYS = ("at_epoch", "at_local", "run_at", "datetime")
+
+
+def _has_interval_arg(arguments: dict) -> bool:
+    for key in _INTERVAL_ARG_KEYS:
+        val = arguments.get(key)
+        if val is None or val == "":
+            continue
+        try:
+            if float(val) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def _has_absolute_at_arg(arguments: dict) -> bool:
+    return any(str(arguments.get(k) or "").strip() for k in _ABSOLUTE_AT_ARG_KEYS)
+
+
+def _schedule_conflict(arguments: dict) -> str | None:
+    """A repeat interval plus an absolute timestamp is not a valid schedule."""
+    if _has_interval_arg(arguments) and _has_absolute_at_arg(arguments):
+        return (
+            "Ambiguous schedule: both a repeat interval and an absolute time were given. "
+            "Use kind='every' with interval_s for a recurrence, or kind='at' with at_local/at_epoch "
+            "for a one-shot; do not send both."
+        )
+    return None
+
+
 def _normalize_schedule_kind(arguments: dict) -> str:
     raw = str(arguments.get("kind") or arguments.get("schedule_type") or "").strip().lower()
     if raw in ("at", "once", "one-shot", "oneshot", "one_time", "onetime"):
@@ -1619,11 +1677,52 @@ def _normalize_schedule_kind(arguments: dict) -> str:
         return "cron"
     if raw in ("every", "recurring", "repeat", "interval"):
         return "every"
-    if any(arguments.get(k) for k in ("cron_expr", "daily_at", "time_of_day")):
+    if any(arguments.get(k) for k in ("cron_expr", "cron", "daily_at", "time_of_day")):
         return "cron"
+    # An explicit interval always means a recurrence; `in_seconds` alongside it
+    # is the first-fire delay, not a one-shot timestamp.
+    if _has_interval_arg(arguments):
+        return "every"
     if any(arguments.get(k) for k in ("at_epoch", "at_local", "run_at", "datetime", "in_seconds", "delay_s", "in_minutes")):
         return "at"
     return "every"
+
+
+def _schedule_receipt(job: dict, total: int, device_tz: str) -> dict:
+    """Authoritative description of a persisted job, read back from the store."""
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(device_tz or "Asia/Kuala_Lumpur")
+    next_run = int(job.get("next_run") or 0)
+    next_local = datetime.fromtimestamp(next_run, tz=tz).strftime("%Y-%m-%d %H:%M:%S") if next_run > 0 else ""
+    max_runs = int(job.get("max_runs") or 0)
+    run_count = int(job.get("run_count") or 0)
+    kind = job.get("kind")
+    if kind == "every":
+        timing = f"every {job.get('interval_s')}s"
+    elif kind == "cron":
+        timing = f"cron '{job.get('cron_expr')}'"
+    else:
+        timing = f"once at {job.get('at_local') or job.get('at_epoch')}"
+    progress = f"{run_count}/{max_runs} runs" if max_runs > 0 else f"{run_count} runs"
+    if job.get("completed_at"):
+        progress += " (completed)"
+    target = job.get("channel")
+    if target == "email":
+        target = f"email -> {job.get('email_to')}"
+    summary = (
+        f"Job '{job.get('name')}' (id={job.get('id')}) is saved on the backend: {timing}, "
+        f"next run {next_local or 'not scheduled'} ({device_tz}), channel={target}, {progress}."
+    )
+    return {
+        "status": "success",
+        "verified": True,
+        "job": job,
+        "jobs_total": total,
+        "ui": {"visible": True, "url": "/#/schedule"},
+        "summary": summary,
+        "message": summary,
+    }
 
 
 def _find_schedule_job(cfg: dict, job_id: str, name: str) -> dict | None:
@@ -1696,8 +1795,31 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             channel = "system"
         elif raw_channel == "telegram":
             channel = "telegram"
+        elif raw_channel in ("email", "mail", "gmail"):
+            channel = "email"
         else:
             channel = "both"
+        conflict = _schedule_conflict(arguments)
+        if conflict:
+            return {"error": conflict}
+        email_to = ""
+        if channel == "email":
+            email_to = str(
+                arguments.get("email_to")
+                or arguments.get("to")
+                or arguments.get("recipient")
+                or arguments.get("recipient_email")
+                or ""
+            ).strip()
+            if not store.parse_email(email_to):
+                return {"error": "channel='email' requires a valid 'email_to' address"}
+            if not await token_store.get_valid_credentials():
+                return {
+                    "error": (
+                        "Email delivery needs Gmail connected to the backend. "
+                        "Connect Google in the dashboard first, or use channel='system' / 'telegram'."
+                    )
+                }
         chat_id = str(arguments.get("chat_id") or "").strip()
         if channel in ("telegram", "both"):
             if not chat_id or chat_id in ("cron", "voice", "dashboard"):
@@ -1721,9 +1843,13 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             "oled_text": raw_oled,
             "channel": channel,
             "chat_id": chat_id,
+            "email_to": email_to,
+            "max_runs": _parse_max_runs(arguments),
             "enabled": bool(arguments["enabled"]) if "enabled" in arguments else True,
             "delete_after_run": bool(arguments.get("delete_after_run", False)),
         }
+        if job_data["max_runs"] is None:
+            return {"error": "max_runs must be a whole number between 1 and 1000 (0 = unlimited)"}
 
         sched_desc = ""
         if kind == "every":
@@ -1731,6 +1857,12 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             if int_val is None:
                 return {"error": "Recurring schedule requires a positive 'interval_s' (minimum 60 seconds)"}
             job_data["interval_s"] = max(60, min(int_val, 30 * 86400))
+            start_delay = arguments.get("in_seconds") or arguments.get("delay_s") or arguments.get("delay_seconds")
+            if start_delay not in (None, ""):
+                try:
+                    job_data["start_delay_s"] = max(1, int(float(start_delay)))
+                except (TypeError, ValueError):
+                    pass
             sched_desc = f"every {job_data['interval_s']}s"
         elif kind == "cron":
             from services.cron_expr import describe_cron_expr, validate_cron_expr
@@ -1758,17 +1890,37 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             job_data["at_local"] = at_local
             sched_desc = f"at {at_local} ({dev_tz})"
 
+        for existing in cfg.get("jobs", []):
+            same = (
+                existing.get("enabled", True)
+                and existing.get("kind") == job_data["kind"]
+                and existing.get("name") == job_data["name"]
+                and existing.get("message") == job_data["message"]
+                and existing.get("channel") == job_data["channel"]
+                and existing.get("email_to", "") == job_data.get("email_to", "")
+                and existing.get("interval_s") == job_data.get("interval_s")
+                and existing.get("cron_expr") == job_data.get("cron_expr")
+                and existing.get("at_epoch") == job_data.get("at_epoch")
+            )
+            if same:
+                receipt = store.get_job(existing["id"], did) or existing
+                res = _schedule_receipt(receipt, len(cfg.get("jobs", [])), dev_tz)
+                res["deduped"] = True
+                res["summary"] = f"Already scheduled, nothing new was created. {res['summary']}"
+                res["message"] = res["summary"]
+                return res
+
         cfg, err = store.add_job(job_data, did)
         if err:
             return {"error": err}
         await notify_device_sync(did)
         created = cfg["jobs"][-1] if cfg.get("jobs") else {}
+        stored = store.get_job(created.get("id", ""), did) or created
+        receipt = _schedule_receipt(stored, len(cfg.get("jobs", [])), dev_tz)
         mode_label = "Direct Reminder" if execution_mode == "direct" else "AI Agent Task"
-        return {
-            "status": "success",
-            "message": f"Created {mode_label} '{created.get('name', name)}' (id={created.get('id', '?')}, {sched_desc}).",
-            "job": created,
-        }
+        receipt["message"] = f"Created {mode_label}: {receipt['summary']}"
+        receipt["summary"] = receipt["message"]
+        return receipt
 
     if action in ("update", "edit", "modify"):
         lookup_name = "" if job_id else name
@@ -1806,7 +1958,9 @@ async def execute_manage_schedules(arguments: dict) -> dict:
             ch = str(arguments["channel"]).strip().lower()
             if ch in ("both", "all", "oled+voice+telegram", "oled_and_telegram", "system+telegram"):
                 ch = "both"
-            if ch in ("system", "telegram", "both"):
+            if ch in ("email", "mail", "gmail"):
+                ch = "email"
+            if ch in ("system", "telegram", "both", "email"):
                 patch["channel"] = ch
                 if ch in ("telegram", "both"):
                     cid = str(arguments.get("chat_id") or registry.primary_chat_for_device(did) or "").strip()
@@ -1815,10 +1969,36 @@ async def execute_manage_schedules(arguments: dict) -> dict:
                     patch["chat_id"] = cid
                 else:
                     patch["chat_id"] = "cron"
+                if ch == "email":
+                    email_to = str(
+                        arguments.get("email_to")
+                        or arguments.get("to")
+                        or arguments.get("recipient")
+                        or target.get("email_to")
+                        or ""
+                    ).strip()
+                    if not store.parse_email(email_to):
+                        return {"error": "channel='email' requires a valid 'email_to' address"}
+                    if not await token_store.get_valid_credentials():
+                        return {"error": "Email delivery needs Gmail connected to the backend."}
+                    patch["email_to"] = email_to
         elif arguments.get("chat_id") is not None:
             patch["chat_id"] = str(arguments["chat_id"]).strip() or "cron"
+        if arguments.get("email_to"):
+            email_to = str(arguments["email_to"]).strip()
+            if not store.parse_email(email_to):
+                return {"error": "email_to must be a valid address"}
+            patch["email_to"] = email_to
+        if any(k in arguments for k in ("max_runs", "repeat_times", "repeat_count", "times")):
+            runs = _parse_max_runs(arguments)
+            if runs is None:
+                return {"error": "max_runs must be a whole number between 1 and 1000 (0 = unlimited)"}
+            patch["max_runs"] = runs
 
         has_kind = bool(arguments.get("kind") or arguments.get("schedule_type"))
+        conflict = _schedule_conflict(arguments)
+        if conflict:
+            return {"error": conflict}
         if has_kind:
             patch["kind"] = _normalize_schedule_kind(arguments)
         eff_kind = patch.get("kind") or target.get("kind")
@@ -1851,12 +2031,11 @@ async def execute_manage_schedules(arguments: dict) -> dict:
         if err:
             return {"error": err}
         await notify_device_sync(did)
-        updated = next((j for j in cfg.get("jobs", []) if j["id"] == target["id"]), target)
-        return {
-            "status": "success",
-            "message": f"Updated job '{updated.get('name', '')}' (id={target['id']}).",
-            "job": updated,
-        }
+        updated = store.get_job(target["id"], did) or target
+        receipt = _schedule_receipt(updated, len(cfg.get("jobs", [])), dev_tz)
+        receipt["message"] = f"Updated job: {receipt['summary']}"
+        receipt["summary"] = receipt["message"]
+        return receipt
 
     if action in ("toggle", "enable", "disable"):
         target = _find_schedule_job(cfg, job_id, name)
@@ -1874,12 +2053,14 @@ async def execute_manage_schedules(arguments: dict) -> dict:
         if err:
             return {"error": err}
         await notify_device_sync(did)
-        updated = next((j for j in cfg.get("jobs", []) if j["id"] == target["id"]), target)
-        return {
-            "status": "success",
-            "message": f"Job '{updated.get('name', '')}' (id={target['id']}) is now {'enabled' if next_enabled else 'disabled'}.",
-            "job": updated,
-        }
+        updated = store.get_job(target["id"], did) or target
+        receipt = _schedule_receipt(updated, len(cfg.get("jobs", [])), dev_tz)
+        receipt["message"] = (
+            f"Job '{updated.get('name', '')}' (id={target['id']}) is now "
+            f"{'enabled' if next_enabled else 'disabled'}. {receipt['summary']}"
+        )
+        receipt["summary"] = receipt["message"]
+        return receipt
 
     if action in ("delete", "remove", "cancel"):
         target = _find_schedule_job(cfg, job_id, name)
@@ -2110,7 +2291,10 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "interval_s": {
                 "type": "integer",
-                "description": "Interval in seconds for 'every' jobs (minimum 60, e.g. 300 for 5 minutes)"
+                "description": (
+                    "Interval in seconds for 'every' jobs (minimum 60, e.g. 300 for 5 minutes). "
+                    "'Every 1 minute from now' means schedule_type='every' with interval_s=60 — never a one-shot."
+                )
             },
             "cron_expr": {
                 "type": "string",
@@ -2151,8 +2335,16 @@ CUSTOM_TOOLS["manage_schedules"] = {
             },
             "channel": {
                 "type": "string",
-                "enum": ["both", "system", "telegram"],
-                "description": "Delivery outputs: 'both' (default: OLED + Voice AND Telegram), 'system' (OLED + Voice only), or 'telegram' (Telegram only)"
+                "enum": ["both", "system", "telegram", "email"],
+                "description": "Delivery outputs: 'both' (default: OLED + Voice AND Telegram), 'system' (OLED + Voice only), 'telegram' (Telegram only), or 'email' (send to email_to via the backend)"
+            },
+            "email_to": {
+                "type": "string",
+                "description": "Recipient address when channel='email' (Gmail must be connected to the backend)"
+            },
+            "max_runs": {
+                "type": "integer",
+                "description": "Stop after this many fires (0 = unlimited, max 1000). Use for 'remember me 10 times' / 'until 10 emails have been sent'."
             },
             "chat_id": {
                 "type": "string",

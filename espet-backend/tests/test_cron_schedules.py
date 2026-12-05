@@ -55,26 +55,28 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             target_epoch,
         )
 
-    def test_apply_device_report_normalizes_unknown_channel(self):
-        cfg = store.apply_device_report(
-            "ESP-TEST2",
-            memory_md=None,
-            jobs=[
-                {
-                    "id": "ab12cd34",
-                    "name": "Water",
-                    "enabled": True,
-                    "kind": "every",
-                    "interval_s": 900,
-                    "message": "Drink water",
-                    "channel": "cloud",
-                    "chat_id": "dashboard",
-                }
-            ],
+    def test_device_report_never_writes_jobs(self):
+        did = "ESP-TEST2"
+        cfg, err = store.add_job(
+            {
+                "name": "Backend job",
+                "kind": "every",
+                "interval_s": 900,
+                "message": "Drink water",
+                "channel": "system",
+                "chat_id": "cron",
+            },
+            device_id=did,
         )
+        self.assertIsNone(err)
         self.assertEqual(len(cfg["jobs"]), 1)
-        self.assertEqual(cfg["jobs"][0]["channel"], "system")
-        self.assertEqual(cfg["jobs"][0]["chat_id"], "cron")
+
+        # A device report carries memory only; the jobs argument is gone.
+        store.apply_device_report(did, memory_md="## Memory\nnote")
+        cfg = store.get_config(did)
+        self.assertEqual(len(cfg["jobs"]), 1)
+        with self.assertRaises(TypeError):
+            store.apply_device_report(did, memory_md=None, jobs=[])
 
     async def test_manage_schedules_full_crud_and_aliases(self):
         did = "ESP-CRUD1"
@@ -279,9 +281,11 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             args = json.loads(applied)["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
             self.assertEqual(json.loads(args)["channel"], expected)
 
-    async def test_http_config_report_syncs_device_jobs_and_broadcasts(self):
-        with patch("api.config_router.broadcast_config_updated", AsyncMock()) as bcast:
-            res = await post_config_report(
+    async def test_http_config_report_rejects_device_jobs(self):
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException) as ctx:
+            await post_config_report(
                 body={
                     "jobs": [{
                         "id": "deadbeef",
@@ -298,9 +302,30 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
                 x_device_id=None,
                 _key="ok",
             )
-            self.assertTrue(res["ok"])
-            self.assertEqual(len(res["jobs"]), 1)
-            bcast.assert_awaited_once_with("ESP-HTTP01")
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        # Memory-only reports still work and never touch the job list.
+        cfg, err = store.add_job(
+            {
+                "name": "Kept",
+                "kind": "every",
+                "interval_s": 300,
+                "message": "Stay",
+                "channel": "system",
+                "chat_id": "cron",
+            },
+            device_id="ESP-HTTP01",
+        )
+        self.assertIsNone(err)
+        res = await post_config_report(
+            body={"memory_md": "## Memory\nhello"},
+            device_id="ESP-HTTP01",
+            x_device_id=None,
+            _key="ok",
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["jobs"]), 1)
+        self.assertEqual(res["jobs"][0]["name"], "Kept")
 
     def test_pop_due_jobs_fires_at_job_once_and_guards_stale_report(self):
         now0 = 1796300000
@@ -731,6 +756,188 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("555666", "⏰ Reminder: Take vitamins"), tg_calls)
         self.assertIn(("555666", "You have 3 unread emails."), tg_calls)
         fallback_mock.assert_awaited_once()
+
+    async def test_every_one_minute_from_now_stays_recurring(self):
+        with (
+            patch.object(custom_tools, "notify_device_sync", AsyncMock(return_value=True)),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="112233"),
+        ):
+            res = await custom_tools.execute_manage_schedules(
+                {
+                    "device_id": "ESP-EVERY1",
+                    "action": "create",
+                    "name": "Ping me",
+                    "message": "Stand up and stretch",
+                    "in_seconds": 60,
+                    "interval_s": 60,
+                    "channel": "system",
+                }
+            )
+        self.assertEqual(res["status"], "success", res)
+        job = res["job"]
+        self.assertEqual(job["kind"], "every")
+        self.assertTrue(res["verified"])
+        self.assertTrue(job["enabled"])
+
+        now0 = int(job["next_run"])
+        due, _ = store.pop_due_jobs("ESP-EVERY1", now0)
+        self.assertEqual(len(due), 1)
+        after = store.get_job(job["id"], "ESP-EVERY1")
+        self.assertTrue(after["enabled"], "a recurring job must survive its first fire")
+        self.assertEqual(after["run_count"], 1)
+        self.assertEqual(after["next_run"], now0 + 60)
+
+    async def test_max_runs_completes_job_with_completed_at(self):
+        cfg, err = store.add_job(
+            {
+                "name": "Three and done",
+                "kind": "every",
+                "interval_s": 60,
+                "message": "tap",
+                "channel": "system",
+                "chat_id": "cron",
+                "max_runs": 3,
+            },
+            device_id="ESP-CAP1",
+        )
+        self.assertIsNone(err)
+        job_id = cfg["jobs"][0]["id"]
+
+        now = int(cfg["jobs"][0]["next_run"])
+        for _ in range(3):
+            due, _ = store.pop_due_jobs("ESP-CAP1", now)
+            self.assertEqual(len(due), 1)
+            now = int(store.get_job(job_id, "ESP-CAP1").get("next_run") or now + 60)
+
+        final = store.get_job(job_id, "ESP-CAP1")
+        self.assertFalse(final["enabled"])
+        self.assertEqual(final["run_count"], 3)
+        self.assertTrue(final["completed_at"])
+        self.assertEqual(final["next_run"], 0)
+        due, _ = store.pop_due_jobs("ESP-CAP1", now + 3600)
+        self.assertEqual(due, [])
+
+    async def test_email_job_delivers_through_gmail_executor(self):
+        with (
+            patch.object(custom_tools, "notify_device_sync", AsyncMock(return_value=True)),
+            patch.object(custom_tools.token_store, "get_valid_credentials", AsyncMock(return_value=object())),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="445566"),
+        ):
+            res = await custom_tools.execute_manage_schedules(
+                {
+                    "device_id": "ESP-MAIL1",
+                    "action": "create",
+                    "name": "Daily digest",
+                    "message": "Send the digest now",
+                    "kind": "every",
+                    "interval_s": 60,
+                    "channel": "email",
+                    "email_to": "herman@example.com",
+                    "max_runs": 2,
+                }
+            )
+        self.assertEqual(res["status"], "success", res)
+        self.assertEqual(res["job"]["channel"], "email")
+        self.assertIn("herman@example.com", res["summary"])
+
+        executor = AsyncMock(return_value={"status": "success"})
+        with (
+            patch.dict(custom_tools.CUSTOM_TOOLS["gmail_send_email"], {"executor": executor}),
+            patch.object(cloud_router, "broadcast_config_updated", AsyncMock()),
+            patch.object(cloud_router, "_run_backend_agent_cron_fallback", AsyncMock(return_value="digest body")),
+        ):
+            fired = await cloud_router.run_cron_scheduler_tick(now_epoch=int(res["job"]["next_run"]))
+
+        self.assertEqual(fired, 1)
+        sent = executor.await_args.args[0]
+        self.assertEqual(sent["to"], "herman@example.com")
+        self.assertEqual(sent["body"], "Send the digest now")
+        after = store.get_job(res["job"]["id"], "ESP-MAIL1")
+        self.assertEqual(after["run_count"], 1)
+        self.assertEqual(after["last_result"], "emailed herman@example.com")
+
+    async def test_email_channel_requires_connected_gmail(self):
+        with (
+            patch.object(custom_tools, "notify_device_sync", AsyncMock(return_value=True)),
+            patch.object(custom_tools.token_store, "get_valid_credentials", AsyncMock(return_value=None)),
+        ):
+            res = await custom_tools.execute_manage_schedules(
+                {
+                    "device_id": "ESP-MAIL2",
+                    "action": "create",
+                    "name": "No inbox",
+                    "message": "hi",
+                    "kind": "every",
+                    "interval_s": 60,
+                    "channel": "email",
+                    "email_to": "herman@example.com",
+                }
+            )
+        self.assertIn("error", res)
+        self.assertIn("Gmail", res["error"])
+        self.assertEqual(store.get_config("ESP-MAIL2")["jobs"], [])
+
+    async def test_duplicate_create_returns_existing_job(self):
+        payload = {
+            "device_id": "ESP-DUP1",
+            "action": "create",
+            "name": "Hydrate",
+            "message": "Drink water",
+            "kind": "every",
+            "interval_s": 300,
+            "channel": "system",
+        }
+        with (
+            patch.object(custom_tools, "notify_device_sync", AsyncMock(return_value=True)),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="778899"),
+        ):
+            first = await custom_tools.execute_manage_schedules(dict(payload))
+            second = await custom_tools.execute_manage_schedules(dict(payload))
+
+        self.assertEqual(second["job"]["id"], first["job"]["id"])
+        self.assertTrue(second.get("deduped"))
+        self.assertEqual(second["jobs_total"], 1)
+        self.assertIn("Already scheduled", second["summary"])
+
+    def test_receipt_is_read_back_from_the_store(self):
+        cfg, err = store.add_job(
+            {
+                "name": "Receipt",
+                "kind": "every",
+                "interval_s": 120,
+                "message": "ping",
+                "channel": "system",
+                "chat_id": "cron",
+                "max_runs": 5,
+            },
+            device_id="ESP-RCPT1",
+        )
+        self.assertIsNone(err)
+        stored = store.get_job(cfg["jobs"][0]["id"], "ESP-RCPT1")
+        receipt = custom_tools._schedule_receipt(stored, 1, "Asia/Kuala_Lumpur")
+        self.assertTrue(receipt["verified"])
+        self.assertEqual(receipt["job"]["id"], stored["id"])
+        self.assertIn(stored["name"], receipt["summary"])
+        self.assertIn("0/5 runs", receipt["summary"])
+        self.assertIn("every 120s", receipt["summary"])
+
+    async def test_interval_plus_absolute_time_is_rejected(self):
+        with (
+            patch.object(custom_tools, "notify_device_sync", AsyncMock(return_value=True)),
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="121212"),
+        ):
+            res = await custom_tools.execute_manage_schedules(
+                {
+                    "device_id": "ESP-CONF1",
+                    "action": "create",
+                    "name": "Conflicted",
+                    "message": "x",
+                    "interval_s": 300,
+                    "at_local": "2026-12-06T09:00:00",
+                    "channel": "system",
+                }
+            )
+        self.assertIn("Ambiguous schedule", res.get("error", ""))
 
     async def test_broadcast_config_updated_includes_jobs_and_store_syncs_realtime(self):
         store.add_job(

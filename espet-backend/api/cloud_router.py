@@ -303,6 +303,9 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
         "chat_id": primary_chat,
         "server_epoch": cur_epoch,
         "tz": dev_tz,
+        # Lets the device see whether its applied config is behind and pull
+        # immediately instead of waiting for the next background interval.
+        "versions": dev_cfg.get("versions", {}),
     }))
     logger.info("Device %s connected (fw=%s) — %d device(s) online",
                 device_id, hello.get("fw", "?"), len(registry.connected_devices()))
@@ -410,28 +413,34 @@ async def ws_device(websocket: WebSocket, key: str = Query("")):
                 logger.info("Camera stream status from %s: %s", device_id, frame)
             elif ftype == "device_sync_report":
                 memory_md = frame.get("memory_md")
-                jobs = frame.get("jobs")
-                prev_ver = store.get_config(device_id).get("versions", {}).get("jobs", 0)
-                after_cfg = store.apply_device_report(device_id, memory_md, jobs)
-                if after_cfg.get("versions", {}).get("jobs", 0) != prev_ver:
-                    await broadcast_config_updated(device_id)
-                logger.info("Received device_sync_report from %s (memory_md %d bytes, %d jobs)",
-                            device_id, len(memory_md or ""), len(jobs or []))
+                reported_versions = frame.get("versions")
+                prev_mem_ver = int(
+                    store.get_config(device_id).get("versions", {}).get("memory", 0)
+                )
+                store.apply_device_report(
+                    device_id, memory_md, base_versions=reported_versions
+                )
+                reported_mem_ver = prev_mem_ver
+                if isinstance(reported_versions, dict):
+                    try:
+                        reported_mem_ver = int(reported_versions.get("memory", prev_mem_ver))
+                    except (TypeError, ValueError):
+                        reported_mem_ver = prev_mem_ver
+                if reported_mem_ver < prev_mem_ver:
+                    # The device reported memory from before a dashboard edit:
+                    # make it pull the backend copy now instead of at the next tick.
+                    await websocket.send_text(json.dumps(
+                        {"type": "sync_now", "device_id": device_id}))
+                logger.info("Received device_sync_report from %s (memory_md %d bytes)",
+                            device_id, len(memory_md or ""))
 
             elif ftype == "device_memory_update":
                 store.update_markdown("memory", frame.get("content", ""), device_id)
 
-            elif ftype == "device_jobs_update":
-                prev_ver = store.get_config(device_id).get("versions", {}).get("jobs", 0)
-                after_cfg = store.apply_device_report(device_id, memory_md=None, jobs=frame.get("jobs", []))
-                if after_cfg.get("versions", {}).get("jobs", 0) != prev_ver:
-                    await broadcast_config_updated(device_id)
-
-            elif ftype == "device_job_deleted":
-                jid = str(frame.get("job_id") or "").strip()
-                if jid:
-                    store.delete_job(jid, device_id)
-                    await broadcast_config_updated(device_id)
+            elif ftype in ("device_jobs_update", "device_job_deleted"):
+                # Schedules are backend-owned now: the firmware reports memory
+                # only, and a stale frame must never write the job list.
+                logger.warning("Ignoring legacy schedule frame %s from %s", ftype, device_id)
 
 
             else:
@@ -1045,9 +1054,17 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                             "\n\n## New Schedule Delivery\n"
                             "For new schedules, default to OLED, speaker, and Telegram (channel='both'). "
                             "If the user explicitly selects a single destination, use channel='system' "
-                            "for ESPET speaker and OLED or channel='telegram' for Telegram only. "
+                            "for ESPET speaker and OLED, channel='telegram' for Telegram only, or "
+                            "channel='email' with email_to for email. "
+                            "'Every N minutes from now' is kind='every' with interval_s, never a one-shot; "
+                            "'until N have been sent' is max_runs=N. "
                             "The channel the user is speaking or chatting through does not select delivery. "
-                            "Confirm the delivery channel returned by manage_schedules."
+                            "\n\n## Schedules Are Backend-Owned\n"
+                            "The backend stores every schedule; the device keeps none and there is no local cron. "
+                            "After any manage_schedules call, quote the returned summary verbatim: job name, id, "
+                            "timing, next run time, channel and run budget (run_count/max_runs). "
+                            "If a call returns no summary or verified is not true, say the job could not be confirmed. "
+                            "Never invent a schedule that the tool result does not show."
                         )
                     if isinstance(messages[0], dict) and messages[0].get("role") == "system":
                         messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{guidance}"
@@ -1141,9 +1158,11 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 msgs = retry_body.get("messages") or []
                 nudge = (
                     "SYSTEM ENFORCEMENT: The user requested a schedule/cron/reminder action. "
-                    "You MUST call `manage_schedules` now (use `in_seconds` for relative delays like 'in 1 minute', "
-                    "`interval_s` >= 60 for recurring intervals, `cron_expr`/`daily_at` for daily/weekly routines, or `at_local` in device local time). "
-                    "Never reply claiming a reminder/job was scheduled without invoking the tool first."
+                    "You MUST call `manage_schedules` now. For a recurrence use `kind='every'` with "
+                    "`interval_s` >= 60 ('every 1 minute from now' = interval_s 60), optionally "
+                    "`max_runs` for a run cap; use `cron_expr`/`daily_at` for daily/weekly routines, "
+                    "`at_local` for a single absolute time, and `in_seconds` only for a one-shot delay. "
+                    "Schedules live in the backend; quote the returned summary and never claim a job exists without one."
                 )
                 if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
                     msgs[0]["content"] = f"{msgs[0].get('content', '')}\n\n{nudge}".strip()
@@ -1741,6 +1760,40 @@ async def _run_backend_agent_cron_fallback(device_id: str, job: dict, chat_id: s
     return f"⏰ {job.get('message', '')}"
 
 
+async def _deliver_schedule_email(device_id: str, job: dict) -> tuple[bool, str]:
+    """Send a scheduled job as email; one retry, 10 s per attempt."""
+    to = str(job.get("email_to") or "").strip()
+    if not to:
+        return False, "no email_to configured"
+    message = str(job.get("message") or "")
+    if job.get("execution_mode") != "direct":
+        try:
+            message = await _run_backend_agent_cron_fallback(device_id, job, "")
+        except Exception as e:  # noqa: BLE001 - delivery must not kill the tick
+            return False, f"agent failed: {e}"
+    subject = f"ESPET: {str(job.get('name') or 'Scheduled reminder')[:60]}"
+    from api.custom_tools import CUSTOM_TOOLS
+
+    executor = CUSTOM_TOOLS["gmail_send_email"]["executor"]
+    last_error = ""
+    for attempt in range(2):
+        try:
+            res = await asyncio.wait_for(
+                executor({"to": to, "subject": subject, "body": message, "device_id": device_id}),
+                timeout=10,
+            )
+        except asyncio.TimeoutError:
+            res = {"error": "timeout after 10s"}
+        except Exception as e:  # noqa: BLE001
+            res = {"error": str(e)}
+        if isinstance(res, dict) and not res.get("error"):
+            return True, f"emailed {to}"
+        last_error = str(res.get("error") if isinstance(res, dict) else res)
+        if attempt == 0:
+            await asyncio.sleep(1)
+    return False, last_error or "email delivery failed"
+
+
 async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
     """Trigger due jobs for all configured devices (backend-authoritative)."""
     now = int(now_epoch if now_epoch is not None else time.time())
@@ -1765,6 +1818,15 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
             mode = job.get("execution_mode", "agent")
             channel = str(job.get("channel") or "system")
             chat_id = str(job.get("chat_id") or "cron")
+            if channel == "email":
+                ok, detail = await _deliver_schedule_email(device_id, job)
+                store.record_job_result(job.get("id", ""), device_id, ok=ok, detail=detail)
+                if ok:
+                    fired_total += 1
+                    logger.info("Scheduled email sent for %s: '%s' -> %s", device_id, job.get("name", ""), detail)
+                else:
+                    logger.warning("Scheduled email failed for %s: '%s' -> %s", device_id, job.get("name", ""), detail)
+                continue
             if channel in ("telegram", "both") and (not chat_id or chat_id in ("cron", "voice", "dashboard")):
                 chat_id = registry.primary_chat_for_device(device_id) or ""
                 if not chat_id:
@@ -1778,8 +1840,10 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                     try:
                         await gw.send_text(chat_id, f"⏰ Reminder: {msg_text}")
                         sent_any = True
+                        store.record_job_result(job.get("id", ""), device_id, ok=True, detail=f"telegram {chat_id}")
                     except Exception as e:
                         logger.warning("Direct Telegram cron failed for %s: %s", device_id, e)
+                        store.record_job_result(job.get("id", ""), device_id, ok=False, detail=str(e))
                 if channel in ("system", "both") and ws is not None:
                     if ws_sent_for_device > 0:
                         await asyncio.sleep(0.25)
@@ -1827,8 +1891,10 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                     try:
                         await gw.send_text(chat_id, reply_text)
                         fired_total += 1
+                        store.record_job_result(job.get("id", ""), device_id, ok=True, detail=f"telegram {chat_id}")
                     except Exception as e:
                         logger.warning("Offline agent Telegram cron failed for %s: %s", device_id, e)
+                        store.record_job_result(job.get("id", ""), device_id, ok=False, detail=str(e))
 
         if changed:
             await broadcast_config_updated(device_id)

@@ -22,6 +22,7 @@ Job merge contract with the device:
 """
 
 import json
+import logging
 import re
 import secrets
 import time
@@ -34,6 +35,7 @@ from services.cron_expr import next_cron_epoch, validate_cron_expr
 from services.working_memory import split_markdown, update_tasks
 
 logger_name = "espet-backend.config_store"
+logger = logging.getLogger(logger_name)
 
 _DATA_DIR = Path(__file__).resolve().parent / "data"
 _CONFIG_FILE = _DATA_DIR / "config.json"
@@ -48,10 +50,14 @@ JOB_MAX_MESSAGE = 1000
 JOB_MAX_OLED = 16
 JOB_MAX_CRON_EXPR = 64
 JOB_MAX_COUNT = 500
+JOB_MAX_RUNS = 1000
+JOB_MIN_INTERVAL_S = 60
+JOB_MAX_EMAIL = 254
 
-_VALID_CHANNELS = {"system", "telegram", "both"}
+_VALID_CHANNELS = {"system", "telegram", "both", "email"}
 _VALID_KINDS = {"every", "at", "cron"}
 _VALID_MODES = {"direct", "agent"}
+_EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
 
 # Skill limits mirror the device's SPIFFS constraints:
 #   - 16 skills (same budget as cron jobs)
@@ -263,11 +269,63 @@ def _default_config() -> dict:
 def _normalize_job(job: dict) -> dict:
     if job.get("execution_mode") not in _VALID_MODES:
         job["execution_mode"] = "agent"
+    if job.get("channel") not in _VALID_CHANNELS:
+        job["channel"] = "system"
     if job.get("kind") == "cron" and isinstance(job.get("cron_expr"), str):
         job["cron_expr"] = job["cron_expr"].strip()[:JOB_MAX_CRON_EXPR]
     if "oled_text" in job and isinstance(job.get("oled_text"), str):
         job["oled_text"] = job["oled_text"].strip()[:JOB_MAX_OLED]
+    # Run accounting (added with backend-only scheduling).
+    job.setdefault("source", "web")
+    job.setdefault("run_count", 0)
+    job.setdefault("max_runs", 0)
+    job.setdefault("completed_at", None)
+    job.setdefault("last_error", None)
+    job.setdefault("last_result", None)
     return job
+
+
+def _normalize_jobs(jobs: list) -> list[dict]:
+    """Normalize stored jobs and retire anything the firmware used to report.
+
+    The ESP32 no longer owns a scheduler, so a job tagged `source="device"` is
+    a leftover from the old device mirror and is dropped on read.
+    """
+    clean: list[dict] = []
+    for job in jobs or []:
+        if not isinstance(job, dict):
+            continue
+        if str(job.get("source") or "").strip().lower() == "device":
+            continue
+        clean.append(_normalize_job(job))
+    return clean
+
+
+def _run_budget_reached(job: dict) -> bool:
+    max_runs = int(job.get("max_runs") or 0)
+    return max_runs > 0 and int(job.get("run_count") or 0) >= max_runs
+
+
+def _complete_job(job: dict, now: int) -> None:
+    job["enabled"] = False
+    job["next_run"] = 0
+    job["completed_at"] = datetime.fromtimestamp(now, timezone.utc).isoformat()
+
+
+def _record_run(job: dict, now: int) -> bool:
+    """Count one fire; return True when the job has used up its run budget."""
+    job["last_run"] = now
+    job["run_count"] = int(job.get("run_count") or 0) + 1
+    job["last_error"] = None
+    return _run_budget_reached(job)
+
+
+def _parse_email(value) -> str:
+    """Return a trimmed, validated address or an empty string."""
+    email = str(value or "").strip()
+    if len(email) > JOB_MAX_EMAIL or not _EMAIL_RE.match(email):
+        return ""
+    return email
 
 
 def list_device_ids() -> list[str]:
@@ -301,7 +359,7 @@ def _load_unlocked(device_id: str | None = None) -> dict:
                 cfg.setdefault(key, value)
             cfg["versions"] = {**base["versions"], **cfg.get("versions", {})}
             cfg["device"] = {**base["device"], **cfg.get("device", {})}
-            cfg["jobs"] = [_normalize_job(j) for j in cfg.get("jobs", []) if isinstance(j, dict)]
+            cfg["jobs"] = _normalize_jobs(cfg.get("jobs", []))
             return cfg
         except (json.JSONDecodeError, OSError) as e:
             # Corrupt file: back it up and start fresh rather than crash
@@ -526,6 +584,9 @@ def _job_out_of_range(value: int, low: int, high: int) -> bool:
     return value < low or value > high
 
 
+parse_email = _parse_email
+
+
 def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | None]:
     """
     Create a web-managed cron job. payload fields (device schema):
@@ -552,6 +613,13 @@ def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | No
         "oled_text": str(payload.get("oled_text") or "").strip()[:JOB_MAX_OLED],
         "channel": payload.get("channel", "system"),
         "chat_id": payload.get("chat_id", "cron"),
+        "email_to": _parse_email(payload.get("email_to")),
+        "max_runs": int(payload.get("max_runs") or 0),
+        "run_count": 0,
+        "completed_at": None,
+        "last_error": None,
+        "last_result": None,
+        "source": "web",
         "delete_after_run": bool(payload.get("delete_after_run", False)),
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -563,7 +631,9 @@ def add_job(payload: dict, device_id: str | None = None) -> tuple[dict, str | No
         job["last_run"] = 0
         if job["kind"] == "every":
             job["interval_s"] = int(payload["interval_s"])
-            job["next_run"] = now_epoch + job["interval_s"]
+            start_delay = payload.get("start_delay_s")
+            delay = int(start_delay) if start_delay not in (None, "") else job["interval_s"]
+            job["next_run"] = now_epoch + max(1, min(delay, job["interval_s"]))
         elif job["kind"] == "cron":
             job["cron_expr"] = str(payload["cron_expr"]).strip()[:JOB_MAX_CRON_EXPR]
             job["next_run"] = next_cron_epoch(job["cron_expr"], dev_tz, now_epoch)
@@ -604,6 +674,10 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
             job["oled_text"] = str(payload["oled_text"]).strip()[:JOB_MAX_OLED]
         if "channel" in payload and payload["channel"]:
             job["channel"] = payload["channel"]
+        if "email_to" in payload:
+            job["email_to"] = _parse_email(payload["email_to"])
+        if "max_runs" in payload and payload["max_runs"] not in (None, ""):
+            job["max_runs"] = int(payload["max_runs"])
         if "chat_id" in payload:
             job["chat_id"] = payload["chat_id"] or "cron"
         if "enabled" in payload:
@@ -662,13 +736,18 @@ def update_job(job_id: str, payload: dict, device_id: str | None = None) -> tupl
             dev_tz = cfg["device"]["timezone"]
             now_epoch = int(time.time())
             if job["kind"] == "every":
-                job["next_run"] = now_epoch + int(job.get("interval_s") or 60)
+                job["next_run"] = now_epoch + int(job.get("interval_s") or JOB_MIN_INTERVAL_S)
             elif job["kind"] == "cron":
                 job["next_run"] = next_cron_epoch(job["cron_expr"], dev_tz, now_epoch)
             else:
                 job["next_run"] = int(job.get("at_epoch") or 0)
             if timing_changed or not was_enabled:
                 job["last_run"] = 0
+            if timing_changed:
+                # A new schedule starts a fresh run budget.
+                job["run_count"] = 0
+            job["completed_at"] = None
+            job["last_error"] = None
 
         _bump(cfg, "jobs")
         _save_unlocked(cfg, device_id)
@@ -713,9 +792,12 @@ def pop_due_jobs(
             kind = job.get("kind", "every")
             mode = job.get("execution_mode", "agent")
             channel = job.get("channel", "system")
-            can_run_offline = (channel in ("telegram", "both")) and (
-                mode == "direct"
-                or (hardware_bound_fn is None or not hardware_bound_fn(job.get("message", "")))
+            can_run_offline = channel == "email" or (
+                channel in ("telegram", "both")
+                and (
+                    mode == "direct"
+                    or (hardware_bound_fn is None or not hardware_bound_fn(job.get("message", "")))
+                )
             )
 
             if kind == "at":
@@ -729,6 +811,7 @@ def pop_due_jobs(
                         continue
                     job["enabled"] = False
                     job["next_run"] = 0
+                    job["last_error"] = "missed: overdue by more than 15 minutes"
                     remaining.append(job)
                     continue
                 if not online and not can_run_offline:
@@ -736,12 +819,11 @@ def pop_due_jobs(
                     continue
 
                 due.append(dict(job))
-                job["last_run"] = now
+                _record_run(job, now)
                 changed = True
                 if job.get("delete_after_run", False):
                     continue
-                job["enabled"] = False
-                job["next_run"] = 0
+                _complete_job(job, now)
                 remaining.append(job)
             elif kind == "cron":
                 cron_expr = str(job.get("cron_expr") or "").strip()
@@ -764,12 +846,15 @@ def pop_due_jobs(
                     continue
 
                 due.append(dict(job))
-                job["last_run"] = now
-                job["next_run"] = next_cron_epoch(cron_expr, dev_tz, now)
+                finished = _record_run(job, now)
+                if finished:
+                    _complete_job(job, now)
+                else:
+                    job["next_run"] = next_cron_epoch(cron_expr, dev_tz, now)
                 changed = True
                 remaining.append(job)
             else:
-                interval_s = max(60, int(job.get("interval_s") or 60))
+                interval_s = max(JOB_MIN_INTERVAL_S, int(job.get("interval_s") or JOB_MIN_INTERVAL_S))
                 next_run = int(job.get("next_run") or 0)
                 if next_run <= 0:
                     base_ts = int(job.get("last_run") or 0)
@@ -794,8 +879,11 @@ def pop_due_jobs(
                     continue
 
                 due.append(dict(job))
-                job["last_run"] = now
-                job["next_run"] = now + interval_s
+                finished = _record_run(job, now)
+                if finished:
+                    _complete_job(job, now)
+                else:
+                    job["next_run"] = now + interval_s
                 changed = True
                 remaining.append(job)
 
@@ -807,20 +895,85 @@ def pop_due_jobs(
     return due, changed
 
 
+def get_job(job_id: str, device_id: str | None = None) -> dict | None:
+    """Re-read the store from disk and return one job (write-through check)."""
+    with _lock:
+        cfg = _load_unlocked(device_id)
+    for job in cfg.get("jobs", []):
+        if job.get("id") == job_id:
+            return dict(job)
+    return None
+
+
+def record_job_result(
+    job_id: str,
+    device_id: str | None = None,
+    *,
+    ok: bool,
+    detail: str = "",
+) -> None:
+    """Persist the delivery outcome of a fire; a failure refunds one run."""
+    with _lock:
+        cfg = _load_unlocked(device_id)
+        for job in cfg.get("jobs", []):
+            if job.get("id") != job_id:
+                continue
+            note = str(detail or "").strip()[:200]
+            job["last_result"] = note
+            job["last_error"] = None if ok else (note or "delivery failed")
+            if not ok:
+                job["run_count"] = max(0, int(job.get("run_count") or 0) - 1)
+            _bump(cfg, "jobs")
+            _save_unlocked(cfg, device_id)
+            return
+
+
+def _version_of(versions: dict | None, section: str) -> int:
+    """Reads a section version from a device-reported dict, tolerating strings."""
+    if not isinstance(versions, dict):
+        return -1
+    try:
+        return int(versions.get(section, -1))
+    except (TypeError, ValueError):
+        return -1
+
+
 def apply_device_report(
-    device_id: str, memory_md: str | None, jobs: list | None
+    device_id: str,
+    memory_md: str | None,
+    base_versions: dict | None = None,
 ) -> dict:
     """
     Applies on-device state report from physical ESPET device.
-    Updates memory_md if provided and non-empty.
-    Merges incoming device jobs without dropping web jobs.
+
+    Only memory is accepted: schedules live exclusively in this store and the
+    device no longer mirrors its own cron list, so a report cannot create,
+    edit or disable jobs.
     Increments section versions if content changed and saves.
+
+    base_versions carries the versions the device had applied when it built
+    this report. When it is older than the stored memory version, the device
+    snapshot predates a dashboard edit (typical after the device was offline),
+    so the incoming memory is ignored and the backend copy wins.
     """
     with _lock:
         cfg = _load_unlocked(device_id)
         changed = False
 
-        if memory_md and memory_md.strip():
+        device_memory_version = _version_of(base_versions, "memory")
+        backend_memory_version = int(cfg.get("versions", {}).get("memory", 0))
+        memory_is_stale = (
+            device_memory_version >= 0 and device_memory_version < backend_memory_version
+        )
+        if memory_is_stale and memory_md and memory_md.strip():
+            logger.warning(
+                "stale device memory ignored for %s (device v%d < backend v%d)",
+                device_id or "default",
+                device_memory_version,
+                backend_memory_version,
+            )
+
+        if memory_md and memory_md.strip() and not memory_is_stale:
             section, current_manual = split_markdown(cfg.get("memory_md", ""))
             reported_section, manual = split_markdown(memory_md)
             # The device can report manual edits, but its task snapshot may be stale.
@@ -830,88 +983,6 @@ def apply_device_report(
             if cfg.get("memory_md") != merged_memory:
                 cfg["memory_md"] = merged_memory
                 _bump(cfg, "memory")
-                changed = True
-
-        if jobs is not None and isinstance(jobs, list):
-            existing_jobs = cfg.get("jobs", [])
-            existing_by_id = {j["id"]: j for j in existing_jobs}
-            jobs_changed = False
-            now_epoch = time.time()
-            for dev_job in jobs:
-                if not isinstance(dev_job, dict) or "id" not in dev_job:
-                    continue
-                jid = dev_job["id"]
-                if jid in existing_by_id:
-                    cur = existing_by_id[jid]
-                    # Do not let a stale device report re-enable a one-shot job
-                    # that the backend scheduler has already executed.
-                    if (
-                        cur.get("kind") == "at"
-                        and not cur.get("enabled", True)
-                        and int(cur.get("last_run") or 0) > 0
-                        and int(dev_job.get("last_run") or 0) < int(cur.get("last_run") or 0)
-                    ):
-                        continue
-                    for k in (
-                        "name",
-                        "enabled",
-                        "kind",
-                        "message",
-                        "channel",
-                        "chat_id",
-                        "interval_s",
-                        "at_epoch",
-                        "delete_after_run",
-                    ):
-                        if k in dev_job:
-                            val = dev_job[k]
-                            if k == "channel" and val not in _VALID_CHANNELS:
-                                val = "system"
-                            if val != cur.get(k):
-                                cur[k] = val
-                                jobs_changed = True
-                else:
-                    raw_chan = dev_job.get("channel", "system")
-                    safe_chan = raw_chan if raw_chan in _VALID_CHANNELS else "system"
-                    new_j = {
-                        "id": jid,
-                        "name": str(dev_job.get("name") or "job")[:JOB_MAX_NAME],
-                        "enabled": bool(dev_job.get("enabled", True)),
-                        "kind": dev_job.get("kind", "every"),
-                        "message": str(dev_job.get("message") or "")[:JOB_MAX_MESSAGE],
-                        "channel": safe_chan,
-                        "chat_id": "cron" if safe_chan == "system" else (dev_job.get("chat_id") or "cron"),
-                        "delete_after_run": bool(dev_job.get("delete_after_run", False)),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    if new_j["kind"] == "every":
-                        new_j["interval_s"] = int(dev_job.get("interval_s") or 3600)
-                    else:
-                        new_j["at_epoch"] = int(dev_job.get("at_epoch") or 0)
-                    existing_jobs.append(new_j)
-                    existing_by_id[jid] = new_j
-                    jobs_changed = True
-
-            incoming_ids = {
-                dev_job["id"]
-                for dev_job in jobs
-                if isinstance(dev_job, dict) and "id" in dev_job
-            }
-            for j in existing_jobs:
-                if j.get("kind") == "at" and j.get("enabled", True):
-                    is_deleted_on_device = (
-                        j["id"] not in incoming_ids
-                        and j.get("delete_after_run", False)
-                        and j.get("at_epoch", 0) <= now_epoch
-                    )
-                    is_overdue = j.get("at_epoch", 0) > 0 and j.get("at_epoch", 0) < (now_epoch - 900)
-                    if is_deleted_on_device or is_overdue:
-                        j["enabled"] = False
-                        jobs_changed = True
-
-            if jobs_changed:
-                cfg["jobs"] = existing_jobs
-                _bump(cfg, "jobs")
                 changed = True
 
         if changed:
@@ -1074,13 +1145,26 @@ def _validate_job_payload(payload: dict, require_all: bool = True) -> str | None
         return f"channel must be one of {sorted(_VALID_CHANNELS)}"
     if channel in ("telegram", "both") and not (payload.get("chat_id") or "").strip():
         return "Telegram chat_id is required for telegram/both jobs"
+    if channel == "email" and not _parse_email(payload.get("email_to")):
+        return "email_to must be a valid address for email jobs"
+
+    max_runs = payload.get("max_runs")
+    if max_runs not in (None, ""):
+        try:
+            runs = int(max_runs)
+        except (TypeError, ValueError):
+            return "max_runs must be a whole number"
+        if runs < 0:
+            return "max_runs must be 0 (unlimited) or a positive number"
+        if runs > JOB_MAX_RUNS:
+            return f"max_runs must be at most {JOB_MAX_RUNS}"
 
     if kind == "every":
         interval = payload.get("interval_s")
         if interval is None:
             return "interval_s is required for recurring jobs"
-        if _job_out_of_range(int(interval), 60, 30 * 86400):
-            return "interval_s must be between 60s and 30 days"
+        if _job_out_of_range(int(interval), JOB_MIN_INTERVAL_S, 30 * 86400):
+            return f"interval_s must be between {JOB_MIN_INTERVAL_S}s and 30 days"
     elif kind == "cron":
         cron_expr = str(payload.get("cron_expr") or "").strip()
         if not cron_expr:
