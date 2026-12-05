@@ -1,7 +1,6 @@
 # Build output
 build/
 build-ci/
-build-check/
 dist/
 tmp/
 releases/
