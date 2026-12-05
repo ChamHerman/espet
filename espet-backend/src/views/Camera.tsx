@@ -323,7 +323,10 @@ export function CameraView() {
         });
     };
     tick();
-    const timer = window.setInterval(tick, live ? 350 : 2500);
+    // Detections only refresh at camera_face_interval_s (0.4s), so a 350ms poll
+    // bought nothing but traffic. 1s still feels live and cuts status requests
+    // ~65%, which matters on the 2-OCPU Oracle box.
+    const timer = window.setInterval(tick, live ? 1000 : 2500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

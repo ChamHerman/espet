@@ -16,6 +16,11 @@ class OwnerFaceService:
         self._app = None
         self._model_error: str | None = None
         self._lock = Lock()
+        # Separate from self._lock: enroll() holds that one while calling into
+        # _faces() -> _ensure_model(), so reusing it here would deadlock.
+        self._model_lock = Lock()
+        self._dep_error: str | None = None
+        self._dep_error_checked = False
         self.data_dir = Path("data/owner_faces")
 
     def _safe_device_id(self, device_id: str) -> str:
@@ -37,33 +42,63 @@ class OwnerFaceService:
             pass
         return ["CPUExecutionProvider"]
 
+    def _session_options(self):
+        """Cap ORT to a couple of threads.
+
+        onnxruntime defaults intra_op_num_threads to 0, which means "use every
+        core". On the 2-OCPU Oracle box one inference would then claim both
+        cores and starve the event loop, so the cap is explicit.
+        """
+        try:
+            import onnxruntime as ort
+
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 2
+            opts.inter_op_num_threads = 1
+            return opts
+        except Exception:
+            return None
+
     def _ensure_model(self) -> None:
         if self._app is not None:
             return
         if self._model_error:
             raise RuntimeError(self._model_error)
-        try:
-            from insightface.app import FaceAnalysis
-        except Exception as exc:
-            self._model_error = (
-                "Owner face model not installed. Run: pip install insightface onnxruntime opencv-python-headless"
-            )
-            raise RuntimeError(self._model_error) from exc
-        try:
-            providers = self._select_providers()
+        # Double-checked locking: detect_owner() runs in worker threads, and the
+        # camera page opening while the owner-watch loop ticks used to build two
+        # or three full buffalo_l models at once (seconds of stall, GBs of RAM).
+        with self._model_lock:
+            if self._app is not None:
+                return
+            if self._model_error:
+                raise RuntimeError(self._model_error)
             try:
-                app = FaceAnalysis(
-                    name="buffalo_l",
-                    providers=providers,
-                    allowed_modules=["detection", "recognition"],
+                from insightface.app import FaceAnalysis
+            except Exception as exc:
+                self._model_error = (
+                    "Owner face model not installed. Run: pip install insightface onnxruntime opencv-python-headless"
                 )
-            except TypeError:
-                app = FaceAnalysis(name="buffalo_l", providers=providers)
-            app.prepare(ctx_id=-1, det_size=(320, 320))
-            self._app = app
-        except Exception as exc:
-            self._model_error = f"Owner face model failed to initialize: {type(exc).__name__}: {exc}"
-            raise RuntimeError(self._model_error) from exc
+                raise RuntimeError(self._model_error) from exc
+            try:
+                providers = self._select_providers()
+                session_options = self._session_options()
+                kwargs = {
+                    "name": "buffalo_l",
+                    "providers": providers,
+                    "allowed_modules": ["detection", "recognition"],
+                }
+                if session_options is not None:
+                    kwargs["session_options"] = session_options
+                try:
+                    app = FaceAnalysis(**kwargs)
+                except TypeError:
+                    # Older insightface builds reject session_options / allowed_modules.
+                    app = FaceAnalysis(name="buffalo_l", providers=providers)
+                app.prepare(ctx_id=-1, det_size=(320, 320))
+                self._app = app
+            except Exception as exc:
+                self._model_error = f"Owner face model failed to initialize: {type(exc).__name__}: {exc}"
+                raise RuntimeError(self._model_error) from exc
 
     def _decode(self, image_bytes: bytes):
         try:
@@ -106,12 +141,18 @@ class OwnerFaceService:
             return None
 
     def _dependency_error(self) -> str | None:
-        missing = [name for name in ("insightface", "onnxruntime", "cv2") if importlib.util.find_spec(name) is None]
-        if missing:
-            return (
+        # status() is polled by the dashboard several times a second, and this
+        # used to run three importlib.find_spec lookups per call. Installed
+        # packages cannot change while the process runs, so probe once.
+        if not self._dep_error_checked:
+            missing = [name for name in ("insightface", "onnxruntime", "cv2") if importlib.util.find_spec(name) is None]
+            self._dep_error = (
                 "Owner face model not installed. Run: pip install insightface onnxruntime opencv-python-headless"
+                if missing
+                else None
             )
-        return self._model_error
+            self._dep_error_checked = True
+        return self._dep_error or self._model_error
 
     def status(self, device_id: str) -> dict:
         enrolled = self._load(device_id)

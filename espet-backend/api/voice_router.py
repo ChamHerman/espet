@@ -44,6 +44,9 @@ logger = logging.getLogger("espet-backend.voice")
 
 # Lazily-created singletons (Whisper model load takes seconds — do it once)
 _stt_model = None
+# Guards the load: a voice request racing the startup warm-up used to build
+# two Whisper models at once, doubling both the stall and the RAM.
+_stt_lock = threading.Lock()
 
 # Sample rate the ESP32 I2S pipeline runs at — keep this contract fixed
 ESP_SAMPLE_RATE = 16000
@@ -403,6 +406,15 @@ def _get_stt_model():
     global _stt_model
     if _stt_model is not None:
         return _stt_model
+    with _stt_lock:
+        if _stt_model is not None:
+            return _stt_model
+        return _load_stt_model()
+
+
+def _load_stt_model():
+    """Build the Whisper model. Caller must hold _stt_lock."""
+    global _stt_model
 
     from faster_whisper import WhisperModel
     import ctranslate2
@@ -412,7 +424,9 @@ def _get_stt_model():
     model_name = settings.voice_stt_model
     pref_device = (settings.voice_stt_device or "auto").lower()
     pref_compute = (settings.voice_stt_compute_type or "auto").lower()
-    cpu_threads = min(4, os.cpu_count() or 4)
+    # Leave a core for the event loop: on the 2-OCPU Oracle box the old
+    # min(4, cpu_count) asked for 4 threads on a 2-core machine.
+    cpu_threads = max(1, min(2, (os.cpu_count() or 2) - 1))
 
     cuda_available = False
     try:

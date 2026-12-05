@@ -121,10 +121,15 @@ async def _send_owner_welcome(device_id: str, fallback_text: str) -> bool:
     )
 
 
+def _write_last_photo(jpeg: bytes) -> None:
+    """Blocking write, kept off the event loop (called via asyncio.to_thread)."""
+    LAST_PHOTO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    LAST_PHOTO_PATH.write_bytes(jpeg)
+
+
 async def _publish_snap_to_telegram(device_id: str, jpeg: bytes, caption: str) -> bool:
     try:
-        LAST_PHOTO_PATH.parent.mkdir(parents=True, exist_ok=True)
-        LAST_PHOTO_PATH.write_bytes(jpeg)
+        await asyncio.to_thread(_write_last_photo, jpeg)
         record_new_photo()
     except Exception as exc:
         logger.warning("Failed saving snap: %r", exc)
@@ -455,10 +460,10 @@ async def snapshot(device_id: str = Query("espet_s3_01"), mode: str = Query("pro
 @router.get("/last-photo")
 async def get_last_photo(t: str = Query("")):
     """Return the most recently captured photo (JPEG)."""
-    if not LAST_PHOTO_PATH.exists():
+    if not await asyncio.to_thread(LAST_PHOTO_PATH.exists):
         raise HTTPException(status_code=404, detail="No photo captured yet")
     return Response(
-        content=LAST_PHOTO_PATH.read_bytes(),
+        content=await asyncio.to_thread(LAST_PHOTO_PATH.read_bytes),
         media_type="image/jpeg",
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",

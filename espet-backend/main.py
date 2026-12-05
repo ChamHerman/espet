@@ -6,6 +6,7 @@ Connects to Google's official remote MCP servers (Gmail, Calendar, Drive)
 and exposes a single generic endpoint for tool execution.
 """
 
+import asyncio
 import logging
 import socket
 from contextlib import asynccontextmanager
@@ -109,10 +110,27 @@ async def lifespan(app: FastAPI):
     from api.camera_router import start_owner_watch_loop, stop_owner_watch_loop
     start_owner_watch_loop()
 
+    # Warm the two heavy models in the background so the first camera page open
+    # or the first voice request does not pay a multi-second cold load on a
+    # 2-OCPU box. Never awaited: startup must not block on model loading.
+    async def _warm_models() -> None:
+        from services.owner_face_service import owner_face_service as _ofs
+        from api.voice_router import _get_stt_model as _stt
+
+        for label, loader in (("owner face (buffalo_l)", _ofs._ensure_model), ("faster-whisper", _stt)):
+            try:
+                await asyncio.to_thread(loader)
+                logger.info("Warm-up complete: %s", label)
+            except Exception as exc:
+                logger.warning("Warm-up skipped for %s: %r", label, exc)
+
+    _warm_task = asyncio.create_task(_warm_models())
+
     yield  # App is running
 
     # Shutdown
     logger.info("Shutting down ESPET Backend Server...")
+    _warm_task.cancel()
     await stop_cron_scheduler()
     await stop_owner_watch_loop()
     from services.telegram_gateway import get_gateway as _get_gw, set_gateway as _set_gw
