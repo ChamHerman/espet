@@ -771,7 +771,7 @@ export function MemoryView() {
           )}
         </div>
 
-        {totalCount > pageSize && (
+        {totalCount > 0 && (
           <div className="espet-pagination">
             <Pagination
               current={page}
