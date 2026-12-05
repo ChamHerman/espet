@@ -1239,7 +1239,8 @@ def posix_tz_from_iana(iana: str) -> str:
 def device_bundle(cfg: dict) -> dict:
     """
     Shape returned to the ESP32 (GET /api/config). Field names match what
-    main/sync/config_sync.c parses; jobs use the exact cron.json schema.
+    main/sync/config_sync.c parses. Schedules are backend-owned and are not
+    part of the bundle.
     """
     dev = cfg["device"]
     return {
