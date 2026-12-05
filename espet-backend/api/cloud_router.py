@@ -629,8 +629,8 @@ def _strip_origin_prefix(text: str) -> str:
     return _ORIGIN_PREFIX_RE.sub("", text or "", count=1).strip()
 
 
-def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool, str]:
-    """Extract the clean user query, RAG search query, repair flag, and channel."""
+def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool]:
+    """Extract the clean user query, RAG search query, and repair flag."""
     raw_query = ""
     last_user_idx = -1
     for idx in range(len(messages) - 1, -1, -1):
@@ -646,11 +646,9 @@ def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool,
                 last_user_idx = idx
                 break
 
-    origin_match = _ORIGIN_PREFIX_RE.match(raw_query)
-    origin = origin_match.group(1).lower() if origin_match else ""
     user_query = _strip_origin_prefix(raw_query)
     if not user_query:
-        return "", "", False, origin
+        return "", "", False
 
     words_list = re.findall(r"\b\w+\b", user_query.lower())
     words = set(words_list)
@@ -686,7 +684,7 @@ def _extract_query_and_rag_inputs(messages: list[dict]) -> tuple[str, str, bool,
         if context_clues:
             search_query = f"{' '.join(context_clues)} {user_query}"
 
-    return user_query, search_query, is_correction, origin
+    return user_query, search_query, is_correction
 
 
 def _run_rag_and_action_lookup(device_id: str, search_query: str, include_recent_actions: bool) -> tuple[dict, list[dict]]:
@@ -986,16 +984,16 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         except Exception as e:
             logger.warning("llm.response push failed: %r", e)
 
-    if not cfg["api_key"] or not cfg["base_url"]:
-        await _reply(False, 0, json.dumps(
-            {"error": "LLM key/base URL not configured on server — set it in "
-                      "the dashboard (System > Cloud Gateway)"}))
-        return
-
     try:
         body = json.loads(body_str)
     except json.JSONDecodeError as e:
         await _reply(False, 0, json.dumps({"error": f"bad llm body: {e}"}))
+        return
+
+    if not cfg["api_key"] or not cfg["base_url"]:
+        await _reply(False, 0, json.dumps(
+            {"error": "LLM key/base URL not configured on server — set it in "
+                      "the dashboard (System > Cloud Gateway)"}))
         return
 
     user_query = ""
@@ -1008,19 +1006,17 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
 
         messages = body.get("messages")
         if isinstance(messages, list) and messages:
-            user_query, search_query, include_actions, origin = _extract_query_and_rag_inputs(messages)
+            user_query, search_query, include_actions = _extract_query_and_rag_inputs(messages)
             should_inject_clock = (
                 isinstance(messages[0], dict)
                 and messages[0].get("role") == "system"
                 and (not compact or _is_initial_schedule_turn(body, user_query))
             )
-            channel = origin.partition(",")[0]
-            uses_current_profile = channel in {"telegram", "voice", "camera+voice"}
             device_config = (
                 await asyncio.to_thread(store.get_config, device_id)
-                if should_inject_clock or uses_current_profile else {}
+                if should_inject_clock or user_query else {}
             )
-            if uses_current_profile:
+            if user_query:
                 current_user_md = device_config.get("user_md") or ""
             if should_inject_clock:
                 from datetime import datetime
@@ -1137,6 +1133,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
             profile_guidance = (
                 "## Current Saved User Profile\n"
                 f"Current preferred name: {json.dumps(saved_name or None, ensure_ascii=False)}\n"
+                "Interpret the latest user message in context, including which topic a short follow-up refers to. "
                 "For the user's current name and how to address them, this saved value takes precedence over "
                 "the device's profile copy, earlier messages, tool history, and retrieved memories. "
                 "If asked for the current name, report the saved value as written. "
@@ -1148,7 +1145,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
             else:
                 profile_guidance += "If the user explicitly requests a name change, use update_user_profile to save it."
             if isinstance(messages[0], dict) and messages[0].get("role") == "system":
-                messages[0]["content"] = f"{messages[0].get('content') or ''}\n\n{profile_guidance}".strip()
+                messages[0]["content"] = f"{profile_guidance}\n\n{messages[0].get('content') or ''}".strip()
             else:
                 messages.insert(0, {"role": "system", "content": profile_guidance})
     used_model = body.get("model") if isinstance(body, dict) else None
