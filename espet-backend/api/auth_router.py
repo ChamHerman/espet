@@ -17,6 +17,7 @@ from fastapi.responses import RedirectResponse, HTMLResponse
 
 from auth.oauth_manager import oauth_manager
 from auth.token_store import token_store
+from services.kl_time import sqlite_utc_to_kl
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger("espet-backend.api.auth")
@@ -181,7 +182,7 @@ async def auth_status():
                 credentials.refresh_token if credentials else False
             ),
             "token_valid": bool(credentials.valid if credentials else False),
-            "token_updated_at": token_updated_at,
+            "token_updated_at": sqlite_utc_to_kl(token_updated_at),
             "message": f"Google OAuth credentials are stored and ready ({email or 'Connected'}).",
         }
     else:

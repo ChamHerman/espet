@@ -15,6 +15,7 @@ import {
 import { Icon } from "../components/Icon";
 import { StatusChip } from "../components/StatusChips";
 import { useApp } from "../store";
+import { formatKLDateTime } from "../time";
 import { Card, useLayout } from "../ui";
 
 const { Text } = Typography;
@@ -345,7 +346,7 @@ export function CameraView() {
   const detectionsCount = activeDetections.length;
   const stalled = live && !!status?.has_frame && (status?.last_frame_age_ms ?? 0) > 5000;
   const ownerLastSeen = status?.owner_last_seen_ts
-    ? new Date(status.owner_last_seen_ts * 1000).toLocaleString()
+    ? formatKLDateTime(status.owner_last_seen_ts * 1000)
     : "Never";
 
   const demoMode = status?.demo_mode ?? ownerFace?.demo_mode ?? false;

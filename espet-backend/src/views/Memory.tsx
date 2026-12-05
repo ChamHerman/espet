@@ -23,6 +23,7 @@ import { canonical, SourceField } from "../components/SourceField";
 import { Icon } from "../components/Icon";
 import { SectionDirtyChip } from "../components/StatusChips";
 import { useApp } from "../store";
+import { formatKLDateTime, klDateISO } from "../time";
 import { Badge, Card, useLayout } from "../ui";
 import type { MemoryItem, MemoryQueryResult } from "../types";
 
@@ -107,7 +108,7 @@ export function MemoryView() {
   const appendNote = () => {
     const n = note.trim();
     if (!n) return;
-    const date = new Date().toISOString().slice(0, 10);
+    const date = klDateISO();
     const next = draft.replace(/\s*$/, "") + `\n- ${n} (added ${date})\n`;
     apply(next);
     setNote("");
@@ -726,7 +727,7 @@ export function MemoryView() {
                     <span className="espet-mono" style={{ color: "#d4d4d4" }}>
                       #{m.id} · {m.source_ref || "web_ui"}
                     </span>{" "}
-                    · {m.created_at ? new Date(m.created_at).toLocaleString() : ""}
+                    · {m.created_at ? formatKLDateTime(m.created_at) : ""}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6 }}>

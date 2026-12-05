@@ -13,12 +13,24 @@ from typing import Any
 import sqlite_vec
 from fastembed import TextEmbedding
 
+from services.kl_time import sqlite_utc_to_kl
 from services.memory_db import MemoryDB
 
 logger = logging.getLogger("espet-backend.rag")
 
 # Model singleton so weights load once across the server process
 _embedding_model: TextEmbedding | None = None
+
+# SQLite stamps these columns in zone-less UTC; they leave as KL instants.
+_ROW_TS_KEYS = ("created_at", "updated_at")
+
+
+def _with_kl_timestamps(row: Any) -> dict:
+    item = dict(row)
+    for key in _ROW_TS_KEYS:
+        if key in item:
+            item[key] = sqlite_utc_to_kl(item[key])
+    return item
 
 
 def get_embedding_model() -> TextEmbedding:
@@ -279,7 +291,7 @@ class RAGService:
             LIMIT ?
         """
         rows = self.db.fetchall(query, (device_id, limit))
-        return [dict(r) for r in rows]
+        return [_with_kl_timestamps(r) for r in rows]
 
     def get_memory(self, chunk_id: int) -> dict | None:
         row = self.db.fetchone(
@@ -291,7 +303,7 @@ class RAGService:
         )
         if not row:
             return None
-        return dict(row)
+        return _with_kl_timestamps(row)
 
     def list_memories(
         self,
@@ -321,7 +333,7 @@ class RAGService:
             LIMIT ? OFFSET ?
         """
         rows = self.db.fetchall(query, tuple(params))
-        return [dict(r) for r in rows]
+        return [_with_kl_timestamps(r) for r in rows]
 
     def count_memories(
         self,
@@ -392,7 +404,7 @@ class RAGService:
                         "content": r["content"],
                         "source_type": r["source_type"],
                         "source_ref": r["source_ref"],
-                        "created_at": r["created_at"],
+                        "created_at": sqlite_utc_to_kl(r["created_at"]),
                         "distance": round(dist, 4),
                         "similarity": round(1.0 - dist, 4),
                     }

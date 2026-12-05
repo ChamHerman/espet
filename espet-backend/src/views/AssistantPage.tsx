@@ -10,6 +10,7 @@ import { Icon } from "../components/Icon";
 import { SectionRail } from "../components/SectionRail";
 import { ASSISTANT_PAGE } from "../routes";
 import { useApp } from "../store";
+import { formatKLTime } from "../time";
 import { Card, useLayout } from "../ui";
 import { PersonalityView } from "./Personality";
 import { ProfileView } from "./Profile";
@@ -117,7 +118,7 @@ export function DeviceSyncBar() {
 
           {currentDev && (
             <Tag color={currentDev.online ? "success" : "default"} style={{ margin: 0 }}>
-              {currentDev.online ? "Online" : "Offline"} · {currentDev.last_seen ? new Date(currentDev.last_seen).toLocaleTimeString() : "Never"}
+              {currentDev.online ? "Online" : "Offline"} · {currentDev.last_seen ? formatKLTime(currentDev.last_seen) : "Never"}
             </Tag>
           )}
 

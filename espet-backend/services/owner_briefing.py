@@ -7,6 +7,7 @@ import logging
 import httpx
 
 from auth.token_store import token_store
+from services.kl_time import KL_TZ
 from config import settings
 
 logger = logging.getLogger("espet-backend.owner-briefing")
@@ -26,8 +27,8 @@ def _format_event_time(start_raw: str) -> tuple[str, str]:
     try:
         dt = datetime.datetime.fromisoformat(start_raw.replace("Z", "+00:00"))
         if dt.tzinfo is not None:
-            dt = dt.astimezone()
-        spoken = dt.strftime("%-I:%M %p")
+            dt = dt.astimezone(KL_TZ)
+        spoken = dt.strftime("%I:%M %p").lstrip("0")
         compact = dt.strftime("%H:%M")
         return spoken, compact
     except Exception:

@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import { client } from "../api";
 import { Icon } from "../components/Icon";
 import { humanInterval, useApp } from "../store";
+import { formatKLDateTime } from "../time";
 import { Badge, Card, useLayout } from "../ui";
 import type { Job } from "../types";
 
@@ -177,7 +178,7 @@ const toDraft = (j: Job): JobDraft => {
 const scheduleText = (j: Job) => {
   if (j.kind === "every") return `every ${humanInterval(j.interval_s ?? 0)}`;
   if (j.kind === "cron") return describeCron(j.cron_expr);
-  return `${new Date((j.at_epoch ?? 0) * 1000).toLocaleString(undefined, {
+  return `${formatKLDateTime((j.at_epoch ?? 0) * 1000, {
     dateStyle: "medium",
     timeStyle: "medium",
   })}${j.delete_after_run ? " · once" : ""}`;

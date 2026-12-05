@@ -5,6 +5,7 @@ import re
 import time
 from datetime import datetime
 from auth.token_store import token_store
+from services.kl_time import today_kl
 import config_store as store
 from api.cloud_router import notify_device_sync, registry
 
@@ -1275,7 +1276,7 @@ async def execute_manage_memory(arguments: dict) -> dict:
     if action in ("append_working_note", "note"):
         if not content:
             return {"error": "content is required for append_working_note"}
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = today_kl()
         store.append_memory_note(f"{content.strip()} (added {today})", did)
         await notify_device_sync(did)
         return {"status": "success", "message": f"Added working note to MEMORY.md: '{content}'"}
