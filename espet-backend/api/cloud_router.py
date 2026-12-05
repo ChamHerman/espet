@@ -973,22 +973,47 @@ def _is_initial_schedule_turn(body: dict, user_query: str) -> bool:
     return isinstance(last_msg, dict) and last_msg.get("role") == "user"
 
 
+_CURRENT_NAME_QUESTIONS = {
+    "what is my name", "what is my name now", "what's my name", "what's my name now",
+    "what is my current name", "what's my current name", "what is my preferred name",
+    "我叫什么", "我叫什么名字", "我现在叫什么", "我现在叫什么名字", "我的名字是什么",
+    "apa nama saya", "apa nama saya sekarang", "siapa nama saya",
+}
+_NAME_FOLLOWUPS = {"how about now", "what about now", "and now", "are you sure", "现在呢", "那现在呢", "sekarang pula"}
+
+
+def _normalize_profile_question(content: object) -> str:
+    if not isinstance(content, str):
+        return ""
+    text = _strip_origin_prefix(content.strip()).casefold().replace("’", "'")
+    return " ".join(text.split()).rstrip("?.!？！。>").strip()
+
+
 def _is_current_name_query(body: dict) -> bool:
-    """Match a standalone profile read on the current turn, including older untagged clients."""
+    """Resolve a direct name question or a follow-up in the same topic."""
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         return False
     last = messages[-1]
-    if not isinstance(last, dict) or last.get("role") != "user" or not isinstance(last.get("content"), str):
+    if not isinstance(last, dict) or last.get("role") != "user":
         return False
-    question = _strip_origin_prefix(last["content"].strip()).casefold().replace("’", "'")
-    question = " ".join(question.split()).rstrip("?.!？！。").strip()
-    return question in {
-        "what is my name", "what is my name now", "what's my name", "what's my name now",
-        "what is my current name", "what's my current name", "what is my preferred name",
-        "我叫什么", "我叫什么名字", "我现在叫什么", "我现在叫什么名字", "我的名字是什么",
-        "apa nama saya", "apa nama saya sekarang", "siapa nama saya",
-    }
+    question = _normalize_profile_question(last.get("content"))
+    if question in _CURRENT_NAME_QUESTIONS:
+        return True
+    if question not in _NAME_FOLLOWUPS:
+        return False
+
+    for message in reversed(messages[:-1]):
+        if not isinstance(message, dict):
+            break
+        if message.get("role") == "assistant" and not message.get("tool_calls"):
+            continue
+        if message.get("role") != "user":
+            break
+        previous = _normalize_profile_question(message.get("content"))
+        if previous not in _NAME_FOLLOWUPS:
+            return previous in _CURRENT_NAME_QUESTIONS
+    return False
 
 
 async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",

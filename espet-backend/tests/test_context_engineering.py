@@ -192,6 +192,33 @@ class TestTelegramProfileRelay(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(answer, saved)
                 read.assert_called_once_with("bound-device")
 
+    async def test_name_followup_reads_the_profile_again(self):
+        saved_name = uuid4().hex
+        socket = AsyncMock()
+        body = {"messages": [
+            {"role": "user", "content": "[via telegram]: What is my name now?"},
+            {"role": "assistant", "content": uuid4().hex},
+            {"role": "user", "content": "[via telegram]: how about now>"},
+        ]}
+        with (
+            patch.object(cloud_router.store, "get_config", return_value={"user_md": f"- Name: {saved_name}"}) as read,
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value={"model": "", "base_url": "", "api_key": ""}),
+        ):
+            await cloud_router._llm_relay(socket, 9, json.dumps(body), "bound-device")
+        frame = json.loads(socket.send_text.await_args.args[0])
+        self.assertTrue(frame["ok"])
+        self.assertEqual(json.loads(frame["body"])["choices"][0]["message"]["content"], saved_name)
+        read.assert_called_once_with("bound-device")
+
+    def test_name_followup_does_not_skip_an_intervening_topic(self):
+        self.assertFalse(cloud_router._is_current_name_query({"messages": [
+            {"role": "user", "content": "What is my name?"},
+            {"role": "assistant", "content": uuid4().hex},
+            {"role": "user", "content": "Is the camera working?"},
+            {"role": "assistant", "content": "It is offline."},
+            {"role": "user", "content": "How about now?"},
+        ]}))
+
     async def test_latest_saved_name_takes_priority_over_history_and_retrieved_memory(self):
         socket = AsyncMock()
         client = AsyncMock()
