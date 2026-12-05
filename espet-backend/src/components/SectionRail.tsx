@@ -4,7 +4,8 @@
    replaceState. Bubbles are solid (the line never bleeds through) and sized
    for easy tapping; the label pill is collapsed to zero width for all bubbles
    except the active one, and slides open on hover — so the rail never crowds
-   the main content. Under 820px labels drop entirely. */
+   the main content. The dot is the only hit target (labels are pointer-pass-
+   through). Under 1024px labels drop entirely. */
 
 import { createStyles } from "antd-style";
 import { useEffect, useState } from "react";
@@ -62,15 +63,22 @@ const useS = createStyles(({ css }) => ({
     font-family: inherit;
     font-size: 12.5px;
     font-weight: 500;
+    /* the dot is the hit target — the label strip never steals clicks from
+       the content it floats over */
+    pointer-events: none;
     transition: color 0.15s ease;
     &:hover {
       color: #e5e5e5;
     }
     &:hover .label {
-      max-width: 140px;
+      max-width: min(180px, 42vw);
       opacity: 1;
       padding-inline: 12px;
       border-width: 1px;
+    }
+    &:focus-visible .dot {
+      outline: 2px solid rgba(255, 255, 255, 0.55);
+      outline-offset: 2px;
     }
   `,
   label: css`
@@ -80,14 +88,17 @@ const useS = createStyles(({ css }) => ({
     overflow: hidden;
     padding: 5px 0;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.07);
-    border: 0 solid rgba(255, 255, 255, 0.1);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    /* opaque glass: the word sits on its own pill, not on the page behind */
+    background: rgba(10, 10, 12, 0.92);
+    border: 0 solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(12px) saturate(1.1);
+    -webkit-backdrop-filter: blur(12px) saturate(1.1);
+    pointer-events: none;
     white-space: nowrap;
     transition: max-width 0.2s ease, opacity 0.2s ease,
       padding 0.2s ease, border-color 0.15s ease;
-    @media (max-width: 819px) {
+    @media (max-width: 1023px) {
       display: none;
     }
   `,
@@ -101,6 +112,7 @@ const useS = createStyles(({ css }) => ({
     display: grid;
     place-items: center;
     color: #a3a3a3;
+    pointer-events: auto;
     /* solid fill so the connector line stops at the bubble, not through it */
     background: #0b0b0b;
     border: 1px solid rgba(255, 255, 255, 0.18);
@@ -127,7 +139,7 @@ const useS = createStyles(({ css }) => ({
       transform: scale(1.08);
     }
     & .label {
-      max-width: 140px;
+      max-width: min(180px, 42vw);
       opacity: 1;
       padding-inline: 12px;
       border-width: 1px;

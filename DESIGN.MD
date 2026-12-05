@@ -109,6 +109,11 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   items only, no empty stretch, no status chips. Reserve space with
   `--espet-nav-h` (98 px desktop / 88 px mobile) — the GlassNav spacer, Chat
   height, and section `scroll-margin-top` all consume it.
+  **Compact tier (820-1079 px)**: nav items render icon-only (`padding 8px 10px`;
+  label text hidden, `aria-label`/`title` kept) so the pill's minimum content
+  stays ≈430 px and can never paint past the glass. The bar also carries
+  `min-width: 0; overflow: hidden` as a hard guarantee. Items are real
+  `<button>`s with `aria-current="page"` and a 2 px focus ring.
 - **Scroll owns `html`, never body**: `html { overflow-x: clip;
   overflow-y: auto }`, `body { overflow-x: clip }`, `#root { min-height: 100% }`
   (no `height: 100%`). Explicit html overflow stops body→viewport overflow
@@ -118,7 +123,12 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
 - Section rail (Assistant page): fixed right 14, vertical center;
   solid 36 px bubbles (32 px mobile) on a 2 px white gradient line passing
   through their centres; label pill collapsed to zero width except the active
-  bubble, slides open on hover — the rail never crowds content.
+  bubble, slides open on hover — the rail never crowds content. Active/hover
+  label is `max-width: min(180px, 42vw)` on an **opaque** surface
+  (`rgba(10,10,12,0.92)` + 1 px hairline + shadow), so the word never sits on
+  the page. Only the dot takes pointer events (bubble and label are
+  `pointer-events: none`, the dot is `auto`), so the floating label passes
+  clicks through to the card underneath. Labels hide entirely below **1024 px**.
 - **Status chips**: no persistent dock or nav chips. "Unsaved Changes" shows on
   the **container being edited** (card header), never in the nav.
 - Radius scale: 999 (pills/chips) · 20-22 (nav, modal) · 16 (cards, frames) ·
@@ -133,7 +143,10 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   buttons all share one 40 px middle size (so `addonBefore` groups line up
   with their Save button); small controls use `controlHeightSM`.
 - Breakpoints: single nav breakpoint at **820 px** (top pill ↔ brand pill +
-  bottom dock); content grids collapse at 720/860.
+  bottom dock); the top pill switches to icon-only items at **1080 px** and the
+  rail drops labels at **1024 px**; below **400 px** dock items narrow to
+  `min-width: 46px; padding 6px 8px` so six tabs fit a 360 px screen; content
+  grids collapse at 720/860.
 
 ## 5. Motion (`motion` — "motion/react")
 

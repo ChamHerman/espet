@@ -5,7 +5,8 @@
    magic-move pill under the active item (layoutId). Assistant and System are
    single scroll pages — no dropdowns.
    Mobile (<820px): floating top brand pill + fixed bottom glass dock with
-   spring tap feedback; direct navigation. */
+   spring tap feedback; direct navigation. Between 820 and 1080 px the pill
+   renders icon-only links so its content can never paint past the glass. */
 
 import { motion, useReducedMotion } from "motion/react";
 import { createStyles } from "antd-style";
@@ -48,6 +49,8 @@ const useS = createStyles(({ css }) => ({
     align-items: center;
     gap: 14px;
     height: 70px;
+    min-width: 0;
+    overflow: hidden;
     padding: 0 20px;
     border-radius: 20px;
     transform-origin: top center;
@@ -89,9 +92,19 @@ const useS = createStyles(({ css }) => ({
     cursor: pointer;
     user-select: none;
     white-space: nowrap;
+    border: none;
+    background: none;
+    font-family: inherit;
     transition: color 0.15s ease;
     &:hover {
       color: #e5e5e5;
+    }
+    &:focus-visible {
+      outline: 2px solid rgba(255, 255, 255, 0.55);
+      outline-offset: 2px;
+    }
+    @media (max-width: 1079px) {
+      padding: 8px 10px;
     }
   `,
   linkActive: css`
@@ -103,6 +116,13 @@ const useS = createStyles(({ css }) => ({
     display: inline-flex;
     align-items: center;
     gap: 8px;
+  `,
+  /* compact tier: icon-only links keep the pill inside the glass below 1080 px */
+  linkText: css`
+    display: inline;
+    @media (max-width: 1079px) {
+      display: none;
+    }
   `,
   activePill: css`
     position: absolute;
@@ -162,6 +182,17 @@ const useS = createStyles(({ css }) => ({
     cursor: pointer;
     min-width: 54px;
     transition: color 0.15s ease;
+    border: none;
+    background: none;
+    font-family: inherit;
+    &:focus-visible {
+      outline: 2px solid rgba(255, 255, 255, 0.55);
+      outline-offset: 2px;
+    }
+    @media (max-width: 400px) {
+      min-width: 46px;
+      padding: 6px 8px;
+    }
   `,
   dockActive: css`
     color: #ffffff;
@@ -230,18 +261,24 @@ function useIsMobile() {
 function NavItem({
   active,
   onClick,
-  children,
+  label,
+  icon,
 }: {
   active: boolean;
   onClick: () => void;
-  children: React.ReactNode;
+  label: string;
+  icon: IconName;
 }) {
   const { styles, cx } = useS();
   const reduce = useReducedMotion();
   return (
-    <motion.div
+    <motion.button
+      type="button"
       className={cx(styles.link, active && styles.linkActive)}
       onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      aria-label={label}
+      title={label}
       whileHover={reduce ? undefined : { scale: 1.05, y: -1 }}
       whileTap={reduce ? undefined : { scale: 0.94 }}
       transition={{ type: "spring", stiffness: 420, damping: 24 }}
@@ -257,8 +294,11 @@ function NavItem({
           }
         />
       )}
-      <span className={styles.linkLabel}>{children}</span>
-    </motion.div>
+      <span className={styles.linkLabel}>
+        <Icon name={icon} size={17} />
+        <span className={styles.linkText}>{label}</span>
+      </span>
+    </motion.button>
   );
 }
 
@@ -366,10 +406,9 @@ export function GlassNav({
               key={p.id}
               active={current === p.id}
               onClick={() => onNavigate(p.id)}
-            >
-              <Icon name={p.icon} size={17} />
-              {p.label}
-            </NavItem>
+              label={p.label}
+              icon={p.icon}
+            />
           ))}
         </nav>
       </motion.div>

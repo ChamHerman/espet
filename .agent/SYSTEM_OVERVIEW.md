@@ -627,7 +627,12 @@ viewport, ResizeObserver re-measure while lazy content loads) lights the
 bubble of the section you're in; tapping one smooth-scrolls and deep-links
 `#assistant/<section>` via replaceState. The label pill is collapsed to zero
 width except on the **active** bubble and slides open on **hover** — the rail
-never crowds the content. Bare section hashes (`#memory`, `#device`) alias to
+never crowds the content. Labels size to their text
+(`max-width: min(180px, 42vw)`) on an opaque glass surface, hide entirely below
+1024 px, and are pointer-pass-through (only the dot is a hit target), so they
+never steal clicks from the content underneath. The nav pill likewise renders
+icon-only items between 820 and 1080 px and clips at its own border
+(`min-width: 0; overflow: hidden`). Bare section hashes (`#memory`, `#device`) alias to
 their page+section. Under 820px
 the top bar collapses to a floating brand pill + **bottom glass dock** that
 navigates directly (no dropdowns/sheets anymore). A `--espet-nav-h` spacer keeps
@@ -887,6 +892,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-05 — Fixed nav overflow and click-through: `GlassNav` gained an icon-only compact tier at 1080 px (plus `min-width: 0; overflow: hidden` on the bar), real `<button>` items with `aria-current`/focus ring, and a 46 px dock button below 400 px; `SectionRail` labels now use `max-width: min(180px, 42vw)` on an opaque glass surface, hide below 1024 px, and pass clicks through (only the dot takes pointer events) (files: espet-backend/src/components/GlassNav.tsx, espet-backend/src/components/SectionRail.tsx, espet-backend/static/vendor/app/, DESIGN.MD).
 
 - 2026-12-03 — Moved Owner Face Profile from Camera to Home below the welcome card. Enrollment, preview, removal, and Test Detection use the selected dashboard device (files: espet-backend/src/components/OwnerFaceProfile.tsx, espet-backend/src/views/Home.tsx, espet-backend/src/views/Camera.tsx, DESIGN.MD).
 
