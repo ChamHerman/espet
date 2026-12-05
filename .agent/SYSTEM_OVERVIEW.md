@@ -262,7 +262,7 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
    - **Conflict Resolution & Upsert**: Automatically detects conflicting or updated preferences (cosine distance <= 0.18) and updates existing chunks in-place rather than accumulating duplicate contradictions.
    - **Context-Aware Retrieval**: Recent dialogue can resolve pronouns and entities before vector search. Relevant nonconflicting results enter `## Saved Long-Term Memory`; current saved Markdown takes precedence, and recent actions are for reference only.
    - **Agent Memory Tools**: Exposed via MCP / custom tools: `memory_save`, `memory_search`, `memory_update`, and `memory_forget`.
-   - **Dashboard listing is server-paginated**: `GET /api/memory/list` takes `limit` (1–200) and `offset` and returns `total`; the Memory view requests 25 per page by default (10/25/50/100 selectable) and steps back a page when a delete empties the current one. Selection is ID-based and spans pages; the header checkbox is labelled "Select page".
+   - **Dashboard listing is server-paginated**: `GET /api/memory/list` takes `limit` (1–200) and `offset` and returns `total`; the Memory view requests 25 per page by default (10/25/50/100 selectable) and steps back a page when a delete empties the current one. “Select all on this page” toggles only visible rows and selection persists across pages. Rows show the statement, category, and timestamp without internal source names; search and deletion permission help are in info buttons.
 
 | File / Store | Written by | Read by | Purpose |
 |---|---|---|---|
@@ -1697,4 +1697,5 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-05 — Made saved settings and durable memory authoritative over chat history, applied dashboard profile edits on the next Cloud Link request, and prevented background extraction from overwriting newer profile edits (files: main/agent/, main/llm/llm_proxy.{c,h}, espet-backend/api/cloud_router.py, espet-backend/config_store.py, espet-backend/services/memory_organizer.py).
 - 2026-12-05 — Separated personality preset selection from the saved preset and moved Apply to one button at the bottom right of the card (files: espet-backend/src/views/Personality.tsx, DESIGN.MD).
 - 2026-12-05 — Removed Action from the Long-Term Memory dashboard filters and category picker. Existing Action records remain visible under All Categories and can be reassigned when edited (files: espet-backend/src/views/Memory.tsx, espet-backend/static/vendor/app/).
+- 2026-12-05 — Simplified the Long-Term Memory dashboard, moved explanatory copy into info buttons, hid internal source names, and made page selection preserve other pages' selections (files: espet-backend/src/views/Memory.tsx, DESIGN.MD, espet-backend/static/vendor/app/).
 - 2026-12-05 — Restored visible personality preset names next to their trait badges (files: espet-backend/src/views/Personality.tsx).

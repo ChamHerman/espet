@@ -13,7 +13,6 @@ import {
   Modal,
   Pagination,
   Select,
-  Space,
   Switch,
   Tag,
   Tooltip,
@@ -25,7 +24,7 @@ import { Icon } from "../components/Icon";
 import { SectionDirtyChip } from "../components/StatusChips";
 import { useApp } from "../store";
 import { formatKLDateTime, klDateISO } from "../time";
-import { Badge, Card, useLayout } from "../ui";
+import { Card, useLayout } from "../ui";
 import type { MemoryItem, MemoryQueryResult } from "../types";
 
 export const EMPTY_MEMORY = `# Working Memory\n\n(empty - ESPET writes active task context and working notes here)\n`;
@@ -35,16 +34,24 @@ const DEFAULT_CONFIRM_SELECTED_PHRASE = "I confirm to delete selected long-term 
 
 const CATEGORIES = [
   { value: "all", label: "All Categories" },
-  { value: "fact", label: "Fact", color: "green" },
-  { value: "preference", label: "Preference", color: "blue" },
-  { value: "daily_note", label: "Daily Note", color: "gold" },
-  { value: "event", label: "Event", color: "cyan" },
-  { value: "note", label: "Note", color: "default" },
+  { value: "fact", label: "Fact" },
+  { value: "preference", label: "Preference" },
+  { value: "daily_note", label: "Daily Note" },
+  { value: "event", label: "Event" },
+  { value: "note", label: "Note" },
 ];
 
-function getCategoryColor(cat: string): string {
-  const match = CATEGORIES.find((c) => c.value === cat);
-  return match?.color || "default";
+function categoryLabel(category: string): string {
+  return CATEGORIES.find(({ value }) => value === category)?.label
+    ?? (category === "action" ? "Action" : category);
+}
+
+function MemoryInfo({ label, text }: { label: string; text: string }) {
+  return (
+    <Tooltip title={text} trigger={["hover", "focus", "click"]}>
+      <Button type="text" size="small" aria-label={label} icon={<Icon name="info" size={14} />} />
+    </Tooltip>
+  );
 }
 
 interface ItemDraft {
@@ -128,12 +135,22 @@ export function MemoryView() {
     if (ok) apply(EMPTY_MEMORY);
   };
 
-  const autoOrganize = async () => {
+  const cleanUpMemories = async () => {
+    const ok = await confirm({
+      title: "Clean up long-term memory?",
+      message: "This permanently removes old tool execution records from long-term memory.",
+      okLabel: "Clean up",
+      danger: true,
+    });
+    if (!ok) return;
     setOrganizing(true);
     try {
       const res = await client.autoOrganizeMemory(selectedDeviceId);
-      toast(`Auto-organize complete: cleaned ${res.cleaned_actions} noisy action records.`);
+      const count = res.cleaned_actions;
+      if (count > 0) setSelectedIds([]);
+      toast(count ? `Removed ${count} old tool execution ${count === 1 ? "record" : "records"}.` : "Nothing to clean up.");
       void loadMemoryPage(page, pageSize);
+      if (searchResults) void handleTestSearch();
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -233,8 +250,8 @@ export function MemoryView() {
       setAllowAgentDelete(Boolean(res.allow_agent_memory_delete));
       toast(
         res.allow_agent_memory_delete
-          ? "Agent-initiated RAG memory deletion enabled"
-          : "Agent-initiated RAG memory deletion disabled",
+          ? "ESPET can now delete long-term memories"
+          : "Long-term memories are protected from ESPET deletion",
         res.allow_agent_memory_delete ? "info" : "success"
       );
     } catch (e) {
@@ -252,12 +269,12 @@ export function MemoryView() {
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
   const someVisibleSelected = !allVisibleSelected && visibleIds.some((id) => selectedIds.includes(id));
 
-  const toggleSelectAllVisible = () => {
-    if (allVisibleSelected) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(visibleIds);
-    }
+  const toggleSelectAllVisible = (checked: boolean) => {
+    const pageIds = new Set(visibleIds);
+    setSelectedIds((prev) => {
+      const otherPages = prev.filter((id) => !pageIds.has(id));
+      return checked ? otherPages.concat(visibleIds) : otherPages;
+    });
   };
 
   const openBulkDeleteModal = (mode: "selected" | "all") => {
@@ -530,25 +547,21 @@ export function MemoryView() {
       </Modal>
       {/* ── Tier 2: Long-Term Vector Memory (SQLite-Vec RAG) ── */}
       <Card>
-        <div className={styles.cardHead}>
-          <div style={{ display: "flex", alignItems: "center" }}>
-            <div className={styles.cardTitle}>
-              <Icon name="database" /> Long-Term Memory (SQLite-Vec RAG)
-            </div>
-            <Tooltip title="Permanent vector memory database powered by BAAI/bge-small-en-v1.5 and sqlite-vec. ESPET automatically writes here via autonomous tool interactions over time. Search tests vector similarity (<0.28 cosine distance) scoped to this device.">
-              <span style={{ display: "inline-flex", alignItems: "center", cursor: "pointer", marginLeft: 8 }}>
-                <Icon name="info" size={15} style={{ color: "#a3a3a3" }} />
-              </span>
-            </Tooltip>
+        <div className={styles.cardHead} style={{ flexWrap: "wrap" }}>
+          <div className={styles.cardTitle}>
+            <Icon name="database" /> Long-Term Memory
+            <MemoryInfo
+              label="About long-term memory"
+              text="ESPET can save memories as you chat and recall relevant ones in future replies. Memories are stored and searched by meaning using SQLite-Vec and BAAI/bge-small-en-v1.5."
+            />
           </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <Badge>{totalCount} records</Badge>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Button
               icon={<Icon name="sparkles" size={15} />}
               loading={organizing}
-              onClick={autoOrganize}
+              onClick={cleanUpMemories}
             >
-              AI Auto-Organize
+              Clean up
             </Button>
             <Button
               type="primary"
@@ -559,73 +572,40 @@ export function MemoryView() {
             </Button>
           </div>
         </div>
-        <p className={styles.cardSub}>
-          Permanent vector memory database powered by BAAI/bge-small-en-v1.5 and sqlite-vec.
-          The agent automatically writes here via MCP tools and retrieves relevant facts before every LLM response.
-        </p>
 
-        {/* Agent Deletion Policy Setting */}
-        <div
-          style={{
-            background: "rgba(255, 255, 255, 0.03)",
-            border: "1px solid rgba(255, 255, 255, 0.08)",
-            borderRadius: 12,
-            padding: "10px 14px",
-            marginBottom: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Icon name="shield" size={16} style={{ color: allowAgentDelete ? "#e6cf94" : "#8fd9ae" }} />
-            <div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: "#f5f5f5" }}>
-                Allow Agent to Delete Memories
-              </div>
-              <div style={{ fontSize: 12, color: "#a3a3a3" }}>
-                When off (default), ESPET cannot delete SQLite-Vec RAG memories from Telegram or Voice chats.
-              </div>
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4px 12px", flexWrap: "wrap", marginBottom: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <label htmlFor="long-term-memory-search" style={{ fontSize: 13, fontWeight: 500 }}>
+                Search memories
+              </label>
+              <MemoryInfo
+                label="About memory search"
+                text="Finds up to five memories by meaning for the selected device. The search uses a cosine distance threshold of 0.28 and reports retrieval time in milliseconds."
+              />
             </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 12, color: allowAgentDelete ? "#e6cf94" : "#737373" }}>
-              {allowAgentDelete ? "Allowed" : "Protected"}
-            </span>
-            <Switch
-              checked={allowAgentDelete}
-              loading={togglingAgentDelete}
-              onChange={toggleAgentDelete}
-            />
-          </div>
-        </div>
-
-        {/* Semantic Vector Tester */}
-        <div
-          style={{
-            background: "rgba(255, 255, 255, 0.03)",
-            border: "1px solid rgba(255, 255, 255, 0.08)",
-            borderRadius: 12,
-            padding: 14,
-            marginBottom: 16,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: "#d4d4d4" }}>
-              Semantic Vector Search Tester (NFR-5 Latency Compliance)
-            </span>
-            <Tooltip title="Tests semantic vector search scoped strictly to the selected device, returning nearest cosine distance matches in milliseconds.">
-              <span style={{ display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
-                <Icon name="info" size={14} style={{ color: "#a3a3a3" }} />
-              </span>
-            </Tooltip>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                <span id="allow-memory-deletion-label" style={{ fontSize: 13 }}>Allow ESPET to delete memories</span>
+                <MemoryInfo
+                  label="About memory deletion permissions"
+                  text="Off by default. When off, ESPET cannot delete long-term memories from Telegram or voice chats. You can still delete memories here."
+                />
+              </div>
+              <Switch
+                aria-labelledby="allow-memory-deletion-label"
+                size="small"
+                checked={allowAgentDelete}
+                loading={togglingAgentDelete}
+                onChange={toggleAgentDelete}
+              />
+            </div>
           </div>
           <div style={{ display: "flex", gap: 10 }}>
             <Input
+              id="long-term-memory-search"
               value={testQuery}
-              placeholder="Type query to test vector similarity (e.g. 'Dr Wong consultation', 'coffee preferences')..."
+              placeholder="e.g. Coffee preferences"
               onChange={(e) => setTestQuery(e.target.value)}
               onPressEnter={handleTestSearch}
             />
@@ -645,15 +625,10 @@ export function MemoryView() {
 
           {searchLatency !== null && searchResults && (
             <div style={{ marginTop: 10 }}>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-                <Tag color={searchLatency < 10 ? "green" : "red"}>
-                  {searchLatency} ms retrieval
-                </Tag>
-                <span style={{ fontSize: 12, color: "#a3a3a3" }}>
-                  {searchResults.length} match(es) (threshold &lt; 0.28 cosine distance)
-                </span>
+              <div className={styles.meta} role="status" style={{ marginBottom: 8 }}>
+                {searchResults.length} {searchResults.length === 1 ? "match" : "matches"} · {searchLatency} ms
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "grid", gap: 6 }}>
                 {searchResults.map((r) => (
                   <div
                     key={r.id}
@@ -669,13 +644,11 @@ export function MemoryView() {
                     }}
                   >
                     <div>
-                      <Tag color={getCategoryColor(r.source_type)} style={{ marginRight: 6 }}>
-                        {r.source_type}
-                      </Tag>
+                      <Tag style={{ marginRight: 6 }}>{categoryLabel(r.source_type)}</Tag>
                       <span style={{ color: "#f5f5f5" }}>{r.content}</span>
                     </div>
                     <div className="espet-mono" style={{ fontSize: 11, color: "#737373", whiteSpace: "nowrap" }}>
-                      sim: {Math.round(r.similarity * 100)}% (dist: {r.distance})
+                      {Math.round(r.similarity * 100)}% match
                     </div>
                   </div>
                 ))}
@@ -684,10 +657,25 @@ export function MemoryView() {
           )}
         </div>
 
-        {/* Category Filter Tabs & Bulk Delete Bar */}
+        <div aria-label="Memory categories" role="group" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+          {CATEGORIES.map((c) => (
+            <Button
+              key={c.value}
+              size="small"
+              type={activeCategory === c.value ? "primary" : "default"}
+              aria-pressed={activeCategory === c.value}
+              onClick={() => setActiveCategory(c.value)}
+            >
+              {c.label}
+            </Button>
+          ))}
+        </div>
+
         <div
           style={{
-            marginBottom: 14,
+            padding: "8px 0",
+            marginBottom: 8,
+            borderTop: "1px solid rgba(255, 255, 255, 0.09)",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -695,45 +683,34 @@ export function MemoryView() {
             flexWrap: "wrap",
           }}
         >
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {CATEGORIES.map((c) => (
-              <Button
-                key={c.value}
-                size="small"
-                type={activeCategory === c.value ? "primary" : "default"}
-                onClick={() => setActiveCategory(c.value)}
-              >
-                {c.label}
-              </Button>
-            ))}
-          </div>
-
+          <Checkbox
+            checked={allVisibleSelected}
+            indeterminate={someVisibleSelected}
+            disabled={loading || memories.length === 0}
+            onChange={(e) => toggleSelectAllVisible(e.target.checked)}
+          >
+            <span style={{ fontSize: 13, color: "#d4d4d4" }}>Select all on this page</span>
+          </Checkbox>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <Checkbox
-              checked={allVisibleSelected}
-              indeterminate={someVisibleSelected}
-              disabled={memories.length === 0}
-              onChange={toggleSelectAllVisible}
-            >
-              <span style={{ fontSize: 12, color: "#d4d4d4" }}>Select page</span>
-            </Checkbox>
+            {selectedIds.length > 0 && (
+              <Button
+                danger
+                size="small"
+                disabled={loading}
+                icon={<Icon name="trash" size={14} />}
+                onClick={() => openBulkDeleteModal("selected")}
+              >
+                Delete selected ({selectedIds.length})
+              </Button>
+            )}
             <Button
               danger
               size="small"
-              disabled={selectedIds.length === 0}
-              icon={<Icon name="trash" size={14} />}
-              onClick={() => openBulkDeleteModal("selected")}
-            >
-              Delete Selected ({selectedIds.length})
-            </Button>
-            <Button
-              danger
-              size="small"
-              disabled={totalCount === 0}
+              disabled={loading || totalCount === 0}
               icon={<Icon name="trash" size={14} />}
               onClick={() => openBulkDeleteModal("all")}
             >
-              {activeCategory === "all" ? "Delete All" : `Delete All (${activeCategory})`}
+              {activeCategory === "all" ? "Delete all memories" : `Delete all in ${categoryLabel(activeCategory)}`}
             </Button>
           </div>
         </div>
@@ -750,27 +727,25 @@ export function MemoryView() {
             memories.map((m) => (
               <div className={styles.rowItem} key={m.id}>
                 <Checkbox
+                  aria-label={`Select memory ${m.id}`}
+                  disabled={loading}
                   checked={selectedIds.includes(m.id)}
                   onChange={() => toggleSelectId(m.id)}
                 />
-                <Tag color={getCategoryColor(m.source_type)} style={{ margin: 0 }}>
-                  {m.source_type}
-                </Tag>
                 <div className={styles.grow}>
-                  <div className={styles.name} style={{ fontWeight: 400 }}>
+                  <div className={styles.name} title={m.content}>
                     {m.content}
                   </div>
-                  <div className={styles.meta}>
-                    <span className="espet-mono" style={{ color: "#d4d4d4" }}>
-                      #{m.id} · {m.source_ref || "web_ui"}
-                    </span>{" "}
-                    · {m.created_at ? formatKLDateTime(m.created_at) : ""}
+                  <div className={styles.meta} style={{ display: "flex", alignItems: "center", gap: "2px 6px", flexWrap: "wrap" }}>
+                    <Tag style={{ margin: 0 }}>{categoryLabel(m.source_type)}</Tag>
+                    {m.created_at && <time dateTime={m.created_at}>{formatKLDateTime(m.created_at)}</time>}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6 }}>
                   <Button
                     type="text"
                     size="small"
+                    aria-label={`Edit memory ${m.id}`}
                     icon={<Icon name="pencil" size={15} />}
                     onClick={() => openEditModal(m)}
                   />
@@ -778,6 +753,7 @@ export function MemoryView() {
                     type="text"
                     danger
                     size="small"
+                    aria-label={`Delete memory ${m.id}`}
                     icon={<Icon name="trash" size={15} />}
                     onClick={() => deleteItem(m)}
                   />
@@ -786,9 +762,7 @@ export function MemoryView() {
             ))
           ) : (
             <div className={styles.empty}>
-              No long-term memories stored in this category yet.
-              <br />
-              ESPET records memories autonomously as conversations happen, or you can add one with the button above.
+              {activeCategory === "all" ? "No long-term memories yet." : "No memories in this category."}
             </div>
           )}
         </div>
@@ -877,7 +851,7 @@ export function MemoryView() {
           bulkModalMode === "all"
             ? activeCategory === "all"
               ? "Delete All Long-Term Memories"
-              : `Delete All "${activeCategory}" Memories`
+              : `Delete all in ${categoryLabel(activeCategory)}`
             : `Delete ${selectedIds.length} Selected Memory Record(s)`
         }
         open={bulkModalMode !== null}
@@ -917,8 +891,8 @@ export function MemoryView() {
             message="Irreversible Vector Database Deletion"
             description={
               bulkModalMode === "all"
-                ? `This will permanently delete ${totalCount} long-term RAG memory record(s)${activeCategory !== "all" ? ` in category "${activeCategory}"` : ""} and their 384-dim embeddings for device ${selectedDeviceId}. On-device Working Memory (MEMORY.md) is preserved.`
-                : `This will permanently delete ${selectedIds.length} selected long-term RAG memory record(s) for device ${selectedDeviceId}. On-device Working Memory (MEMORY.md) is preserved.`
+                ? `This will permanently delete ${totalCount} long-term memories${activeCategory !== "all" ? ` in ${categoryLabel(activeCategory)}` : ""}. Working memory is preserved.`
+                : `This will permanently delete ${selectedIds.length} selected long-term memories. Working memory is preserved.`
             }
           />
           <div>

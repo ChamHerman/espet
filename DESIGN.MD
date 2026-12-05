@@ -208,6 +208,15 @@ Names can span two lines. Descriptions are clamped to three lines from first
 paint, including during pagination. When the preview is clipped, Read more
 appears beside Schema and opens the full description in a modal.
 
+### Long-Term Memory
+
+Keep the card title and add/cleanup actions in the header. Place search and
+the deletion permission together above the category filters, followed by a
+separate selection and deletion toolbar. Put explanatory copy behind labelled
+info buttons that work on hover, focus, and tap. Memory rows lead with the
+statement, with a neutral category tag and timestamp below; omit internal
+source names.
+
 ### Pagination
 
 Long-Term Memory, MCP Marketplace, and the Tools catalog all end with a
@@ -221,8 +230,8 @@ Memory pages on the server
 "N–M of T records"); Marketplace pages client-side at 6 per page
 (6/12/24) and Tools at 24 per page (12/24/48/96). Changing a category, tab,
 search term, or page size returns to page 1. Memory selection is ID-based and
-persists across pages, so its header checkbox is labelled "Select page", not
-"Select all". Use antd's `Pagination` as-is — never hand-roll page controls.
+persists across pages. “Select all on this page” toggles only the current
+page's rows. Use antd's `Pagination` as-is — never hand-roll page controls.
 
 Pagination must never jump. Its `onChange` fires for page *and* page-size
 changes; a size change resets to page 1 and re-pulls once, and a stale response
