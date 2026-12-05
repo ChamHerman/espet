@@ -74,3 +74,6 @@ references/
 .playwright-mcp/
 /.agents/skills
 /.mlai
+
+# Perch local workspace state
+.perch/
