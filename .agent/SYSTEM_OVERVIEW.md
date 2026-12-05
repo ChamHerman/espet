@@ -500,6 +500,8 @@ containerized on **Oracle Cloud Infrastructure (OCI) Always Free** (`ap-singapor
   persistent mounts for `./data`, `./db`, `./.env:ro`, and `./.cache` (with
   `HF_HOME` and `FASTEMBED_CACHE_PATH` pointing inside `/root/.cache` so
   `faster-whisper` `base` and `fastembed` weights persist across rebuilds).
+  The build context excludes the entire runtime `db/` directory, including
+  private MCP integration state. The container accesses it through its mount.
 - **TLS & Ingress (`deploy/Caddyfile`)**: Native Host **Caddy** terminates automatic
   Let's Encrypt HTTPS/WSS on port `443` behind a **Cloudflare DNS-only (Grey Cloud)**
   `A` record, proxying directly to `127.0.0.1:8000` (`flush_interval -1`) with zero
@@ -902,6 +904,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-05 — Excluded the runtime database directory from the backend image build context so restricted MCP integration files do not block deployment (files: espet-backend/.dockerignore).
 
 - 2026-12-05 — Made the saved User Profile name authoritative for Telegram replies while retaining conversation history and retrieved memories (files: espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py).
 
