@@ -193,7 +193,7 @@ export function HomeView({ section }: { section?: string }) {
           missing: "Enable the Telegram gateway and configure the LLM relay on the server.",
           unavailable: "Could not check server configuration.",
         }[gatewayStatus],
-        action: gatewayStatus === "missing" ? () => { window.location.href = "/cloud"; } : undefined,
+        action: gatewayStatus === "missing" ? () => go("#cloud") : undefined,
         icon: "bot",
       },
     ];

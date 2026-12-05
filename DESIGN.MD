@@ -126,9 +126,10 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   bubble, slides open on hover — the rail never crowds content. Active/hover
   label is `max-width: min(180px, 42vw)` on an **opaque** surface
   (`rgba(10,10,12,0.92)` + 1 px hairline + shadow), so the word never sits on
-  the page. Only the dot takes pointer events (bubble and label are
-  `pointer-events: none`, the dot is `auto`), so the floating label passes
-  clicks through to the card underneath. Labels hide entirely below **1024 px**.
+  the page. The nav container itself is `pointer-events: none` (bubble and
+  label too; only the dot is `auto`), so the whole rail box — including the
+  expanded label column — passes clicks through to the card underneath.
+  Labels hide entirely below **1024 px**.
 - **Status chips**: no persistent dock or nav chips. "Unsaved Changes" shows on
   the **container being edited** (card header), never in the nav.
 - Radius scale: 999 (pills/chips) · 20-22 (nav, modal) · 16 (cards, frames) ·

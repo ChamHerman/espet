@@ -237,6 +237,8 @@ export function CameraView() {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const lastGestureTsRef = useRef<number>(0);
   const lastStrangerTsRef = useRef<number>(0);
+  const retryAtRef = useRef<number>(0);
+  const retryDelayRef = useRef<number>(3000);
 
   const updateImageRect = useCallback(() => {
     const frameEl = frameRef.current;
@@ -293,10 +295,25 @@ export function CameraView() {
             lastStrangerTsRef.current = s.last_stranger_event.ts;
           }
           const stalled = live && s.has_frame && s.last_frame_age_ms > 5000;
-          if (stalled) {
+          const flowing = !live || !s.has_frame || s.last_frame_age_ms < 1500;
+          if (flowing) {
+            retryDelayRef.current = 3000;
+            retryAtRef.current = 0;
+            setError((e) => (e === null ? e : null));
+          }
+          if (stalled && Date.now() >= retryAtRef.current) {
+            // One restart per backoff window, not one per poll: the old code
+            // re-fired a start and remounted the <img> every 350 ms, which
+            // dropped every other viewer and kept the device restarting.
             setError("Camera stream stalled; reconnecting...");
-            client.startCameraStream({ device_id: deviceId, fps: CAMERA_FPS }).catch(() => undefined);
-            setStreamRev((v) => v + 1);
+            const delay = retryDelayRef.current;
+            retryDelayRef.current = Math.min(delay * 2, 12000);
+            retryAtRef.current = Date.now() + delay;
+            client.startCameraStream({ device_id: deviceId, fps: CAMERA_FPS })
+              .then((res) => {
+                if (res?.pushed) setStreamRev((v) => v + 1);
+              })
+              .catch(() => undefined);
           }
         })
         .catch((e) => !cancelled && setError(e.message))
@@ -345,6 +362,8 @@ export function CameraView() {
 
   const toggleLive = async () => {
     setError(null);
+    retryAtRef.current = 0;
+    retryDelayRef.current = 3000;
     if (live) {
       setLive(false);
       await client.stopCameraStream(deviceId).catch(() => undefined);

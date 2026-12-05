@@ -1,4 +1,5 @@
 """Dashboard authentication and firmware compatibility."""
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -53,4 +54,28 @@ class DashboardLoginTest(TestCase):
         client = TestClient(app, follow_redirects=False)
         assert client.post("/login", data={"password": ""}).headers["location"] == "/login?error=setup"
         assert client.get("/").headers["location"] == "/login"
+
+
+class SectionRailHitTestTest(TestCase):
+    """The rail's fixed-position box must not capture clicks meant for cards."""
+
+    def _rule(self, src: str, name: str) -> str:
+        head, tail = src.split(f"  {name}: css`", 1)
+        return tail.split("  `,", 1)[0]
+
+    def test_rail_container_is_click_through(self):
+        root = Path(__file__).resolve().parents[1]
+        src = (root / "src/components/SectionRail.tsx").read_text(encoding="utf-8")
+
+        rail = self._rule(src, "rail")
+        assert "position: fixed" in rail
+        assert "pointer-events: none;" in rail, "rail nav box would swallow clicks on card buttons"
+        assert "pointer-events: auto;" in self._rule(src, "dot"), "dots must stay clickable"
+
+        chunks = list((root / "static/vendor/app/chunks").glob("AssistantPage-*.js"))
+        assert chunks, "AssistantPage bundle is missing"
+        assert any(
+            "only the dots are hit targets" in chunk.read_text(encoding="utf-8", errors="ignore")
+            for chunk in chunks
+        ), "committed dashboard bundle is stale — rerun npm run build:app"
 
