@@ -1,7 +1,7 @@
 /* Personality — SOUL.md presets and modal editor. */
 
 import { Button, Modal, Radio, Space, Tag, Tooltip } from "antd";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { client } from "../api";
 import { canonical, SourceField } from "../components/SourceField";
 import { Icon } from "../components/Icon";
@@ -135,23 +135,11 @@ export const DEFAULT_SOUL = PRESETS[0].content;
 export function PersonalityView() {
   const { config, patchConfig, setDirty, toast, selectedDeviceId } = useApp();
   const { styles } = useLayout();
-  const saved = config?.soul_md ?? "";
-  const [draft, setDraft] = useState(saved);
+  const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [selectedPresetId, setSelectedPresetId] = useState<string>("default");
-
-  useEffect(() => {
-    if (config?.soul_md) {
-      if (!modalOpen) {
-        setDraft(config.soul_md);
-      }
-      const match = PRESETS.find(
-        (p) => canonical(p.content) === canonical(config.soul_md)
-      );
-      if (match) setSelectedPresetId(match.id);
-    }
-  }, [config?.soul_md, modalOpen]);
+  const [pending, setPending] = useState<{ deviceId: typeof selectedDeviceId; preset: PersonalityPreset }>();
+  const [editorPreset, setEditorPreset] = useState(PRESETS[0]);
 
   if (!config) return null;
 
@@ -159,6 +147,8 @@ export function PersonalityView() {
     (p) => canonical(p.content) === canonical(config.soul_md)
   );
   const activePresetName = matchingPreset ? matchingPreset.name : "Custom";
+  const selectedPreset = (pending && pending.deviceId === selectedDeviceId ? pending.preset : undefined) ?? matchingPreset;
+  const selectPreset = (preset: PersonalityPreset) => setPending({ deviceId: selectedDeviceId, preset });
 
   const onText = (t: string) => {
     setDraft(t);
@@ -174,6 +164,7 @@ export function PersonalityView() {
         c.versions.soul = res.versions.soul;
       });
       setDirty("soul", false);
+      setPending(undefined);
       setModalOpen(false);
       toast("Personality saved and pushed to physical device");
     } catch (e) {
@@ -184,8 +175,6 @@ export function PersonalityView() {
   };
 
   const applyPresetDirectly = async (preset: PersonalityPreset) => {
-    setSelectedPresetId(preset.id);
-    setDraft(preset.content);
     setSaving(true);
     try {
       const res = await client.saveSoul(preset.content, selectedDeviceId);
@@ -194,6 +183,7 @@ export function PersonalityView() {
         c.versions.soul = res.versions.soul;
       });
       setDirty("soul", false);
+      setPending(undefined);
       toast(`Applied preset: ${preset.name}`);
     } catch (e) {
       toast((e as Error).message, "error");
@@ -203,19 +193,14 @@ export function PersonalityView() {
   };
 
   const openPreviewModal = (preset?: PersonalityPreset) => {
-    if (preset) {
-      setSelectedPresetId(preset.id);
-      setDraft(preset.content);
-    } else {
-      setDraft(config.soul_md);
-    }
+    setEditorPreset(preset ?? selectedPreset ?? PRESETS[0]);
+    setDraft(preset?.content ?? config.soul_md);
     setModalOpen(true);
   };
 
   const resetToSelectedPreset = () => {
-    const cur = PRESETS.find((p) => p.id === selectedPresetId) || PRESETS[0];
-    setDraft(cur.content);
-    setDirty("soul", canonical(cur.content) !== canonical(config.soul_md));
+    setDraft(editorPreset.content);
+    setDirty("soul", canonical(editorPreset.content) !== canonical(config.soul_md));
   };
 
   return (
@@ -241,15 +226,19 @@ export function PersonalityView() {
         </div>
 
         <p className={styles.cardSub}>
-          Select a tuned behavior preset below or customize the exact prompt in the modal editor.
+          Select a behavior preset and click Apply, or customize the prompt in the modal editor.
         </p>
 
         {/* 5 Presets List */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}>
+        <Radio.Group
+          aria-label="Behavior preset"
+          value={selectedPreset?.id ?? null}
+          disabled={saving}
+          style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}
+        >
           {PRESETS.map((preset) => {
-            const isCurrentActive =
-              canonical(preset.content) === canonical(config.soul_md);
-            const isSelected = selectedPresetId === preset.id;
+            const isCurrentActive = matchingPreset === preset;
+            const isSelected = selectedPreset === preset;
             return (
               <div
                 key={preset.id}
@@ -270,12 +259,14 @@ export function PersonalityView() {
                     : "rgba(255, 255, 255, 0.02)",
                   cursor: "pointer",
                 }}
-                onClick={() => setSelectedPresetId(preset.id)}
+                onClick={() => { if (!saving) selectPreset(preset); }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                   <Radio
-                    checked={isCurrentActive}
-                    onChange={() => setSelectedPresetId(preset.id)}
+                    aria-label={preset.name}
+                    value={preset.id}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => selectPreset(preset)}
                   />
                   <div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -297,28 +288,19 @@ export function PersonalityView() {
                   </div>
                 </div>
 
-                <Space onClick={(e) => e.stopPropagation()}>
-                  <Button
-                    size="small"
-                    onClick={() => openPreviewModal(preset)}
-                  >
-                    Preview &amp; Edit
-                  </Button>
-                  {!isCurrentActive && (
-                    <Button
-                      size="small"
-                      type="primary"
-                      loading={saving && selectedPresetId === preset.id}
-                      onClick={() => applyPresetDirectly(preset)}
-                    >
-                      Apply
-                    </Button>
-                  )}
-                </Space>
+                <Button
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openPreviewModal(preset);
+                  }}
+                >
+                  Preview &amp; Edit
+                </Button>
               </div>
             );
           })}
-        </div>
+        </Radio.Group>
 
         {/* Active status & custom indicator */}
         <div
@@ -326,6 +308,8 @@ export function PersonalityView() {
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
             marginTop: 18,
             paddingTop: 14,
             borderTop: "1px solid rgba(255, 255, 255, 0.08)",
@@ -337,12 +321,22 @@ export function PersonalityView() {
               {activePresetName}
             </Tag>
           </div>
-          <Button
-            icon={<Icon name="pencil" size={14} />}
-            onClick={() => openPreviewModal()}
-          >
-            Custom Edit SOUL.md
-          </Button>
+          <Space style={{ marginInlineStart: "auto" }}>
+            <Button
+              icon={<Icon name="pencil" size={14} />}
+              onClick={() => openPreviewModal()}
+            >
+              Custom Edit SOUL.md
+            </Button>
+            <Button
+              type="primary"
+              loading={saving && !modalOpen}
+              disabled={!selectedPreset || selectedPreset === matchingPreset || saving}
+              onClick={() => { if (selectedPreset) void applyPresetDirectly(selectedPreset); }}
+            >
+              Apply
+            </Button>
+          </Space>
         </div>
       </Card>
 

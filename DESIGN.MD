@@ -169,6 +169,13 @@ credentials. Leaving the backend field blank preserves the saved URL. The
 **Use automatic LAN discovery** checkbox explicitly clears it and disables the URL
 input. For older backend-only firmware the Wi-Fi card explains why editing is disabled.
 
+### Personality & Behavior
+
+The radio group selects a preset without saving it. Keep the active badge on
+the saved preset and place one primary **Apply** button at the bottom right
+of the card, enabled only when the selection differs from the saved preset.
+Each row keeps its own **Preview & Edit** action.
+
 ### Device settings
 
 Place the speaker volume slider below Speaker voice. Use a labeled native
