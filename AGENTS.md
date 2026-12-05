@@ -1,5 +1,10 @@
 # Repository Guidelines
 
+## Git workflow
+
+- Always commit the task's verified changes locally before finishing. Keep unrelated changes out of the commit.
+- Never push to any remote.
+
 ## Project Overview
 
 **ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) is an embodied personal AI assistant built upon the MimiClaw/OpenClaw architecture as a Final Year Project (TAR UMT) by **Cham Herman** and **Jeff Wong**. It is divided across two synchronized components:
