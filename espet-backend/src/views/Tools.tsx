@@ -1,7 +1,7 @@
 /* Tools — MCP tools discovered from the backend's connected servers.
    client-side search + category filter, schema viewer modal. */
 
-import { Input, Modal, Segmented, Typography } from "antd";
+import { Input, Modal, Pagination, Segmented, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { client } from "../api";
 import { Icon, type IconName } from "../components/Icon";
@@ -39,6 +39,9 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<Cat>("all");
+  // Client-side pagination over the filtered catalog
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(24);
   const [detail, setDetail] = useState<{
     tool: McpTool;
     view: "description" | "schema";
@@ -67,6 +70,12 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
     const matchCat = cat === "all" || toolCategory(t.name) === cat;
     return matchSearch && matchCat;
   });
+
+  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [q, cat, pageSize]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -119,7 +128,7 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
               gap: 12,
             }}
           >
-            {filtered.map((t) => {
+            {paged.map((t) => {
               const c = toolCategory(t.name);
               return (
                 <article key={t.name} className="espet-tool-card espet-glass-hover">
@@ -159,6 +168,23 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
         ) : (
           <div style={{ color: "#737373", padding: 40, textAlign: "center" }}>
             No tools match your search.
+          </div>
+        )}
+
+        {filtered.length > pageSize && (
+          <div className="espet-pagination">
+            <Pagination
+              current={page}
+              pageSize={pageSize}
+              total={filtered.length}
+              showSizeChanger
+              pageSizeOptions={[12, 24, 48, 96]}
+              showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} tools`}
+              onChange={(nextPage, nextSize) => {
+                setPageSize(nextSize);
+                setPage(nextSize !== pageSize ? 1 : nextPage);
+              }}
+            />
           </div>
         )}
       </Card>

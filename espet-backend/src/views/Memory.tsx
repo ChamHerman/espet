@@ -11,6 +11,7 @@ import {
   Checkbox,
   Input,
   Modal,
+  Pagination,
   Select,
   Space,
   Switch,
@@ -74,6 +75,9 @@ export function MemoryView() {
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [activeCategory, setActiveCategory] = useState("all");
+  // Server-side pagination (GET /api/memory/list supports limit + offset)
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
   // Semantic Vector Search tester state
   const [testQuery, setTestQuery] = useState("");
@@ -156,18 +160,28 @@ export function MemoryView() {
 
   // --- Long-Term Memory API Handlers ---
 
-  const reloadMemories = async () => {
+  const reloadMemories = async (targetPage = page) => {
     setLoading(true);
     try {
       const res = await client.listMemories({
         category: activeCategory === "all" ? undefined : activeCategory,
         device_id: selectedDeviceId,
+        limit: pageSize,
+        offset: (targetPage - 1) * pageSize,
       });
       const nextItems = res.items || [];
+      const total = res.total || 0;
+      // Clamp: if the requested page is now past the end (records deleted), step back.
+      if (nextItems.length === 0 && total > 0 && targetPage > 1) {
+        const lastPage = Math.max(1, Math.ceil(total / pageSize));
+        if (lastPage !== targetPage) {
+          setPage(lastPage);
+          return reloadMemories(lastPage);
+        }
+      }
       setMemories(nextItems);
-      setTotalCount(res.total || 0);
-      const validIds = new Set(nextItems.map((m) => m.id));
-      setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+      setTotalCount(total);
+      // Selection is ID-based and survives paging; it is pruned only where records are deleted.
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -177,9 +191,10 @@ export function MemoryView() {
 
   useEffect(() => {
     setSelectedIds([]);
-    reloadMemories();
+    setPage(1);
+    reloadMemories(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCategory, selectedDeviceId, config?.versions?.memory]);
+  }, [activeCategory, selectedDeviceId, config?.versions?.memory, pageSize]);
 
   useEffect(() => {
     client
@@ -682,7 +697,7 @@ export function MemoryView() {
               disabled={memories.length === 0}
               onChange={toggleSelectAllVisible}
             >
-              <span style={{ fontSize: 12, color: "#d4d4d4" }}>Select all</span>
+              <span style={{ fontSize: 12, color: "#d4d4d4" }}>Select page</span>
             </Checkbox>
             <Button
               danger
@@ -755,6 +770,28 @@ export function MemoryView() {
             </div>
           )}
         </div>
+
+        {totalCount > pageSize && (
+          <div className="espet-pagination">
+            <Pagination
+              current={page}
+              pageSize={pageSize}
+              total={totalCount}
+              showSizeChanger
+              pageSizeOptions={[10, 25, 50, 100]}
+              showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} records`}
+              onChange={(nextPage, nextSize) => {
+                if (nextSize !== pageSize) {
+                  setPageSize(nextSize);
+                  setPage(1);
+                  return;
+                }
+                setPage(nextPage);
+                reloadMemories(nextPage);
+              }}
+            />
+          </div>
+        )}
       </Card>
 
       {/* ── Edit / Create Memory Modal ── */}

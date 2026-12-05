@@ -201,6 +201,18 @@ action. Names can span two lines and descriptions can span three. Overflowing
 descriptions end with an ellipsis and a Read more action that opens the full
 text in a modal, keeping all card heights and Schema actions aligned.
 
+### Pagination
+
+Long-Term Memory, MCP Marketplace, and the Tools catalog all end with a
+centered `Pagination` footer (`.espet-pagination`, 16 px top margin) that only
+renders when the result set exceeds one page. Memory pages on the server
+(25 per page default, 10/25/50/100 selectable, `showTotal` reads
+"N–M of T records"); Marketplace pages client-side at 6 per page
+(6/12/24) and Tools at 24 per page (12/24/48/96). Changing a category, tab,
+search term, or page size returns to page 1. Memory selection is ID-based and
+persists across pages, so its header checkbox is labelled "Select page", not
+"Select all". Use antd's `Pagination` as-is — never hand-roll page controls.
+
 - **Sign-in**: Center a single glass card on the standard canvas, with the
   ESPET mark, a labeled password input, and a dim-blue primary button. Show
   sign-in errors inside the card. Place Sign out in the dashboard footer.

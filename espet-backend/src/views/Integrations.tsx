@@ -1,4 +1,4 @@
-import { Alert, Button, Form, Input, Modal, Segmented, Select } from "antd";
+import { Alert, Button, Form, Input, Modal, Pagination, Segmented, Select } from "antd";
 import { useEffect, useState } from "react";
 import { client, type IntegrationId, type IntegrationStatus, type RegistryServer } from "../api";
 import { useApp } from "../store";
@@ -31,6 +31,9 @@ export function IntegrationsView({ onChange }: { onChange: () => void }) {
   const [registrySelection, setRegistrySelection] = useState<RegistryServer>();
   const [customForm] = Form.useForm<CustomConnection>();
   const [disconnect, setDisconnect] = useState<IntegrationStatus>();
+  // Client-side pagination over the filtered provider list
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(6);
 
   function load() {
     setLoadError("");
@@ -137,6 +140,11 @@ export function IntegrationsView({ onChange }: { onChange: () => void }) {
     const searchable = [provider.name, provider.host, FEATURED_DESCRIPTION[provider.id]].join(" ").toLowerCase();
     return visible && searchable.includes(term);
   });
+  const paged = matching?.slice((page - 1) * pageSize, page * pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [tab, search, pageSize]);
 
   return (
     <div className={styles.stack}>
@@ -171,8 +179,9 @@ export function IntegrationsView({ onChange }: { onChange: () => void }) {
         </Card>
       ) : !matching ? <Card role="status">Loading MCP services…</Card>
         : matching.length ? (
+          <>
           <div className={cx(styles.grid, styles.cols2)}>
-            {matching.map((provider) => (
+            {paged?.map((provider) => (
               <Card key={provider.id} className="espet-marketplace-card">
                 <div className={styles.cardHead}>
                   <div className={styles.cardTitle}>{provider.name}</div>
@@ -217,6 +226,23 @@ export function IntegrationsView({ onChange }: { onChange: () => void }) {
               </Card>
             ))}
           </div>
+          {matching.length > pageSize && (
+            <div className="espet-pagination">
+              <Pagination
+                current={page}
+                pageSize={pageSize}
+                total={matching.length}
+                showSizeChanger
+                pageSizeOptions={[6, 12, 24]}
+                showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} services`}
+                onChange={(nextPage, nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(nextSize !== pageSize ? 1 : nextPage);
+                }}
+              />
+            </div>
+          )}
+          </>
         ) : tab === "installed" ? (
           <Card>
             {term ? "No MCP services match your search."

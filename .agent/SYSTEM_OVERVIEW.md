@@ -242,6 +242,7 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
    - **Conflict Resolution & Upsert**: Automatically detects conflicting or updated preferences (cosine distance <= 0.18) and updates existing chunks in-place rather than accumulating duplicate contradictions.
    - **Context-Aware Retrieval & Attention Priming**: Resolves pronouns/entities from recent turns before vector searching and formats retrieved memories into a prominent `## Established User Context (Priority: Follow Strictly)` banner directly above the active turn.
    - **Agent Memory Tools**: Exposed via MCP / custom tools: `memory_save`, `memory_search`, `memory_update`, and `memory_forget`.
+   - **Dashboard listing is server-paginated**: `GET /api/memory/list` takes `limit` (1–200) and `offset` and returns `total`; the Memory view requests 25 per page by default (10/25/50/100 selectable) and steps back a page when a delete empties the current one. Selection is ID-based and spans pages; the header checkbox is labelled "Select page".
 
 | File / Store | Written by | Read by | Purpose |
 |---|---|---|---|
@@ -404,7 +405,8 @@ backend rejects calls after disconnect. Large results are paged from a
 short-lived, device-scoped cache; the tool is executed once. Built-in Google
 tools still use their direct REST clients. The Dashboard Tools catalog previews up to three
 lines of each description in equal-height cards and opens full descriptions
-through Read more.
+through Read more. The catalog paginates client-side (24 per page by default,
+12/24/48/96 selectable); search and category changes reset to page 1.
 
 ### 4.2 API surface
 
@@ -892,6 +894,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-05 — Paginated the Long-Term Memory list (server-side via `/api/memory/list` `limit`/`offset`, 25 per page default, page clamp after deletes, cross-page ID selection with "Select page" header), the MCP Marketplace grid (client-side, 6 per page) and the Tools catalog (client-side, 24 per page), all sharing a centered `.espet-pagination` footer (files: espet-backend/src/views/Memory.tsx, espet-backend/src/views/Integrations.tsx, espet-backend/src/views/Tools.tsx, espet-backend/src/global.css, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 
 - 2026-12-05 — Live camera stream stops collapsing for two reasons: (1) `python main.py` ran uvicorn with `reload=True` and no excludes, so every runtime write (SQLite WAL in `db/`, `data/last_photo.jpg`, `data/config.json`) restarted the backend and dropped the ESP32 camera socket; `RELOAD_EXCLUDES` now excludes `data/`, `db/` and `tmp*/*` by absolute path and the README documents the matching `--reload-exclude` flags. (2) A wedged device now escalates instead of being nudged: `/api/camera/ws/device` tracks `last_rx_ts` (reported as `device_last_rx_age_ms`) and closes a socket that is silent for 15 s so the firmware reconnects, `_sync_stream` sends `camera_stream_start` with `"force": true` once per 8 s while frames are older than 6 s, and the dashboard replaces its 350 ms start-and-remount loop with a single retry on a 3 s→6 s→12 s backoff that bumps the MJPEG URL only when the backend actually pushed (files: espet-backend/main.py, espet-backend/api/camera_router.py, espet-backend/services/camera_processor.py, espet-backend/src/views/Camera.tsx, espet-backend/README.md, .agent/SYSTEM_OVERVIEW.md).
 

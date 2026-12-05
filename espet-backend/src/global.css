@@ -260,6 +260,9 @@ body {
 }
 .espet-registry-more { display: flex; justify-content: center; }
 
+/* Shared pagination footer for Long-Term Memory, MCP Marketplace and the Tools catalog. */
+.espet-pagination { display: flex; justify-content: center; margin-top: 16px; }
+
 .espet-tool-provider { max-width: 45%; min-width: 0; }
 .espet-tool-provider svg { flex-shrink: 0; }
 .espet-tool-provider span { overflow: hidden; text-overflow: ellipsis; }
