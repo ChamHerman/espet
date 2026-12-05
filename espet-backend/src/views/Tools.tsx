@@ -73,9 +73,12 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
 
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
+  // Clamp the page after the result set shrinks (search/category/page-size change)
+  // so a slice past the end cannot render an empty grid.
   useEffect(() => {
-    setPage(1);
-  }, [q, cat, pageSize]);
+    const lastPage = Math.max(1, Math.ceil(filtered.length / pageSize));
+    setPage((current) => Math.min(current, lastPage));
+  }, [filtered.length, pageSize]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -180,6 +183,8 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
               showSizeChanger
               pageSizeOptions={[12, 24, 48, 96]}
               showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} tools`}
+              // Page and page-size changes arrive through the same callback;
+              // a size change restarts at page 1.
               onChange={(nextPage, nextSize) => {
                 setPageSize(nextSize);
                 setPage(nextSize !== pageSize ? 1 : nextPage);

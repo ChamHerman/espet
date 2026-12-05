@@ -142,9 +142,12 @@ export function IntegrationsView({ onChange }: { onChange: () => void }) {
   });
   const paged = matching?.slice((page - 1) * pageSize, page * pageSize);
 
+  // Clamp the page after the result set shrinks (search/filter/page-size change)
+  // so a slice past the end cannot render an empty grid.
   useEffect(() => {
-    setPage(1);
-  }, [tab, search, pageSize]);
+    const lastPage = Math.max(1, Math.ceil((matching?.length || 0) / pageSize));
+    setPage((current) => Math.min(current, lastPage));
+  }, [matching?.length, pageSize]);
 
   return (
     <div className={styles.stack}>

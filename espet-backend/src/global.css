@@ -261,7 +261,23 @@ body {
 .espet-registry-more { display: flex; justify-content: center; }
 
 /* Shared pagination footer for Long-Term Memory, MCP Marketplace and the Tools catalog. */
-.espet-pagination { display: flex; justify-content: center; margin-top: 16px; }
+.espet-pagination {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+/* antd renders the page-size dropdown in a portal; without a token it can land
+   under a following glass card. Force it above card stacking. */
+.espet-pagination .ant-pagination-options .ant-select-dropdown,
+.ant-pagination-options .ant-select-dropdown { z-index: 1050; }
+
+/* While a page loads the previous rows stay in place and dim, so the card keeps
+   its height and the footer does not jump between pages. */
+.espet-memory-list { transition: opacity 140ms ease; }
+.espet-memory-list[data-loading] { opacity: 0.45; pointer-events: none; }
 
 .espet-tool-provider { max-width: 45%; min-width: 0; }
 .espet-tool-provider svg { flex-shrink: 0; }

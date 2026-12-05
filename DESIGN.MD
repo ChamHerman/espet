@@ -204,14 +204,25 @@ text in a modal, keeping all card heights and Schema actions aligned.
 ### Pagination
 
 Long-Term Memory, MCP Marketplace, and the Tools catalog all end with a
-centered `Pagination` footer (`.espet-pagination`, 16 px top margin) that only
-renders when the result set exceeds one page. Memory pages on the server
+centered `Pagination` footer (`.espet-pagination`, 16 px top margin). Memory
+always renders its footer once it has any records, so the controls are
+discoverable on a short list; Marketplace and Tools hide theirs until the
+result set exceeds one page. The footer carries `position: relative` with
+`z-index: 5` so the page-size dropdown never lands behind the next card.
+Memory pages on the server
 (25 per page default, 10/25/50/100 selectable, `showTotal` reads
 "N–M of T records"); Marketplace pages client-side at 6 per page
 (6/12/24) and Tools at 24 per page (12/24/48/96). Changing a category, tab,
 search term, or page size returns to page 1. Memory selection is ID-based and
 persists across pages, so its header checkbox is labelled "Select page", not
 "Select all". Use antd's `Pagination` as-is — never hand-roll page controls.
+
+Pagination must never jump. Its `onChange` fires for page *and* page-size
+changes; a size change resets to page 1 and re-pulls once, and a stale response
+can never overwrite a newer one. While Memory fetches, the previous rows stay in
+place at 45% opacity (`.espet-memory-list[data-loading]`) instead of being
+replaced by a "Loading…" placeholder, so the card keeps its height and the
+footer stays put.
 
 - **Sign-in**: Center a single glass card on the standard canvas, with the
   ESPET mark, a labeled password input, and a dim-blue primary button. Show

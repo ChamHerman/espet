@@ -18,7 +18,7 @@ import {
   Tag,
   Tooltip,
 } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { client } from "../api";
 import { canonical, SourceField } from "../components/SourceField";
 import { Icon } from "../components/Icon";
@@ -134,7 +134,7 @@ export function MemoryView() {
     try {
       const res = await client.autoOrganizeMemory(selectedDeviceId);
       toast(`Auto-organize complete: cleaned ${res.cleaned_actions} noisy action records.`);
-      reloadMemories();
+      void loadMemoryPage(page, pageSize);
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -160,41 +160,59 @@ export function MemoryView() {
 
   // --- Long-Term Memory API Handlers ---
 
-  const reloadMemories = async (targetPage = page) => {
+  // Single fetch entry point for paging. Keeps a request id so a slow response
+  // can never overwrite a newer page.
+  const memoryReqId = useRef(0);
+  const loadMemoryPage = async (targetPage: number, size: number) => {
+    const reqId = ++memoryReqId.current;
     setLoading(true);
     try {
       const res = await client.listMemories({
         category: activeCategory === "all" ? undefined : activeCategory,
         device_id: selectedDeviceId,
-        limit: pageSize,
-        offset: (targetPage - 1) * pageSize,
+        limit: size,
+        offset: (targetPage - 1) * size,
       });
+      if (reqId !== memoryReqId.current) return; // superseded
       const nextItems = res.items || [];
       const total = res.total || 0;
       // Clamp: if the requested page is now past the end (records deleted), step back.
       if (nextItems.length === 0 && total > 0 && targetPage > 1) {
-        const lastPage = Math.max(1, Math.ceil(total / pageSize));
-        if (lastPage !== targetPage) {
-          setPage(lastPage);
-          return reloadMemories(lastPage);
-        }
+        const lastPage = Math.max(1, Math.ceil(total / size));
+        setPage(lastPage);
+        await loadMemoryPage(lastPage, size);
+        return;
       }
       setMemories(nextItems);
       setTotalCount(total);
       // Selection is ID-based and survives paging; it is pruned only where records are deleted.
     } catch (e) {
-      toast((e as Error).message, "error");
+      if (reqId === memoryReqId.current) toast((e as Error).message, "error");
     } finally {
-      setLoading(false);
+      if (reqId === memoryReqId.current) setLoading(false);
     }
   };
 
+  const handleMemoryPageChange = (nextPage: number, nextSize: number) => {
+    if (nextSize !== pageSize) {
+      setPageSize(nextSize);
+      setPage(1);
+      // One fetch at the new size from offset 0 — no double reload, no jump.
+      void loadMemoryPage(1, nextSize);
+      return;
+    }
+    setPage(nextPage);
+    void loadMemoryPage(nextPage, pageSize);
+  };
+
+  // pageSize is deliberately NOT a dependency: handleMemoryPageChange already
+  // pulls page 1 at the new size, so including it would fetch twice per change.
   useEffect(() => {
     setSelectedIds([]);
     setPage(1);
-    reloadMemories(1);
+    void loadMemoryPage(1, pageSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCategory, selectedDeviceId, config?.versions?.memory, pageSize]);
+  }, [activeCategory, selectedDeviceId, config?.versions?.memory]);
 
   useEffect(() => {
     client
@@ -273,7 +291,7 @@ export function MemoryView() {
       setBulkModalMode(null);
       setConfirmInput("");
       setSelectedIds([]);
-      await reloadMemories();
+      await loadMemoryPage(page, pageSize);
       if (searchResults) handleTestSearch();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -341,7 +359,7 @@ export function MemoryView() {
         });
       }
       setModalOpen(false);
-      reloadMemories();
+      void loadMemoryPage(page, pageSize);
       if (searchResults) handleTestSearch();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -362,7 +380,7 @@ export function MemoryView() {
     try {
       await client.deleteMemoryItem(item.id);
       toast("Memory record deleted");
-      reloadMemories();
+      void loadMemoryPage(page, pageSize);
       if (searchResults) handleTestSearch();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -721,8 +739,12 @@ export function MemoryView() {
         </div>
 
         {/* Memory Item List */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {loading ? (
+        <div
+          className="espet-memory-list"
+          data-loading={loading || undefined}
+          style={{ display: "flex", flexDirection: "column", gap: 10 }}
+        >
+          {loading && memories.length === 0 ? (
             <div className={styles.empty}>Loading memory records...</div>
           ) : memories.length > 0 ? (
             memories.map((m) => (
@@ -780,15 +802,10 @@ export function MemoryView() {
               showSizeChanger
               pageSizeOptions={[10, 25, 50, 100]}
               showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} records`}
-              onChange={(nextPage, nextSize) => {
-                if (nextSize !== pageSize) {
-                  setPageSize(nextSize);
-                  setPage(1);
-                  return;
-                }
-                setPage(nextPage);
-                reloadMemories(nextPage);
-              }}
+              // antd fires onChange for page *and* page-size changes. On a size
+              // change, restart at page 1 and re-pull the server page at the new
+              // size in a single pass, so there is no second reload and no jump.
+              onChange={handleMemoryPageChange}
             />
           </div>
         )}
