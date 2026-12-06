@@ -268,7 +268,8 @@ cyan for Event, and purple for legacy Action. Keep Note and unknown categories
 neutral. Use the same colors in search results.
 Daily Note is an archive badge, not a filter or a category offered for new memories.
 
-On mobile put **Add memory** beside a **Manage** disclosure. Keep cleanup, the
+On mobile put **Add memory** beside **Manage**, with a trailing chevron pointing
+down when collapsed and up when expanded. Keep cleanup, the
 agent deletion permission and bulk deletion in Manage. Keep search in an inset
 with results below the input, then **Browse memories** with categories,
 selection, and records. Keep **Delete (N)** with the selection controls.

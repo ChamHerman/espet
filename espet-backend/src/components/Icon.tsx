@@ -93,6 +93,7 @@ const P: Record<string, ReactNode> = {
     </>
   ),
   check: <path d="M20 6 9 17l-5-5" />,
+  chevronDown: <path d="m6 9 6 6 6-6" />,
   server: (
     <>
       <rect width="20" height="8" x="2" y="2" rx="2" />

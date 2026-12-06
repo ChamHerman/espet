@@ -1,4 +1,4 @@
-import{a as $}from"./chunk-IUYXQW4O.js";import{b as se}from"./chunk-JSJ2CQ3L.js";import{J as P,M as te,U as I,V as ae,W as ie,X as ne,Y as f,_ as E,a as ye,da as oe,fa as W,h as v,l as X,y as ee}from"./chunk-3FCYV7WD.js";import{d as D}from"./chunk-NM6J3ND7.js";var o=D(ye(),1);var e=D(P(),1),le=[60,300,900,1800,3600],M=100,be=[{value:"web",label:"Web Chat"},{value:"telegram",label:"Telegram"},{value:"both",label:"Web Chat and Telegram"}],we=te(({css:i})=>({columns:i`
+import{a as $}from"./chunk-IUYXQW4O.js";import{b as se}from"./chunk-EWLQOJET.js";import{J as P,M as te,U as I,V as ae,W as ie,X as ne,Y as f,_ as E,a as ye,da as oe,fa as W,h as v,l as X,y as ee}from"./chunk-YZQMBJSM.js";import{d as D}from"./chunk-NM6J3ND7.js";var o=D(ye(),1);var e=D(P(),1),le=[60,300,900,1800,3600],M=100,be=[{value:"web",label:"Web Chat"},{value:"telegram",label:"Telegram"},{value:"both",label:"Web Chat and Telegram"}],we=te(({css:i})=>({columns:i`
     grid-template-columns: repeat(2, minmax(0, 1fr));
     @media (max-width: 720px) {
       grid-template-columns: minmax(0, 1fr);

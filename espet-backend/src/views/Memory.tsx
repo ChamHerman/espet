@@ -604,6 +604,8 @@ export function MemoryView() {
                 aria-label="Manage memories"
                 aria-expanded={managementOpen}
                 aria-controls="long-term-memory-management"
+                icon={<Icon name="chevronDown" size={14} aria-hidden="true" style={{ transform: managementOpen ? "rotate(180deg)" : undefined }} />}
+                iconPlacement="end"
                 onClick={() => setManagementOpen((open) => !open)}
               >
                 Manage
