@@ -41,13 +41,9 @@ const useS = createStyles(({ css }) => ({
     padding:
       max(6px, env(safe-area-inset-top, 0px))
       max(10px, env(safe-area-inset-right, 0px))
-      max(6px, env(safe-area-inset-bottom, 0px))
+      max(6px, calc(88px + env(safe-area-inset-bottom, 0px) - var(--chat-covered-bottom, 0px)))
       max(10px, env(safe-area-inset-left, 0px));
     container: mobile-chat / size;
-
-    &:has(.espet-chat-composer textarea:focus) .espet-mobile-chat-dock {
-      display: none;
-    }
   `,
   content: css`
     flex: 1 1 auto;
@@ -157,40 +153,60 @@ function Shell() {
   const mobile = useIsMobile();
   const mobileCloud = mobile && route.view === "cloud";
   const mobileChat = mobile && route.view === "chat";
-  const chatShellRef = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    const shell = chatShellRef.current;
+    const shell = shellRef.current;
     const viewport = window.visualViewport;
-    if (!mobileChat || !shell || !viewport) return;
+    if (!mobile || !shell) return;
+    let width = window.innerWidth;
+    let restingHeight = window.innerHeight;
 
     let frame = 0;
     const syncViewport = () => {
       frame = 0;
-      if (viewport.scale !== 1) return;
-      shell.style.setProperty("--chat-viewport-height", `${viewport.height}px`);
-      shell.style.setProperty("--chat-viewport-top", `${Math.max(0, viewport.offsetTop)}px`);
+      if (viewport && viewport.scale !== 1) return;
+      const height = window.innerHeight;
+      // In resizing WebViews, keep the last unoccluded layout height while typing.
+      // A width change starts a new baseline (rotation or split-screen).
+      if (window.innerWidth !== width || !document.activeElement?.matches("input, textarea, [contenteditable=true]")) {
+        restingHeight = height;
+      }
+      width = window.innerWidth;
+      const dockOffset = Math.max(0, restingHeight - height);
+      shell.style.setProperty("--dock-layout-loss", `${dockOffset}px`);
+      if (mobileChat) {
+        const top = Math.max(0, viewport?.offsetTop ?? 0);
+        const visible = viewport?.height ?? height;
+        shell.style.setProperty("--chat-viewport-height", `${visible}px`);
+        shell.style.setProperty("--chat-viewport-top", `${top}px`);
+        shell.style.setProperty("--chat-covered-bottom", `${Math.max(0, height + dockOffset - visible - top)}px`);
+      }
     };
     const scheduleSync = () => {
       if (!frame) frame = requestAnimationFrame(syncViewport);
     };
 
     syncViewport();
-    viewport.addEventListener("resize", scheduleSync);
-    viewport.addEventListener("scroll", scheduleSync);
+    window.addEventListener("resize", scheduleSync);
+    viewport?.addEventListener("resize", scheduleSync);
+    viewport?.addEventListener("scroll", scheduleSync);
     return () => {
-      viewport.removeEventListener("resize", scheduleSync);
-      viewport.removeEventListener("scroll", scheduleSync);
+      window.removeEventListener("resize", scheduleSync);
+      viewport?.removeEventListener("resize", scheduleSync);
+      viewport?.removeEventListener("scroll", scheduleSync);
+      shell.style.removeProperty("--dock-layout-loss");
+      shell.style.removeProperty("--chat-covered-bottom");
       cancelAnimationFrame(frame);
       shell.style.removeProperty("--chat-viewport-height");
       shell.style.removeProperty("--chat-viewport-top");
     };
-  }, [mobileChat]);
+  }, [mobile, mobileChat]);
 
   const View = views[route.view] ?? views.overview;
 
   return (
-    <div className={cx(styles.shell, mobileChat && styles.mobileChatShell)} ref={mobileChat ? chatShellRef : undefined}>
+    <div className={cx(styles.shell, mobileChat && styles.mobileChatShell)} ref={shellRef}>
       <GradientBackground />
       <GlassNav current={route.view} onNavigate={navigate} mobileAction={mobile ? <SignOutForm /> : undefined} />
       <main

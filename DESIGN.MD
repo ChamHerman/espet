@@ -150,8 +150,9 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   grids collapse at 720/860.
 - **Mobile Chat**: Put the compact brand bar, conversation, composer, and
   dock in one safe-area-aware column fitted to the visible viewport. Only
-  the conversation history scrolls. Hide the dock while the input is focused
-  and hide the brand bar at visible heights of 260 px or less.
+  the conversation history scrolls. Anchor the dock to the layout viewport
+  behind the keyboard, never hide it on focus. The composer follows the visible
+  viewport. Hide the brand bar at visible heights of 260 px or less.
 - **Mobile Assistant**: Center the content with equal 30 px gutters. The
   section rail sits 6 px from the right edge; its dots can overlap card
   edges but stay clear of the controls. Use 12 px card padding for Personality, User

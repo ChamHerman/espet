@@ -171,7 +171,7 @@ const useS = createStyles(({ css }) => ({
   `,
   dock: css`
     position: fixed;
-    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px) - var(--dock-layout-loss, 0px));
     left: 16px;
     right: 16px;
     margin-inline: auto;
@@ -192,12 +192,8 @@ const useS = createStyles(({ css }) => ({
     }
   `,
   chatDock: css`
-    position: relative;
-    inset: auto;
-    flex: none;
-    order: 1;
-    max-width: 100%;
-    align-self: center;
+    position: absolute;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px) - var(--chat-covered-bottom, 0px));
   `,
   dockBtn: css`
     position: relative;
@@ -367,7 +363,7 @@ export function GlassNav({
           {mobileAction}
         </motion.div>
         <motion.nav
-          className={cx(styles.dock, chat && styles.chatDock, chat && "espet-mobile-chat-dock")}
+          className={cx(styles.dock, chat && styles.chatDock)}
           aria-label="Primary"
           initial={reduce ? false : { y: 90, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
