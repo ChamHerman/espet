@@ -37,17 +37,17 @@ const CATEGORIES = [
   { value: "all", label: "All Categories" },
   { value: "fact", label: "Fact", color: "green" },
   { value: "preference", label: "Preference", color: "blue" },
-  { value: "daily_note", label: "Daily Note", color: "gold" },
   { value: "event", label: "Event", color: "cyan" },
   { value: "note", label: "Note" },
 ];
 
 function categoryLabel(category: string): string {
   return CATEGORIES.find(({ value }) => value === category)?.label
-    ?? (category === "action" ? "Action" : category);
+    ?? (category === "action" ? "Action" : category === "daily_note" ? "Daily Note" : category);
 }
 
 function categoryColor(category: string) {
+  if (category === "daily_note") return "gold";
   return category === "action" ? "purple" : CATEGORIES.find(({ value }) => value === category)?.color;
 }
 
@@ -831,7 +831,7 @@ export function MemoryView() {
               options={[
                 { value: "fact", label: "Fact (objective facts, deadlines, locations)" },
                 { value: "preference", label: "Preference (habits, communication style, coffee)" },
-                { value: "daily_note", label: "Daily Note (episodic notes archived from device)" },
+                ...(itemDraft.category === "daily_note" ? [{ value: "daily_note", label: "Daily Note (archived from device)" }] : []),
                 { value: "event", label: "Event (scheduled routines, milestone dates)" },
                 { value: "note", label: "Note (general timestamped observation)" },
               ]}

@@ -223,6 +223,7 @@ statement, with a labeled category tag and timestamp below; omit internal
 source names. Use green for Fact, blue for Preference, gold for Daily Note,
 cyan for Event, and purple for legacy Action. Keep Note and unknown categories
 neutral. Use the same colors in search results.
+Daily Note is an archive badge, not a filter or a category offered for new memories.
 
 ### Pagination
 
