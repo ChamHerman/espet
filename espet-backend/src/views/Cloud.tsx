@@ -1,14 +1,31 @@
 /* Cloud Gateway — Hybrid Mode configuration:
    Telegram bot poller, server-side LLM relay, and chat bindings. */
 
-import { Button, Input, Segmented, Space, Typography } from "antd";
+import { Button, Input, Segmented, Space, Tooltip, Typography } from "antd";
 import { createStyles } from "antd-style";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
 import { StatusChip } from "../components/StatusChips";
 import { useApp } from "../store";
-import { Badge, Card, useLayout } from "../ui";
+import { Badge, Card, useIsMobile, useLayout } from "../ui";
+
+const HELP = {
+  status: "Current runtime state of the gateway background worker and device WebSocket links.",
+  telegram:
+    "The server long-polls Telegram on this token and relays messages over WebSocket to the bound ESP32. The device never creates Telegram HTTPS sockets.",
+  enabled: "When off, the backend does not poll Telegram.",
+  token: "From @BotFather. Saved on server — never transmitted to ESP32 firmware.",
+  relay:
+    "The ESP32 agent builds chat completion prompts; the backend injects the API key and forwards them to the provider. The device never holds the LLM key.",
+  url: "OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM).",
+  key: "Stored safely on this server. Never shared with the microcontroller.",
+  model: "If left empty, the model requested by the device firmware is preserved.",
+  bindings:
+    "Incoming Telegram messages from a chat ID are forwarded only to the matching ESP32 device ID. Auto-binds on the first message if exactly one device is online.",
+  hybrid:
+    "Hybrid Mode keeps secrets and heavy network polling on the backend, while the ESP32 focuses on real-time voice, hardware control, and local sensors over the lightweight WebSocket protocol.",
+} as const;
 
 const useS = createStyles(({ css }) => ({
   stack: css`
@@ -21,6 +38,9 @@ const useS = createStyles(({ css }) => ({
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 14px;
     margin-bottom: 8px;
+    @media (max-width: 819px) {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    }
   `,
   statusBox: css`
     background: rgba(255, 255, 255, 0.035);
@@ -42,6 +62,13 @@ const useS = createStyles(({ css }) => ({
     display: flex;
     align-items: center;
     gap: 8px;
+    @media (max-width: 819px) {
+      & > span {
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
   `,
   formGroup: css`
     margin-bottom: 16px;
@@ -55,6 +82,25 @@ const useS = createStyles(({ css }) => ({
     font-weight: 500;
     margin-bottom: 6px;
     color: #f5f5f5;
+  `,
+  fieldHead: css`
+    @media (max-width: 819px) {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 6px;
+
+      & > label {
+        margin-bottom: 0;
+      }
+    }
+  `,
+  helpButton: css`
+    && {
+      flex: none;
+      width: 32px;
+      height: 32px;
+    }
   `,
   fieldHint: css`
     font-size: 12px;
@@ -71,6 +117,12 @@ const useS = createStyles(({ css }) => ({
     border-radius: 12px;
     margin-bottom: 18px;
     gap: 16px;
+    @media (max-width: 819px) {
+      flex-wrap: wrap;
+      & > .ant-segmented {
+        flex: none;
+      }
+    }
   `,
   btnRow: css`
     display: flex;
@@ -78,6 +130,26 @@ const useS = createStyles(({ css }) => ({
     align-items: center;
     justify-content: flex-end;
     margin-top: 18px;
+  `,
+  actions: css`
+    && {
+      margin-top: 10px;
+    }
+    @media (max-width: 819px) {
+      flex-wrap: nowrap;
+      gap: 6px;
+      & > .ant-btn:not(.ant-btn-text) {
+        padding-inline: 10px;
+        font-size: 13px;
+      }
+    }
+  `,
+  saveButton: css`
+    @media (min-width: 820px) {
+      && {
+        padding-inline: 26px;
+      }
+    }
   `,
   table: css`
     width: 100%;
@@ -96,6 +168,20 @@ const useS = createStyles(({ css }) => ({
       text-transform: uppercase;
       letter-spacing: 0.5px;
       font-weight: 600;
+    }
+    th:last-child {
+      width: 80px;
+    }
+    @media (max-width: 819px) {
+      table-layout: fixed;
+      overflow-wrap: anywhere;
+      th,
+      td {
+        padding-inline: 6px;
+      }
+      th:last-child {
+        width: 72px;
+      }
     }
   `,
   unbindBtn: css`
@@ -117,14 +203,33 @@ const useS = createStyles(({ css }) => ({
     grid-template-columns: 1fr 1fr auto;
     gap: 10px;
     margin-top: 14px;
+    @media (max-width: 819px) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    }
     @media (max-width: 640px) {
       grid-template-columns: 1fr;
     }
   `,
 }));
 
-export function CloudView() {
+function CloudHelp({ label, text }: { label: string; text: string }) {
   const { styles } = useS();
+  return (
+    <Tooltip title={text} trigger={["hover", "focus"]}>
+      <Button
+        type="text"
+        size="small"
+        className={styles.helpButton}
+        aria-label={`About ${label}`}
+        icon={<Icon name="info" size={14} />}
+      />
+    </Tooltip>
+  );
+}
+
+export function CloudView() {
+  const { styles, cx } = useS();
+  const mobile = useIsMobile();
   const layout = useLayout();
   const { toast } = useApp();
 
@@ -295,14 +400,13 @@ export function CloudView() {
         <div className={layout.styles.cardHead}>
           <div className={layout.styles.cardTitle}>
             <Icon name="server" size={16} /> Live Status
+            {mobile && <CloudHelp label="Live Status" text={HELP.status} />}
           </div>
           <StatusChip tone={pollerRunning ? "success" : "neutral"} pulse={pollerRunning}>
             {pollerRunning ? "Gateway Active" : "Gateway Idle"}
           </StatusChip>
         </div>
-        <p className={layout.styles.cardSub}>
-          Current runtime state of the gateway background worker and device WebSocket links.
-        </p>
+        {!mobile && <p className={layout.styles.cardSub}>{HELP.status}</p>}
 
         <div className={styles.statusGrid}>
           <div className={styles.statusBox}>
@@ -339,19 +443,20 @@ export function CloudView() {
         <div className={layout.styles.cardHead}>
           <div className={layout.styles.cardTitle}>
             <Icon name="bot" size={16} /> Telegram Bot Gateway
+            {mobile && <CloudHelp label="Telegram Bot Gateway" text={HELP.telegram} />}
           </div>
         </div>
-        <p className={layout.styles.cardSub}>
-          The server long-polls Telegram on this token and relays messages over WebSocket to the bound ESP32.
-          The device never creates Telegram HTTPS sockets.
-        </p>
+        {!mobile && <p className={layout.styles.cardSub}>{HELP.telegram}</p>}
 
         <div className={styles.toggleBox}>
           <div>
-            <div style={{ fontWeight: 500, fontSize: 14, color: "#f5f5f5" }}>
-              Enable Cloud Telegram Gateway
+            <div className={styles.fieldHead}>
+              <div style={{ fontWeight: 500, fontSize: 14, color: "#f5f5f5" }}>
+                Enable Cloud Telegram Gateway
+              </div>
+              {mobile && <CloudHelp label="Enable Cloud Telegram Gateway" text={HELP.enabled} />}
             </div>
-            <div className={styles.fieldHint}>When off, the backend does not poll Telegram.</div>
+            {!mobile && <div className={styles.fieldHint}>{HELP.enabled}</div>}
           </div>
           <Segmented
             options={[
@@ -364,16 +469,18 @@ export function CloudView() {
         </div>
 
         <div className={styles.formGroup}>
-          <label className={styles.fieldLabel}>Telegram Bot Token</label>
+          <div className={styles.fieldHead}>
+            <label className={styles.fieldLabel} htmlFor="cloud-telegram-token">Telegram Bot Token</label>
+            {mobile && <CloudHelp label="Telegram Bot Token" text={HELP.token} />}
+          </div>
           <Input.Password
+            id="cloud-telegram-token"
             value={tgToken}
             onChange={(r) => setTgToken(r.target.value)}
             placeholder="123456789:ABCdefGhIJKlmNoPQRstuVWXyz"
             className="espet-mono"
           />
-          <div className={styles.fieldHint}>
-            From @BotFather. Saved on server — never transmitted to ESP32 firmware.
-          </div>
+          {!mobile && <div className={styles.fieldHint}>{HELP.token}</div>}
         </div>
 
         <div className={styles.btnRow}>
@@ -392,50 +499,54 @@ export function CloudView() {
         <div className={layout.styles.cardHead}>
           <div className={layout.styles.cardTitle}>
             <Icon name="spark" size={16} /> Server-Side LLM Relay
+            {mobile && <CloudHelp label="Server-Side LLM Relay" text={HELP.relay} />}
           </div>
         </div>
-        <p className={layout.styles.cardSub}>
-          The ESP32 agent builds chat completion prompts; the backend injects the API key and forwards
-          them to the provider. The device never holds the LLM key.
-        </p>
+        {!mobile && <p className={layout.styles.cardSub}>{HELP.relay}</p>}
 
         <div className={styles.formGroup}>
-          <label className={styles.fieldLabel}>API Base URL</label>
+          <div className={styles.fieldHead}>
+            <label className={styles.fieldLabel} htmlFor="cloud-llm-url">API Base URL</label>
+            {mobile && <CloudHelp label="API Base URL" text={HELP.url} />}
+          </div>
           <Input
+            id="cloud-llm-url"
             value={llmUrl}
             onChange={(r) => setLlmUrl(r.target.value)}
             placeholder="https://api.openai.com/v1"
             className="espet-mono"
           />
-          <div className={styles.fieldHint}>
-            OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM).
-          </div>
+          {!mobile && <div className={styles.fieldHint}>{HELP.url}</div>}
         </div>
 
         <div className={styles.formGroup}>
-          <label className={styles.fieldLabel}>API Key</label>
+          <div className={styles.fieldHead}>
+            <label className={styles.fieldLabel} htmlFor="cloud-llm-key">API Key</label>
+            {mobile && <CloudHelp label="API Key" text={HELP.key} />}
+          </div>
           <Input.Password
+            id="cloud-llm-key"
             value={llmKey}
             onChange={(r) => setLlmKey(r.target.value)}
             placeholder="sk-…"
             className="espet-mono"
           />
-          <div className={styles.fieldHint}>
-            Stored safely on this server. Never shared with the microcontroller.
-          </div>
+          {!mobile && <div className={styles.fieldHint}>{HELP.key}</div>}
         </div>
 
         <div className={styles.formGroup}>
-          <label className={styles.fieldLabel}>Model Override (optional)</label>
+          <div className={styles.fieldHead}>
+            <label className={styles.fieldLabel} htmlFor="cloud-llm-model">Model Override (optional)</label>
+            {mobile && <CloudHelp label="Model Override" text={HELP.model} />}
+          </div>
           <Input
+            id="cloud-llm-model"
             value={llmModel}
             onChange={(r) => setLlmModel(r.target.value)}
             placeholder="gpt-4o-mini, deepseek-chat, qwen/qwen3.8-omni-flash:free…"
             className="espet-mono"
           />
-          <div className={styles.fieldHint}>
-            If left empty, the model requested by the device firmware is preserved.
-          </div>
+          {!mobile && <div className={styles.fieldHint}>{HELP.model}</div>}
         </div>
 
         <div className={styles.btnRow}>
@@ -454,19 +565,17 @@ export function CloudView() {
         <div className={layout.styles.cardHead}>
           <div className={layout.styles.cardTitle}>
             <Icon name="send" size={16} /> Telegram Chat ⇄ Device Bindings
+            {mobile && <CloudHelp label="Telegram Chat ⇄ Device Bindings" text={HELP.bindings} />}
           </div>
         </div>
-        <p className={layout.styles.cardSub}>
-          Incoming Telegram messages from a chat ID are forwarded only to the matching ESP32 device ID.
-          Auto-binds on the first message if exactly one device is online.
-        </p>
+        {!mobile && <p className={layout.styles.cardSub}>{HELP.bindings}</p>}
 
         <table className={styles.table}>
           <thead>
             <tr>
               <th>Telegram Chat ID</th>
               <th>ESP32 Device ID</th>
-              <th style={{ width: 80 }}>Action</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -512,29 +621,28 @@ export function CloudView() {
       </Card>
 
       {/* BOTTOM ACTIONS */}
-      <div className={styles.btnRow} style={{ marginTop: 10 }}>
+      <div className={cx(styles.btnRow, styles.actions)}>
         <Button onClick={loadData} icon={<Icon name="refresh" size={14} />}>
           Reload
         </Button>
+        {mobile && <CloudHelp label="Hybrid Mode" text={HELP.hybrid} />}
         <Button
           type="primary"
           onClick={onSaveConfig}
           loading={saving}
           icon={<Icon name="save" size={14} />}
-          style={{ paddingInline: 26 }}
+          className={styles.saveButton}
         >
-          Save Configuration &amp; Restart Gateway
+          {mobile ? "Save & Restart" : "Save Configuration & Restart Gateway"}
         </Button>
       </div>
 
-      <div className={layout.styles.sectionNote}>
-        <Icon name="info" size={16} />
-        <span>
-          Hybrid Mode keeps secrets and heavy network polling on the backend, while the ESP32
-          focuses on real-time voice, hardware control, and local sensors over the lightweight
-          WebSocket protocol.
-        </span>
-      </div>
+      {!mobile && (
+        <div className={layout.styles.sectionNote}>
+          <Icon name="info" size={16} />
+          <span>{HELP.hybrid}</span>
+        </div>
+      )}
     </div>
   );
 }

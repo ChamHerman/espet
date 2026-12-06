@@ -5,7 +5,7 @@
 
 import { App as AntdApp, Button, Card as AntdCard, Flex, Spin } from "antd";
 import { createStyles } from "antd-style";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GradientBackground } from "./components/GradientBackground";
 import { GlassNav } from "./components/GlassNav";
 import { parseRoute, viewMeta } from "./routes";
@@ -30,12 +30,39 @@ const useS = createStyles(({ css }) => ({
     display: flex;
     flex-direction: column;
   `,
+  mobileChatShell: css`
+    position: fixed;
+    inset-inline: 0;
+    top: var(--chat-viewport-top, 0px);
+    height: var(--chat-viewport-height, 100dvh);
+    min-height: 0;
+    overflow: clip;
+    gap: 6px;
+    padding:
+      max(6px, env(safe-area-inset-top, 0px))
+      max(10px, env(safe-area-inset-right, 0px))
+      max(6px, env(safe-area-inset-bottom, 0px))
+      max(10px, env(safe-area-inset-left, 0px));
+    container: mobile-chat / size;
+
+    &:has(.espet-chat-composer textarea:focus) .espet-mobile-chat-dock {
+      display: none;
+    }
+  `,
   content: css`
     flex: 1 1 auto;
     width: 100%;
     max-width: 1080px;
     margin: 0 auto;
     padding: 22px 22px 90px;
+  `,
+  mobileChatContent: css`
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
   `,
   head: css`
     margin-bottom: 18px;
@@ -85,7 +112,7 @@ function SignOutForm() {
 }
 
 function Shell() {
-  const { styles } = useS();
+  const { styles, cx } = useS();
   const { anyDirty, clearAllDirty, confirm } = useApp();
   const [route, setRoute] = useState(readRoute);
   const dirtyRef = useRef(anyDirty);
@@ -121,17 +148,53 @@ function Shell() {
 
   const meta = viewMeta(route.view);
   const mobile = useIsMobile();
+  const mobileCloud = mobile && route.view === "cloud";
+  const mobileChat = mobile && route.view === "chat";
+  const chatShellRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const shell = chatShellRef.current;
+    const viewport = window.visualViewport;
+    if (!mobileChat || !shell || !viewport) return;
+
+    let frame = 0;
+    const syncViewport = () => {
+      frame = 0;
+      if (viewport.scale !== 1) return;
+      shell.style.setProperty("--chat-viewport-height", `${viewport.height}px`);
+      shell.style.setProperty("--chat-viewport-top", `${Math.max(0, viewport.offsetTop)}px`);
+    };
+    const scheduleSync = () => {
+      if (!frame) frame = requestAnimationFrame(syncViewport);
+    };
+
+    syncViewport();
+    viewport.addEventListener("resize", scheduleSync);
+    viewport.addEventListener("scroll", scheduleSync);
+    return () => {
+      viewport.removeEventListener("resize", scheduleSync);
+      viewport.removeEventListener("scroll", scheduleSync);
+      cancelAnimationFrame(frame);
+      shell.style.removeProperty("--chat-viewport-height");
+      shell.style.removeProperty("--chat-viewport-top");
+    };
+  }, [mobileChat]);
+
   const View = views[route.view] ?? views.overview;
 
   return (
-    <div className={styles.shell}>
+    <div className={cx(styles.shell, mobileChat && styles.mobileChatShell)} ref={mobileChat ? chatShellRef : undefined}>
       <GradientBackground />
       <GlassNav current={route.view} onNavigate={navigate} mobileAction={mobile ? <SignOutForm /> : undefined} />
-      <main className={styles.content} id="view-root" style={mobile ? { paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" } : undefined}>
+      <main
+        className={cx(styles.content, mobileChat && styles.mobileChatContent)}
+        id="view-root"
+        style={mobile && !mobileChat ? { paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" } : undefined}
+      >
         {route.view !== "chat" && (
           <header className={styles.head}>
             <h1>{meta.title}</h1>
-            <p>{meta.subtitle}</p>
+            {!mobileCloud && <p>{meta.subtitle}</p>}
           </header>
         )}
         <Suspense

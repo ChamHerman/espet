@@ -1,11 +1,11 @@
-import{a as V,b as S,c as N,d as C,e as E}from"./chunks/chunk-LN542BYH.js";import{b as k,d as g}from"./chunks/chunk-W5VASN3G.js";import{a as z}from"./chunks/chunk-2WHQSOKU.js";import{$ as q,A as G,G as H,J as c,M as y,R as _,T as M,_ as W,a as T,c as le,f as O,g as D,l as w,p as v,v as Y,y as j}from"./chunks/chunk-AQYZIXUY.js";import{d as n}from"./chunks/chunk-NM6J3ND7.js";var re=n(le(),1);var l=n(T(),1);var f=n(c(),1);function U(){return(0,f.jsxs)("div",{className:"espet-bg","aria-hidden":"true",children:[(0,f.jsx)("div",{className:"espet-orb a"}),(0,f.jsx)("div",{className:"espet-orb b"}),(0,f.jsx)("div",{className:"espet-orb c"}),(0,f.jsx)("div",{className:"espet-orb d"})]})}var A=n(T(),1);var t=n(c(),1),$=[...V,{id:S.id,label:S.label,icon:S.icon},{id:N.id,label:N.label,icon:N.icon}],I=`
+import{a as K,b as B,c as E,d as T,e as D}from"./chunks/chunk-LN542BYH.js";import{b as P,d as x}from"./chunks/chunk-43GMKEDT.js";import{A as $,G as U,J as g,M as A,R as J,T as M,Y as O,a as F,c as he,da as Q,ea as X,f as V,g as _,l as N,p as z,v as W,y as q}from"./chunks/chunk-3FCYV7WD.js";import{d as r}from"./chunks/chunk-NM6J3ND7.js";var me=r(he(),1);var n=r(F(),1);var v=r(g(),1);function Z(){return(0,v.jsxs)("div",{className:"espet-bg","aria-hidden":"true",children:[(0,v.jsx)("div",{className:"espet-orb a"}),(0,v.jsx)("div",{className:"espet-orb b"}),(0,v.jsx)("div",{className:"espet-orb c"}),(0,v.jsx)("div",{className:"espet-orb d"})]})}var L=r(F(),1);var t=r(g(),1),ee=[...K,{id:B.id,label:B.label,icon:B.icon},{id:E.id,label:E.label,icon:E.icon}],H=`
   background: rgba(255, 255, 255, 0.06);
   backdrop-filter: blur(20px) saturate(1.1);
   -webkit-backdrop-filter: blur(20px) saturate(1.1);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
-`,K=y(({css:e})=>({spacer:e`
+`,ae=A(({css:e})=>({spacer:e`
     height: var(--espet-nav-h);
     flex: none;
   `,bar:e`
@@ -26,7 +26,7 @@ import{a as V,b as S,c as N,d as C,e as E}from"./chunks/chunk-LN542BYH.js";impor
     padding: 0 20px;
     border-radius: 20px;
     transform-origin: top center;
-    ${I}
+    ${H}
   `,brand:e`
     display: flex;
     align-items: center;
@@ -111,7 +111,21 @@ import{a as V,b as S,c as N,d as C,e as E}from"./chunks/chunk-LN542BYH.js";impor
     padding: 9px 14px;
     border-radius: 18px;
     transform-origin: top center;
-    ${I}
+    ${H}
+  `,chatBar:e`
+    position: relative;
+    inset: auto;
+    flex: none;
+    padding: 6px 10px;
+
+    & .espet-logomark {
+      width: 32px;
+      height: 32px;
+    }
+
+    @container mobile-chat (max-height: 260px) {
+      display: none;
+    }
   `,dock:e`
     position: fixed;
     bottom: calc(14px + env(safe-area-inset-bottom, 0px));
@@ -125,7 +139,7 @@ import{a as V,b as S,c as N,d as C,e as E}from"./chunks/chunk-LN542BYH.js";impor
     gap: 2px;
     padding: 8px;
     border-radius: 22px;
-    ${I}
+    ${H}
     background: rgba(255, 255, 255, 0.08);
     @media (max-width: 360px) {
       & > div {
@@ -133,6 +147,13 @@ import{a as V,b as S,c as N,d as C,e as E}from"./chunks/chunk-LN542BYH.js";impor
         padding-inline: 4px;
       }
     }
+  `,chatDock:e`
+    position: relative;
+    inset: auto;
+    flex: none;
+    order: 1;
+    max-width: 100%;
+    align-self: center;
   `,dockBtn:e`
     position: relative;
     display: flex;
@@ -177,18 +198,43 @@ import{a as V,b as S,c as N,d as C,e as E}from"./chunks/chunk-LN542BYH.js";impor
     flex-direction: column;
     align-items: center;
     gap: 2px;
-  `}));function J(){let e=k();return(0,t.jsx)(g.span,{className:"espet-logomark",whileHover:e?void 0:{scale:1.12,rotate:-4},whileTap:e?void 0:{scale:.92},transition:{type:"spring",stiffness:400,damping:12},children:(0,t.jsx)("img",{src:"/static/brand/espet_logo.jpg",alt:"ESPET logo",width:46,height:46})})}function pe(){let[e,d]=(0,A.useState)(!1);return(0,A.useEffect)(()=>{let p=()=>d(window.scrollY>28);return p(),window.addEventListener("scroll",p,{passive:!0}),()=>window.removeEventListener("scroll",p)},[]),e}function de({active:e,onClick:d,label:p,icon:i}){let{styles:r,cx:x}=K(),s=k();return(0,t.jsxs)(g.button,{type:"button",className:x(r.link,e&&r.linkActive),onClick:d,"aria-current":e?"page":void 0,"aria-label":p,title:p,whileHover:s?void 0:{scale:1.05,y:-1},whileTap:s?void 0:{scale:.94},transition:{type:"spring",stiffness:420,damping:24},children:[e&&(0,t.jsx)(g.span,{layoutId:"espet-nav-pill",className:r.activePill,transition:s?{duration:0}:{type:"spring",stiffness:380,damping:30}}),(0,t.jsxs)("span",{className:r.linkLabel,children:[(0,t.jsx)(M,{name:i,size:17}),(0,t.jsx)("span",{className:r.linkText,children:p})]})]})}function Q({current:e,onNavigate:d,mobileAction:p}){let{styles:i,cx:r}=K(),x=z(),s=k(),u={scale:pe()&&!s?.97:1},b=a=>s?{duration:0}:{type:"spring",stiffness:260,damping:22,delay:a},B=$.map(a=>({id:a.id,label:a.label,icon:a.icon,active:e===a.id}));return x?(0,t.jsxs)(t.Fragment,{children:[(0,t.jsx)("div",{className:i.spacer}),(0,t.jsxs)(g.div,{className:i.mbar,initial:s?!1:{y:-80,opacity:0},animate:{y:0,opacity:1,...u},transition:b(0),style:{transformOrigin:"top center"},children:[(0,t.jsxs)("div",{className:i.brand,onClick:()=>d("overview"),children:[(0,t.jsx)(J,{}),(0,t.jsxs)("div",{children:[(0,t.jsx)("div",{className:i.brandName,children:"ESPET"}),(0,t.jsx)("div",{className:i.brandSub,children:C(e).title})]})]}),p]}),(0,t.jsx)(g.nav,{className:i.dock,"aria-label":"Primary",initial:s?!1:{y:90,opacity:0},animate:{y:0,opacity:1},transition:b(.05),children:B.map(a=>(0,t.jsxs)(g.div,{className:r(i.dockBtn,a.active&&i.dockActive),onClick:()=>d(a.id),whileHover:s?void 0:{scale:1.06},whileTap:s?void 0:{scale:.86},transition:{type:"spring",stiffness:460,damping:22},children:[a.active&&(0,t.jsx)(g.span,{layoutId:"espet-dock-pill",className:i.dockPill,transition:s?{duration:0}:{type:"spring",stiffness:380,damping:28}}),(0,t.jsxs)("span",{className:i.dockLabel,children:[(0,t.jsx)(M,{name:a.icon,size:20}),(0,t.jsx)("span",{children:a.label})]})]},a.id))})]}):(0,t.jsxs)(t.Fragment,{children:[(0,t.jsx)("div",{className:i.spacer}),(0,t.jsxs)(g.div,{className:i.bar,initial:s?!1:{y:-90,opacity:0},animate:{y:0,opacity:1,...u},transition:b(0),children:[(0,t.jsxs)("div",{className:i.brand,onClick:()=>d("overview"),children:[(0,t.jsx)(J,{}),(0,t.jsxs)("div",{children:[(0,t.jsx)("div",{className:i.brandName,children:"ESPET"}),(0,t.jsx)("div",{className:i.brandSub,children:"Control Center"})]})]}),(0,t.jsx)("nav",{className:i.nav,"aria-label":"Primary",children:$.map(a=>(0,t.jsx)(de,{active:e===a.id,onClick:()=>d(a.id),label:a.label,icon:a.icon},a.id))})]})]})}var X=n(c(),1),h={accent:"#e5e5e5",blue:"#93c5fd",success:"#8fd9ae",warning:"#e6cf94",danger:"#eda7a7",successBg:"rgba(143, 217, 174, 0.10)",warningBg:"rgba(230, 207, 148, 0.10)",dangerBg:"rgba(237, 167, 167, 0.10)",successBorder:"rgba(143, 217, 174, 0.28)",warningBorder:"rgba(230, 207, 148, 0.28)",dangerBorder:"rgba(237, 167, 167, 0.28)",violet:"#a3a3a3",amber:"#d4d4d4",red:"#a3a3a3",bg:"#050505",elevated:"#101010",text:"#f5f5f5",textMuted:"#a3a3a3",textDim:"#737373",border:"rgba(255,255,255,0.08)",glass:"rgba(255,255,255,0.055)",glassStrong:"rgba(255,255,255,0.08)"},ce={algorithm:H.darkAlgorithm,token:{colorPrimary:h.accent,colorInfo:"#d4d4d4",colorSuccess:h.success,colorWarning:h.warning,colorError:h.danger,colorBgBase:h.bg,colorBgContainer:h.elevated,borderRadius:14,controlHeight:40,fontFamily:'Outfit, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',fontFamilyCode:"'JetBrains Mono', ui-monospace, monospace",fontSize:15},components:{Modal:{contentBg:"#0d0d0d",headerBg:"#0d0d0d"},Message:{contentBg:"#141414"},Card:{colorBgContainer:"rgba(255,255,255,0.055)"},Segmented:{itemSelectedBg:"rgba(147, 197, 253, 0.22)",itemSelectedColor:"#dbeafe"},Radio:{colorPrimary:"rgba(147, 197, 253, 0.5)",buttonSolidCheckedBg:"rgba(147, 197, 253, 0.22)",buttonSolidCheckedColor:"#dbeafe",buttonSolidCheckedBorderColor:"rgba(147, 197, 253, 0.35)"},Button:{paddingInline:18,paddingInlineSM:12,paddingInlineLG:26,controlHeight:40,controlHeightSM:30,fontWeight:500}}};function P({children:e}){return(0,X.jsx)(_,{appearance:"dark",themeMode:"dark",theme:ce,children:e})}var o=n(c(),1),Z={overview:(0,l.lazy)(()=>import("./chunks/Home-TSCY7POE.js").then(e=>({default:e.HomeView}))),cloud:(0,l.lazy)(()=>import("./chunks/Cloud-DUQIR5UA.js").then(e=>({default:e.CloudView}))),chat:(0,l.lazy)(()=>import("./chunks/Chat-HB5WJ25J.js").then(e=>({default:e.ChatView}))),camera:(0,l.lazy)(()=>import("./chunks/Camera-T4BPC6IP.js").then(e=>({default:e.CameraView}))),assistant:(0,l.lazy)(()=>import("./chunks/AssistantPage-LOHVPGMI.js").then(e=>({default:e.AssistantPage}))),system:(0,l.lazy)(()=>import("./chunks/SystemPage-JZQAVGJL.js").then(e=>({default:e.SystemPage})))},me=y(({css:e})=>({shell:e`
+  `}));function te(){let e=P();return(0,t.jsx)(x.span,{className:"espet-logomark",whileHover:e?void 0:{scale:1.12,rotate:-4},whileTap:e?void 0:{scale:.92},transition:{type:"spring",stiffness:400,damping:12},children:(0,t.jsx)("img",{src:"/static/brand/espet_logo.jpg",alt:"ESPET logo",width:46,height:46})})}function fe(){let[e,p]=(0,L.useState)(!1);return(0,L.useEffect)(()=>{let s=()=>p(window.scrollY>28);return s(),window.addEventListener("scroll",s,{passive:!0}),()=>window.removeEventListener("scroll",s)},[]),e}function be({active:e,onClick:p,label:s,icon:o}){let{styles:f,cx:d}=ae(),l=P();return(0,t.jsxs)(x.button,{type:"button",className:d(f.link,e&&f.linkActive),onClick:p,"aria-current":e?"page":void 0,"aria-label":s,title:s,whileHover:l?void 0:{scale:1.05,y:-1},whileTap:l?void 0:{scale:.94},transition:{type:"spring",stiffness:420,damping:24},children:[e&&(0,t.jsx)(x.span,{layoutId:"espet-nav-pill",className:f.activePill,transition:l?{duration:0}:{type:"spring",stiffness:380,damping:30}}),(0,t.jsxs)("span",{className:f.linkLabel,children:[(0,t.jsx)(O,{name:o,size:17}),(0,t.jsx)("span",{className:f.linkText,children:s})]})]})}function oe({current:e,onNavigate:p,mobileAction:s}){let{styles:o,cx:f}=ae(),d=M(),l=P(),S={scale:fe()&&!l?.97:1},w=i=>l?{duration:0}:{type:"spring",stiffness:260,damping:22,delay:i},u=ee.map(i=>({id:i.id,label:i.label,icon:i.icon,active:e===i.id}));if(d){let i=e==="chat";return(0,t.jsxs)(t.Fragment,{children:[!i&&(0,t.jsx)("div",{className:o.spacer}),(0,t.jsxs)(x.div,{className:f(o.mbar,i&&o.chatBar),initial:l?!1:{y:-80,opacity:0},animate:{y:0,opacity:1,...S},transition:w(0),style:{transformOrigin:"top center"},children:[(0,t.jsxs)("div",{className:o.brand,onClick:()=>p("overview"),children:[(0,t.jsx)(te,{}),(0,t.jsxs)("div",{children:[(0,t.jsx)("div",{className:o.brandName,children:"ESPET"}),(0,t.jsx)("div",{className:o.brandSub,children:T(e).title})]})]}),s]}),(0,t.jsx)(x.nav,{className:f(o.dock,i&&o.chatDock,i&&"espet-mobile-chat-dock"),"aria-label":"Primary",initial:l?!1:{y:90,opacity:0},animate:{y:0,opacity:1},transition:w(.05),children:u.map(c=>(0,t.jsxs)(x.div,{className:f(o.dockBtn,c.active&&o.dockActive),onClick:()=>p(c.id),whileHover:l?void 0:{scale:1.06},whileTap:l?void 0:{scale:.86},transition:{type:"spring",stiffness:460,damping:22},children:[c.active&&(0,t.jsx)(x.span,{layoutId:"espet-dock-pill",className:o.dockPill,transition:l?{duration:0}:{type:"spring",stiffness:380,damping:28}}),(0,t.jsxs)("span",{className:o.dockLabel,children:[(0,t.jsx)(O,{name:c.icon,size:20}),(0,t.jsx)("span",{children:c.label})]})]},c.id))})]})}return(0,t.jsxs)(t.Fragment,{children:[(0,t.jsx)("div",{className:o.spacer}),(0,t.jsxs)(x.div,{className:o.bar,initial:l?!1:{y:-90,opacity:0},animate:{y:0,opacity:1,...S},transition:w(0),children:[(0,t.jsxs)("div",{className:o.brand,onClick:()=>p("overview"),children:[(0,t.jsx)(te,{}),(0,t.jsxs)("div",{children:[(0,t.jsx)("div",{className:o.brandName,children:"ESPET"}),(0,t.jsx)("div",{className:o.brandSub,children:"Control Center"})]})]}),(0,t.jsx)("nav",{className:o.nav,"aria-label":"Primary",children:ee.map(i=>(0,t.jsx)(be,{active:e===i.id,onClick:()=>p(i.id),label:i.label,icon:i.icon},i.id))})]})]})}var ie=r(g(),1),k={accent:"#e5e5e5",blue:"#93c5fd",success:"#8fd9ae",warning:"#e6cf94",danger:"#eda7a7",successBg:"rgba(143, 217, 174, 0.10)",warningBg:"rgba(230, 207, 148, 0.10)",dangerBg:"rgba(237, 167, 167, 0.10)",successBorder:"rgba(143, 217, 174, 0.28)",warningBorder:"rgba(230, 207, 148, 0.28)",dangerBorder:"rgba(237, 167, 167, 0.28)",violet:"#a3a3a3",amber:"#d4d4d4",red:"#a3a3a3",bg:"#050505",elevated:"#101010",text:"#f5f5f5",textMuted:"#a3a3a3",textDim:"#737373",border:"rgba(255,255,255,0.08)",glass:"rgba(255,255,255,0.055)",glassStrong:"rgba(255,255,255,0.08)"},xe={algorithm:U.darkAlgorithm,token:{colorPrimary:k.accent,colorInfo:"#d4d4d4",colorSuccess:k.success,colorWarning:k.warning,colorError:k.danger,colorBgBase:k.bg,colorBgContainer:k.elevated,borderRadius:14,controlHeight:40,fontFamily:'Outfit, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',fontFamilyCode:"'JetBrains Mono', ui-monospace, monospace",fontSize:15},components:{Modal:{contentBg:"#0d0d0d",headerBg:"#0d0d0d"},Message:{contentBg:"#141414"},Card:{colorBgContainer:"rgba(255,255,255,0.055)"},Segmented:{itemSelectedBg:"rgba(147, 197, 253, 0.22)",itemSelectedColor:"#dbeafe"},Radio:{colorPrimary:"rgba(147, 197, 253, 0.5)",buttonSolidCheckedBg:"rgba(147, 197, 253, 0.22)",buttonSolidCheckedColor:"#dbeafe",buttonSolidCheckedBorderColor:"rgba(147, 197, 253, 0.35)"},Button:{paddingInline:18,paddingInlineSM:12,paddingInlineLG:26,controlHeight:40,controlHeightSM:30,fontWeight:500}}};function R({children:e}){return(0,ie.jsx)(J,{appearance:"dark",themeMode:"dark",theme:xe,children:e})}var a=r(g(),1),ne={overview:(0,n.lazy)(()=>import("./chunks/Home-INGJRRDO.js").then(e=>({default:e.HomeView}))),cloud:(0,n.lazy)(()=>import("./chunks/Cloud-252ZQARD.js").then(e=>({default:e.CloudView}))),chat:(0,n.lazy)(()=>import("./chunks/Chat-JBTTORQO.js").then(e=>({default:e.ChatView}))),camera:(0,n.lazy)(()=>import("./chunks/Camera-VPLYTUFQ.js").then(e=>({default:e.CameraView}))),assistant:(0,n.lazy)(()=>import("./chunks/AssistantPage-22KQXM5B.js").then(e=>({default:e.AssistantPage}))),system:(0,n.lazy)(()=>import("./chunks/SystemPage-36XSMKVI.js").then(e=>({default:e.SystemPage})))},ue=A(({css:e})=>({shell:e`
     position: relative;
     z-index: 1;
     min-height: 100dvh;
     display: flex;
     flex-direction: column;
+  `,mobileChatShell:e`
+    position: fixed;
+    inset-inline: 0;
+    top: var(--chat-viewport-top, 0px);
+    height: var(--chat-viewport-height, 100dvh);
+    min-height: 0;
+    overflow: clip;
+    gap: 6px;
+    padding:
+      max(6px, env(safe-area-inset-top, 0px))
+      max(10px, env(safe-area-inset-right, 0px))
+      max(6px, env(safe-area-inset-bottom, 0px))
+      max(10px, env(safe-area-inset-left, 0px));
+    container: mobile-chat / size;
+
+    &:has(.espet-chat-composer textarea:focus) .espet-mobile-chat-dock {
+      display: none;
+    }
   `,content:e`
     flex: 1 1 auto;
     width: 100%;
     max-width: 1080px;
     margin: 0 auto;
     padding: 22px 22px 90px;
+  `,mobileChatContent:e`
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
   `,head:e`
     margin-bottom: 18px;
     h1 {
@@ -218,4 +264,4 @@ import{a as V,b as S,c as N,d as C,e as E}from"./chunks/chunk-LN542BYH.js";impor
     font-weight: 600;
   `,footSep:e`
     color: #3f3f46;
-  `}));function ee(){return E(location.hash.replace(/^#/,"")||"overview")}function te(){return(0,o.jsx)("form",{action:"/logout",method:"post",children:(0,o.jsx)(w,{type:"text",size:"small",htmlType:"submit",children:"Sign out"})})}function ge(){let{styles:e}=me(),{anyDirty:d,clearAllDirty:p,confirm:i}=W(),[r,x]=(0,l.useState)(ee),s=(0,l.useRef)(d);s.current=d,(0,l.useEffect)(()=>{location.hash||location.replace("#overview");let a=()=>x(ee());return window.addEventListener("hashchange",a),()=>window.removeEventListener("hashchange",a)},[]);let L=a=>{let F=E(a);F.view===r.view&&F.section===r.section||(s.current?i({title:"Unsaved changes",message:"You have unsaved edits on this page. Leave anyway?",okLabel:"Discard & leave",danger:!0}).then(se=>{se&&(p(),location.hash=a)}):location.hash=a)},u=C(r.view),b=z(),B=Z[r.view]??Z.overview;return(0,o.jsxs)("div",{className:e.shell,children:[(0,o.jsx)(U,{}),(0,o.jsx)(Q,{current:r.view,onNavigate:L,mobileAction:b?(0,o.jsx)(te,{}):void 0}),(0,o.jsxs)("main",{className:e.content,id:"view-root",style:b?{paddingBottom:"calc(96px + env(safe-area-inset-bottom, 0px))"}:void 0,children:[r.view!=="chat"&&(0,o.jsxs)("header",{className:e.head,children:[(0,o.jsx)("h1",{children:u.title}),(0,o.jsx)("p",{children:u.subtitle})]}),(0,o.jsx)(l.Suspense,{fallback:(0,o.jsx)(v,{style:{background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.1)"},children:(0,o.jsx)(Y,{justify:"center",style:{padding:48},children:(0,o.jsx)(G,{tip:"Loading\u2026",size:"large"})})}),children:(0,o.jsx)(B,{section:r.section})})]}),!b&&(0,o.jsxs)("footer",{className:e.footer,children:[(0,o.jsx)("span",{className:e.footBrand,children:"ESPET Control Center"}),(0,o.jsx)("span",{className:e.footSep,children:"\xB7"}),(0,o.jsx)(te,{})]})]})}function ae(){return(0,o.jsx)(P,{children:(0,o.jsx)(D,{children:(0,o.jsx)(q,{children:(0,o.jsx)(ge,{})})})})}var oe=n(T(),1);var m=n(c(),1),be={password:"Incorrect master password.",retry:"Too many attempts. Try again in one minute.",setup:"Set DASHBOARD_MASTER_PASSWORD in the backend environment, then restart ESPET."};function ie(){let[e,d]=(0,oe.useState)(!1),p=be[new URLSearchParams(location.search).get("error")??""];return(0,m.jsx)(P,{children:(0,m.jsx)("main",{className:"espet-login",children:(0,m.jsx)(v,{className:"espet-login-card",children:(0,m.jsxs)("form",{method:"post",action:"/login",onSubmit:()=>d(!0),children:[(0,m.jsx)("img",{src:"/static/brand/espet_logo.jpg",alt:"",width:"48",height:"48"}),(0,m.jsx)("h1",{children:"Sign in to ESPET"}),p&&(0,m.jsx)(O,{type:"error",message:p,showIcon:!0}),(0,m.jsx)("label",{htmlFor:"master-password",children:"Master password"}),(0,m.jsx)(j.Password,{id:"master-password",name:"password",autoComplete:"current-password",required:!0,size:"large"}),(0,m.jsx)(w,{type:"primary",htmlType:"submit",size:"large",loading:e,block:!0,children:"Sign in"})]})})})})}var R=n(c(),1),ne=document.getElementById("root");ne&&(0,re.createRoot)(ne).render(location.pathname==="/login"?(0,R.jsx)(ie,{}):(0,R.jsx)(ae,{}));
+  `}));function re(){return D(location.hash.replace(/^#/,"")||"overview")}function se(){return(0,a.jsx)("form",{action:"/logout",method:"post",children:(0,a.jsx)(N,{type:"text",size:"small",htmlType:"submit",children:"Sign out"})})}function ve(){let{styles:e,cx:p}=ue(),{anyDirty:s,clearAllDirty:o,confirm:f}=Q(),[d,l]=(0,n.useState)(re),I=(0,n.useRef)(s);I.current=s,(0,n.useEffect)(()=>{location.hash||location.replace("#overview");let m=()=>l(re());return window.addEventListener("hashchange",m),()=>window.removeEventListener("hashchange",m)},[]);let S=m=>{let b=D(m);b.view===d.view&&b.section===d.section||(I.current?f({title:"Unsaved changes",message:"You have unsaved edits on this page. Leave anyway?",okLabel:"Discard & leave",danger:!0}).then(y=>{y&&(o(),location.hash=m)}):location.hash=m)},w=T(d.view),u=M(),i=u&&d.view==="cloud",c=u&&d.view==="chat",j=(0,n.useRef)(null);(0,n.useLayoutEffect)(()=>{let m=j.current,b=window.visualViewport;if(!c||!m||!b)return;let y=0,G=()=>{y=0,b.scale===1&&(m.style.setProperty("--chat-viewport-height",`${b.height}px`),m.style.setProperty("--chat-viewport-top",`${Math.max(0,b.offsetTop)}px`))},C=()=>{y||(y=requestAnimationFrame(G))};return G(),b.addEventListener("resize",C),b.addEventListener("scroll",C),()=>{b.removeEventListener("resize",C),b.removeEventListener("scroll",C),cancelAnimationFrame(y),m.style.removeProperty("--chat-viewport-height"),m.style.removeProperty("--chat-viewport-top")}},[c]);let ge=ne[d.view]??ne.overview;return(0,a.jsxs)("div",{className:p(e.shell,c&&e.mobileChatShell),ref:c?j:void 0,children:[(0,a.jsx)(Z,{}),(0,a.jsx)(oe,{current:d.view,onNavigate:S,mobileAction:u?(0,a.jsx)(se,{}):void 0}),(0,a.jsxs)("main",{className:p(e.content,c&&e.mobileChatContent),id:"view-root",style:u&&!c?{paddingBottom:"calc(96px + env(safe-area-inset-bottom, 0px))"}:void 0,children:[d.view!=="chat"&&(0,a.jsxs)("header",{className:e.head,children:[(0,a.jsx)("h1",{children:w.title}),!i&&(0,a.jsx)("p",{children:w.subtitle})]}),(0,a.jsx)(n.Suspense,{fallback:(0,a.jsx)(z,{style:{background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.1)"},children:(0,a.jsx)(W,{justify:"center",style:{padding:48},children:(0,a.jsx)($,{tip:"Loading\u2026",size:"large"})})}),children:(0,a.jsx)(ge,{section:d.section})})]}),!u&&(0,a.jsxs)("footer",{className:e.footer,children:[(0,a.jsx)("span",{className:e.footBrand,children:"ESPET Control Center"}),(0,a.jsx)("span",{className:e.footSep,children:"\xB7"}),(0,a.jsx)(se,{})]})]})}function le(){return(0,a.jsx)(R,{children:(0,a.jsx)(_,{children:(0,a.jsx)(X,{children:(0,a.jsx)(ve,{})})})})}var pe=r(F(),1);var h=r(g(),1),we={password:"Incorrect master password.",retry:"Too many attempts. Try again in one minute.",setup:"Set DASHBOARD_MASTER_PASSWORD in the backend environment, then restart ESPET."};function de(){let[e,p]=(0,pe.useState)(!1),s=we[new URLSearchParams(location.search).get("error")??""];return(0,h.jsx)(R,{children:(0,h.jsx)("main",{className:"espet-login",children:(0,h.jsx)(z,{className:"espet-login-card",children:(0,h.jsxs)("form",{method:"post",action:"/login",onSubmit:()=>p(!0),children:[(0,h.jsx)("img",{src:"/static/brand/espet_logo.jpg",alt:"",width:"48",height:"48"}),(0,h.jsx)("h1",{children:"Sign in to ESPET"}),s&&(0,h.jsx)(V,{type:"error",message:s,showIcon:!0}),(0,h.jsx)("label",{htmlFor:"master-password",children:"Master password"}),(0,h.jsx)(q.Password,{id:"master-password",name:"password",autoComplete:"current-password",required:!0,size:"large"}),(0,h.jsx)(N,{type:"primary",htmlType:"submit",size:"large",loading:e,block:!0,children:"Sign in"})]})})})})}var Y=r(g(),1),ce=document.getElementById("root");ce&&(0,me.createRoot)(ce).render(location.pathname==="/login"?(0,Y.jsx)(de,{}):(0,Y.jsx)(le,{}));

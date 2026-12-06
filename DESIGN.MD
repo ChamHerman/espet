@@ -107,8 +107,8 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
 - Floating nav pill: fixed `top 14px`, **centered with `width: fit-content`**
   (`left/right: 16px; margin-inline: auto`), height 70, radius 20 — brand +
   items only, no empty stretch, no status chips. Reserve space with
-  `--espet-nav-h` (98 px desktop / 88 px mobile) — the GlassNav spacer, Chat
-  height, and section `scroll-margin-top` all consume it.
+  `--espet-nav-h` (98 px desktop / 88 px mobile) — the GlassNav spacer, desktop
+  Chat height, and section `scroll-margin-top` consume it.
   **Compact tier (820-1079 px)**: nav items render icon-only (`padding 8px 10px`;
   label text hidden, `aria-label`/`title` kept) so the pill's minimum content
   stays ≈430 px and can never paint past the glass. The bar also carries
@@ -148,6 +148,10 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   rail drops labels at **1024 px**; below **400 px** dock items narrow to
   `min-width: 46px; padding 6px 8px` so six tabs fit a 360 px screen; content
   grids collapse at 720/860.
+- **Mobile Chat**: Put the compact brand bar, conversation, composer, and
+  dock in one safe-area-aware column fitted to the visible viewport. Only
+  the conversation history scrolls. Hide the dock while the input is focused
+  and hide the brand bar at visible heights of 260 px or less.
 
 ## 5. Motion (`motion` — "motion/react")
 
@@ -168,6 +172,17 @@ Both cards stay visible during recovery. The Wi-Fi hint explains how to reuse sa
 credentials. Leaving the backend field blank preserves the saved URL. The
 **Use automatic LAN discovery** checkbox explicitly clears it and disables the URL
 input. For older backend-only firmware the Wi-Fi card explains why editing is disabled.
+
+### Mobile Cloud and Chat
+
+- **Cloud**: Keep field labels and live status visible. Move section and field
+  help into adjacent info buttons that work on tap and keyboard focus. Keep
+  Reload, Hybrid Mode help, and the primary **Save & Restart** on one row at
+  320 px. Desktop keeps the full labels and inline help.
+- **Chat**: Use a single connection row with a 12 px status chip and labeled
+  36 px icon buttons, a short 12 px notice, and 13 px message text with 24 px
+  avatars. The composer stays visible below history; use 16 px input text to
+  prevent focus zoom and allow up to two rows before the input scrolls.
 
 ### Personality & Behavior
 
@@ -252,9 +267,9 @@ footer stays put.
 
 - **Sign-in**: Center a single glass card on the standard canvas, with the
   ESPET mark, a labeled password input, and a dim-blue primary button. Show
-  sign-in errors inside the card. Place Sign out in the top glass bar on all
-  mobile dashboard pages and in the footer on desktop. Leave enough space
-  after the final content to clear the bottom dock, including the safe area.
+  sign-in errors inside the card. Place Sign out in the top glass bar on
+  mobile dashboard pages and in the footer on desktop. On scrolling pages,
+  leave enough space after the final content to clear the dock and safe area.
 - **Card** (`ui.tsx`): glass fill + hairline + radius 16; `hover` prop adds the
   lift + brighter border.
 - **Badge/Chip**: pill, 13 px, semantic tone (`ui.tsx` `Badge` tone

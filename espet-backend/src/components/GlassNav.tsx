@@ -4,9 +4,9 @@
    the container being edited. Spring entrance, gentle shrink on scroll,
    magic-move pill under the active item (layoutId). Assistant and System are
    single scroll pages — no dropdowns.
-   Mobile (<820px): floating top brand pill + fixed bottom glass dock with
-   spring tap feedback; direct navigation. Between 820 and 1080 px the pill
-   renders icon-only links so its content can never paint past the glass. */
+   Mobile (<820px): glass brand bar + bottom dock with spring tap feedback
+   and direct navigation. Both float except on Chat, where they sit in flow.
+   Between 820 and 1080 px the pill renders icon-only links. */
 
 import { motion, useReducedMotion } from "motion/react";
 import { createStyles } from "antd-style";
@@ -154,6 +154,21 @@ const useS = createStyles(({ css }) => ({
     transform-origin: top center;
     ${GLASS}
   `,
+  chatBar: css`
+    position: relative;
+    inset: auto;
+    flex: none;
+    padding: 6px 10px;
+
+    & .espet-logomark {
+      width: 32px;
+      height: 32px;
+    }
+
+    @container mobile-chat (max-height: 260px) {
+      display: none;
+    }
+  `,
   dock: css`
     position: fixed;
     bottom: calc(14px + env(safe-area-inset-bottom, 0px));
@@ -175,6 +190,14 @@ const useS = createStyles(({ css }) => ({
         padding-inline: 4px;
       }
     }
+  `,
+  chatDock: css`
+    position: relative;
+    inset: auto;
+    flex: none;
+    order: 1;
+    max-width: 100%;
+    align-self: center;
   `,
   dockBtn: css`
     position: relative;
@@ -323,11 +346,12 @@ export function GlassNav({
   }));
 
   if (isMobile) {
+    const chat = current === "chat";
     return (
       <>
-        <div className={styles.spacer} />
+        {!chat && <div className={styles.spacer} />}
         <motion.div
-          className={styles.mbar}
+          className={cx(styles.mbar, chat && styles.chatBar)}
           initial={reduce ? false : { y: -80, opacity: 0 }}
           animate={{ y: 0, opacity: 1, ...shrink }}
           transition={entrance(0)}
@@ -343,7 +367,7 @@ export function GlassNav({
           {mobileAction}
         </motion.div>
         <motion.nav
-          className={styles.dock}
+          className={cx(styles.dock, chat && styles.chatDock, chat && "espet-mobile-chat-dock")}
           aria-label="Primary"
           initial={reduce ? false : { y: 90, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}

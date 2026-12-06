@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { StatusChip } from "../components/StatusChips";
 import { useApp } from "../store";
+import { useIsMobile } from "../ui";
 
 const CHAT_KEY = "espet.chat.v1";
 const LOAD_TIMEOUT_MS = 60000;
@@ -39,6 +40,12 @@ const useS = createStyles(({ css }) => ({
     flex-direction: column;
     height: calc(100dvh - var(--espet-nav-h) - 32px);
     min-height: 420px;
+    @media (max-width: 819px) {
+      flex: 1 1 0;
+      min-height: 0;
+      height: auto;
+      gap: 4px;
+    }
   `,
   head: css`
     display: flex;
@@ -46,6 +53,30 @@ const useS = createStyles(({ css }) => ({
     justify-content: space-between;
     gap: 12px;
     padding: 10px 2px;
+    @media (max-width: 819px) {
+      flex: none;
+      gap: 6px;
+      padding: 0;
+      & button {
+        width: 36px;
+        height: 36px;
+      }
+    }
+  `,
+  mobileStatus: css`
+    && {
+      padding: 3px 8px;
+      font-size: 12px;
+    }
+  `,
+  mobileAlert: css`
+    && {
+      flex: none;
+      padding: 4px 8px;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 1.3;
+    }
   `,
   list: css`
     flex: 1 1 auto;
@@ -55,11 +86,24 @@ const useS = createStyles(({ css }) => ({
     gap: 14px;
     padding: 8px 4px 16px;
     scroll-behavior: smooth;
+    @media (max-width: 819px) {
+      flex: 1 1 0;
+      min-height: 0;
+      overscroll-behavior-y: contain;
+      scroll-behavior: auto;
+      gap: 8px;
+      padding: 2px 0 4px;
+    }
   `,
   row: css`
     display: flex;
     gap: 10px;
     max-width: 860px;
+    @media (max-width: 819px) {
+      flex: none;
+      gap: 6px;
+      max-width: 100%;
+    }
   `,
   rowUser: css`
     margin-left: auto;
@@ -72,6 +116,14 @@ const useS = createStyles(({ css }) => ({
     color: #e8e8e8;
     max-width: 78%;
     word-break: break-word;
+    @media (max-width: 819px) {
+      min-width: 0;
+      max-width: 90%;
+      padding: 6px 9px;
+      font-size: 13px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
   `,
   agentBubble: css`
     background: rgba(255, 255, 255, 0.06);
@@ -97,6 +149,15 @@ const useS = createStyles(({ css }) => ({
     background: rgba(255, 255, 255, 0.06);
     backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.1);
+    @media (max-width: 819px) {
+      flex: none;
+      gap: 6px;
+      padding: 6px;
+      & textarea {
+        min-width: 0;
+        font-size: 16px;
+      }
+    }
   `,
   logo: css`
     width: 40px;
@@ -130,6 +191,7 @@ function getWsChatUrl(): string {
 export function ChatView() {
   const { toast } = useApp();
   const { styles, cx } = useS();
+  const mobile = useIsMobile();
   const [msgs, setMsgs] = useState<ChatMsg[]>(load);
   const [status, setStatus] = useState<"idle" | "connecting" | "open" | "closed">(
     "idle"
@@ -143,10 +205,24 @@ export function ChatView() {
   const idRef = useRef(0);
   const pendingRef = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const atTailRef = useRef(true);
 
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    const list = listRef.current;
+    if (!list) return;
+    atTailRef.current = true;
+    list.scrollTo({ top: list.scrollHeight });
   }, [msgs, pending]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!mobile || !list) return;
+    const observer = new ResizeObserver(() => {
+      if (atTailRef.current) list.scrollTop = list.scrollHeight;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [mobile]);
 
   const push = useCallback((m: Omit<ChatMsg, "id" | "ts">) => {
     setMsgs((prev) => {
@@ -294,20 +370,27 @@ export function ChatView() {
     }
   };
 
+  const connectLabel = status === "open" ? "Reconnect" : "Connect";
+
   return (
     <div className={styles.wrap}>
       <div className={styles.head}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div className={`espet-logomark ${styles.logo}`}>
-            <img src="/static/brand/espet_logo.jpg" alt="ESPET logo" width={40} height={40} />
-          </div>
-          <div>
-            <div style={{ fontWeight: 600 }}>ESPET · Desktop Console</div>
-            <div style={{ fontSize: 12, color: "#737373" }} className="espet-mono">
-              channel: cloud_link · session: dashboard
-            </div>
-          </div>
+          {!mobile && (
+            <>
+              <div className={`espet-logomark ${styles.logo}`}>
+                <img src="/static/brand/espet_logo.jpg" alt="ESPET logo" width={40} height={40} />
+              </div>
+              <div>
+                <div style={{ fontWeight: 600 }}>ESPET · Desktop Console</div>
+                <div style={{ fontSize: 12, color: "#737373" }} className="espet-mono">
+                  channel: cloud_link · session: dashboard
+                </div>
+              </div>
+            </>
+          )}
           <StatusChip
+            className={mobile ? styles.mobileStatus : undefined}
             tone={
               status !== "open"
                 ? "danger"
@@ -323,13 +406,18 @@ export function ChatView() {
                 : "Gateway Offline"
               : deviceOnline
               ? "ESP32 Online"
-              : "ESP32 Offline (Gateway ready)"}
+              : mobile ? "ESP32 Offline" : "ESP32 Offline (Gateway ready)"}
           </StatusChip>
         </div>
         <Space>
           {msgs.length > 0 && (
-            <Button size="small" onClick={clearChat} icon={<Icon name="trash" size={14} />}>
-              Clear
+            <Button
+              size="small"
+              onClick={clearChat}
+              icon={<Icon name="trash" size={14} />}
+              aria-label={mobile ? "Clear" : undefined}
+            >
+              {!mobile && "Clear"}
             </Button>
           )}
           <Tooltip title="Reconnect to cloud chat gateway">
@@ -338,8 +426,9 @@ export function ChatView() {
               type={status === "open" ? "default" : "primary"}
               icon={<Icon name="refresh" size={14} />}
               onClick={connect}
+              aria-label={mobile ? connectLabel : undefined}
             >
-              {status === "open" ? "Reconnect" : "Connect"}
+              {!mobile && connectLabel}
             </Button>
           </Tooltip>
         </Space>
@@ -347,26 +436,40 @@ export function ChatView() {
 
       {status === "open" && !deviceOnline && (
         <Alert
-          style={{ marginBottom: 8 }}
+          className={mobile ? styles.mobileAlert : undefined}
+          style={mobile ? undefined : { marginBottom: 8 }}
           type="warning"
           showIcon
-          message="ESP32 is offline. Turn it on and make sure it is connected to Wi-Fi."
+          message={mobile
+            ? "Turn on ESP32 and connect it to Wi-Fi."
+            : "ESP32 is offline. Turn it on and make sure it is connected to Wi-Fi."}
         />
       )}
       {status !== "open" && (
         <Alert
-          style={{ marginBottom: 8 }}
+          className={mobile ? styles.mobileAlert : undefined}
+          style={mobile ? undefined : { marginBottom: 8 }}
           type={status === "connecting" ? "info" : "error"}
           showIcon
           message={
             status === "connecting"
-              ? "Connecting to the local gateway…"
-              : "Disconnected from the local gateway. Reconnecting…"
+              ? mobile ? "Connecting to gateway…" : "Connecting to the local gateway…"
+              : mobile ? "Gateway disconnected. Reconnecting…" : "Disconnected from the local gateway. Reconnecting…"
           }
         />
       )}
 
-      <div className={styles.list} ref={listRef}>
+      <div
+        className={styles.list}
+        ref={listRef}
+        role={mobile ? "region" : undefined}
+        aria-label={mobile ? "Chat history" : undefined}
+        tabIndex={mobile ? 0 : undefined}
+        onScroll={mobile ? (e) => {
+          const { scrollHeight, clientHeight, scrollTop } = e.currentTarget;
+          atTailRef.current = scrollHeight - clientHeight - scrollTop <= 2;
+        } : undefined}
+      >
         {msgs.length === 0 && (
           <div className={styles.system}>
             Messages are sent to ESP32 through Cloud Link.
@@ -383,7 +486,7 @@ export function ChatView() {
               className={cx(styles.row, m.role === "user" && styles.rowUser)}
             >
               <Avatar
-                size={32}
+                size={mobile ? 24 : 32}
                 style={{
                   flex: "none",
                   background:
@@ -416,7 +519,14 @@ export function ChatView() {
                   </div>
                 )}
                 {m.role === "agent" ? (
-                  <Markdown>{m.text}</Markdown>
+                  <Markdown
+                    fontSize={mobile ? 13 : undefined}
+                    lineHeight={mobile ? 1.45 : undefined}
+                    headerMultiple={mobile ? 0.25 : undefined}
+                    marginMultiple={mobile ? 0.75 : undefined}
+                  >
+                    {m.text}
+                  </Markdown>
                 ) : (
                   <span style={{ whiteSpace: "pre-wrap" }}>{m.text}</span>
                 )}
@@ -427,7 +537,7 @@ export function ChatView() {
         {pending && (
           <div className={styles.row}>
             <Avatar
-              size={32}
+              size={mobile ? 24 : 32}
               style={{
                 flex: "none",
                 background: "linear-gradient(135deg,#f5f5f5,#a3a3a3)",
@@ -446,11 +556,12 @@ export function ChatView() {
         )}
       </div>
 
-      <div className={styles.composer}>
+      <div className={cx(styles.composer, mobile && "espet-chat-composer")}>
         <Input.TextArea
           value={draft}
-          autoSize={{ minRows: 1, maxRows: 5 }}
-          placeholder={status === "open" ? (deviceOnline ? "Message ESPET…" : "Messages will be sent when ESP32 reconnects…") : "Connecting…"}
+          autoSize={{ minRows: 1, maxRows: mobile ? 2 : 5 }}
+          placeholder={status === "open" ? (mobile || deviceOnline ? "Message ESPET…" : "Messages will be sent when ESP32 reconnects…") : "Connecting…"}
+          aria-label={mobile ? "Message ESPET" : undefined}
           disabled={status !== "open"}
           onChange={(e) => setDraft(e.target.value)}
           onPressEnter={(e) => {
@@ -465,6 +576,12 @@ export function ChatView() {
           type="primary"
           disabled={status !== "open" || !draft.trim()}
           icon={<Icon name="send" size={15} />}
+          onPointerDown={mobile ? (e) => {
+            const focused = document.activeElement;
+            if (focused instanceof HTMLTextAreaElement && e.currentTarget.parentElement?.contains(focused)) {
+              e.preventDefault();
+            }
+          } : undefined}
           onClick={send}
         >
           Send
