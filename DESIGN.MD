@@ -219,8 +219,10 @@ Keep the card title and add/cleanup actions in the header. Place search and
 the deletion permission together above the category filters, followed by a
 separate selection and deletion toolbar. Put explanatory copy behind labelled
 info buttons that work on hover, focus, and tap. Memory rows lead with the
-statement, with a neutral category tag and timestamp below; omit internal
-source names.
+statement, with a labeled category tag and timestamp below; omit internal
+source names. Use green for Fact, blue for Preference, gold for Daily Note,
+cyan for Event, and purple for legacy Action. Keep Note and unknown categories
+neutral. Use the same colors in search results.
 
 ### Pagination
 

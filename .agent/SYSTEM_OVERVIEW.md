@@ -1704,3 +1704,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-05 — Restored visible personality preset names next to their trait badges (files: espet-backend/src/views/Personality.tsx).
 - 2026-12-05 — Rendered Working Memory as Markdown by default and restored the pencil icon on Edit Working Memory (files: espet-backend/src/views/Memory.tsx, DESIGN.MD).
 - 2026-12-05 — Made dashboard Markdown previews more compact without changing raw editors or chat messages (files: espet-backend/src/components/MarkdownPreview.tsx, espet-backend/src/components/SourceField.tsx, espet-backend/src/views/Memory.tsx, DESIGN.MD).
+- 2026-12-06 — Restored category colors in the long-term memory list and search results without changing filters (files: espet-backend/src/views/Memory.tsx, DESIGN.MD).

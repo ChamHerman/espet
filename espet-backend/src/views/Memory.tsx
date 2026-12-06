@@ -35,16 +35,20 @@ const DEFAULT_CONFIRM_SELECTED_PHRASE = "I confirm to delete selected long-term 
 
 const CATEGORIES = [
   { value: "all", label: "All Categories" },
-  { value: "fact", label: "Fact" },
-  { value: "preference", label: "Preference" },
-  { value: "daily_note", label: "Daily Note" },
-  { value: "event", label: "Event" },
+  { value: "fact", label: "Fact", color: "green" },
+  { value: "preference", label: "Preference", color: "blue" },
+  { value: "daily_note", label: "Daily Note", color: "gold" },
+  { value: "event", label: "Event", color: "cyan" },
   { value: "note", label: "Note" },
 ];
 
 function categoryLabel(category: string): string {
   return CATEGORIES.find(({ value }) => value === category)?.label
     ?? (category === "action" ? "Action" : category);
+}
+
+function categoryColor(category: string) {
+  return category === "action" ? "purple" : CATEGORIES.find(({ value }) => value === category)?.color;
 }
 
 function MemoryInfo({ label, text }: { label: string; text: string }) {
@@ -646,7 +650,7 @@ export function MemoryView() {
                     }}
                   >
                     <div>
-                      <Tag style={{ marginRight: 6 }}>{categoryLabel(r.source_type)}</Tag>
+                      <Tag color={categoryColor(r.source_type)} style={{ marginRight: 6 }}>{categoryLabel(r.source_type)}</Tag>
                       <span style={{ color: "#f5f5f5" }}>{r.content}</span>
                     </div>
                     <div className="espet-mono" style={{ fontSize: 11, color: "#737373", whiteSpace: "nowrap" }}>
@@ -739,7 +743,7 @@ export function MemoryView() {
                     {m.content}
                   </div>
                   <div className={styles.meta} style={{ display: "flex", alignItems: "center", gap: "2px 6px", flexWrap: "wrap" }}>
-                    <Tag style={{ margin: 0 }}>{categoryLabel(m.source_type)}</Tag>
+                    <Tag color={categoryColor(m.source_type)} style={{ margin: 0 }}>{categoryLabel(m.source_type)}</Tag>
                     {m.created_at && <time dateTime={m.created_at}>{formatKLDateTime(m.created_at)}</time>}
                   </div>
                 </div>
