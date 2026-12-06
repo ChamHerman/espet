@@ -28,7 +28,8 @@ const useS = createStyles(({ css }) => ({
        clicks on the right edge of the cards the open label floats over */
     pointer-events: none;
     @media (max-width: 819px) {
-      right: 10px;
+      /* Keep the active dot outside the centered cards' controls. */
+      right: 6px;
       gap: 12px;
     }
   `,

@@ -59,7 +59,7 @@ const useS = createStyles(({ css }) => ({
   mobileAssistantContent: css`
     @media (max-width: 819px) {
       && {
-        padding-inline: 12px 48px;
+        padding-inline: 30px;
       }
     }
   `,

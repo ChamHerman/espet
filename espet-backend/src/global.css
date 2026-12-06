@@ -277,7 +277,7 @@ body {
 .espet-assistant-file-meta,
 .espet-assistant-action-group,
 .espet-assistant-profile-actions,
-.espet-assistant-schedule-actions,
+.espet-assistant-count-actions,
 .espet-assistant-preset-label,
 .espet-assistant-scratchpad-footer,
 .espet-assistant-scratchpad-counts,
@@ -296,7 +296,7 @@ body {
 }
 
 .espet-assistant-file-meta,
-.espet-assistant-schedule-actions { gap: 10px; }
+.espet-assistant-count-actions { gap: 10px; }
 .espet-assistant-file-title > .ant-btn { flex: none; }
 .espet-assistant-file-title > span { margin-inline-start: 8px; }
 .espet-assistant-file-title > div > svg { flex: none; }
@@ -387,13 +387,13 @@ body {
     align-self: flex-end;
     justify-content: flex-end;
   }
-  .espet-assistant-schedule-head.espet-assistant-schedule-head {
+  .espet-assistant-count-head.espet-assistant-count-head {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
   }
-  .espet-assistant-schedule-actions { flex-wrap: wrap; }
-  .espet-assistant-new-job { margin-inline-start: auto; }
+  .espet-assistant-count-actions { flex-wrap: wrap; }
+  .espet-assistant-count-actions > .ant-btn { margin-inline-start: auto; }
 
   .espet-assistant-memory-head > .espet-assistant-action-group { flex-basis: 100%; }
   .espet-assistant-memory-management,

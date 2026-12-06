@@ -120,7 +120,7 @@ export function SkillsView() {
   return (
     <div className={styles.stack}>
       <Card>
-        <div className={styles.cardHead}>
+        <div className={`${styles.cardHead} espet-assistant-count-head`}>
           <div style={{ display: "flex", alignItems: "center" }}>
             <div className={styles.cardTitle}>
               <Icon name="book" /> Skills
@@ -131,7 +131,7 @@ export function SkillsView() {
               </span>
             </Tooltip>
           </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <div className="espet-assistant-count-actions">
             <Badge>
               {skills.length}/{SKILL_MAX} slots
             </Badge>

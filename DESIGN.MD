@@ -152,8 +152,9 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   dock in one safe-area-aware column fitted to the visible viewport. Only
   the conversation history scrolls. Hide the dock while the input is focused
   and hide the brand bar at visible heights of 260 px or less.
-- **Mobile Assistant**: Reserve a right gutter for the section rail instead of
-  letting it cover controls. Use 12 px card padding for Personality, User
+- **Mobile Assistant**: Center the content with equal 30 px gutters. The
+  section rail sits 6 px from the right edge; its dots can overlap card
+  edges but stay clear of the controls. Use 12 px card padding for Personality, User
   Profile, Working Memory, Long-Term Memory and Scheduled Jobs. File names and
   unsaved status may wrap together below the card title.
 
@@ -200,11 +201,11 @@ The trait opens the description on tap or focus; a check on the saved trait
 replaces the separate active badge, and the section info carries the
 instructions. Desktop keeps inline descriptions and the full active badge.
 
-### User Profile and Scheduled Jobs
+### User Profile, Scheduled Jobs, and Skills
 
 On mobile, put Reset to default on its own row above right-aligned Revert and
-Save profile. Put the Scheduled Jobs count and New job on a row below the
-title. Keep the full button labels inside the cards.
+Save profile. Put the count and the New job or New skill action on a row
+below their respective titles. Keep the full button labels inside the cards.
 
 ### Device settings
 
