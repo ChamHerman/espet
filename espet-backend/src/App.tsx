@@ -56,6 +56,13 @@ const useS = createStyles(({ css }) => ({
     margin: 0 auto;
     padding: 22px 22px 90px;
   `,
+  mobileAssistantContent: css`
+    @media (max-width: 819px) {
+      && {
+        padding-inline: 12px 48px;
+      }
+    }
+  `,
   mobileChatContent: css`
     flex: 1 1 0;
     min-height: 0;
@@ -187,7 +194,7 @@ function Shell() {
       <GradientBackground />
       <GlassNav current={route.view} onNavigate={navigate} mobileAction={mobile ? <SignOutForm /> : undefined} />
       <main
-        className={cx(styles.content, mobileChat && styles.mobileChatContent)}
+        className={cx(styles.content, mobileChat && styles.mobileChatContent, route.view === "assistant" && styles.mobileAssistantContent)}
         id="view-root"
         style={mobile && !mobileChat ? { paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" } : undefined}
       >

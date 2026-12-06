@@ -1,7 +1,6 @@
-/* Assistant — one scroll page stacking the agent-shaping sections in order:
-   Personality → Profile → Memory → Schedule → Skills. The section views are
-   reused unchanged (their own cards, dirty tracking and save flows all work);
-   the right-side bubble rail tracks scroll position and deep-links sections. */
+/* Assistant — one scroll page stacking Personality → Profile → Memory →
+   Schedule → Skills. Each section has its own dirty tracking and save flow.
+   The bubble rail tracks scroll position and deep-links sections. */
 
 import { useEffect, useState } from "react";
 import { Button, Tag, Tooltip } from "antd";
@@ -102,6 +101,8 @@ export function DeviceSyncBar() {
   );
 }
 export function AssistantPage({ section }: { section?: string }) {
+  const { config } = useApp();
+
   /* clicking "Assistant" again (hash → #assistant) returns to the top */
   useEffect(() => {
     if (!section) window.scrollTo({ top: 0, behavior: "smooth" });
@@ -117,10 +118,10 @@ export function AssistantPage({ section }: { section?: string }) {
         <PersonalityView />
       </section>
       <section id="sec-profile" className="espet-section">
-        <ProfileView />
+        {config && <ProfileView />}
       </section>
       <section id="sec-memory" className="espet-section">
-        <MemoryView />
+        {config && <MemoryView />}
       </section>
       <section id="sec-schedule" className="espet-section">
         <ScheduleView />

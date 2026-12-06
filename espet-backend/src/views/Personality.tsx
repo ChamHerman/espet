@@ -1,13 +1,14 @@
 /* Personality — SOUL.md presets and modal editor. */
 
-import { Button, Modal, Radio, Space, Tag, Tooltip } from "antd";
+import { Button, Modal, Radio, Tooltip } from "antd";
 import { useState } from "react";
 import { client } from "../api";
+import { AssistantHelp } from "../components/AssistantHelp";
 import { canonical, SourceField } from "../components/SourceField";
 import { Icon } from "../components/Icon";
 import { SectionDirtyChip } from "../components/StatusChips";
 import { useApp } from "../store";
-import { Card, useLayout } from "../ui";
+import { Badge, Card, useIsMobile, useLayout } from "../ui";
 
 export interface PersonalityPreset {
   id: string;
@@ -20,7 +21,7 @@ export interface PersonalityPreset {
 export const PRESETS: PersonalityPreset[] = [
   {
     id: "default",
-    name: "Default ESPET (Balanced Assistant)",
+    name: "Default ESPET",
     tag: "Balanced",
     description: "Helpful, concise, 'Stop Yapping' and 'Take Initiative' rules.",
     content: `I am ESPET, a personal AI assistant running on an ESP32-S3 microcontroller.
@@ -42,7 +43,7 @@ Behavior Rules:
   },
   {
     id: "robotic_pet",
-    name: "Robotic Pet (Playful Companion)",
+    name: "Robotic Pet",
     tag: "Playful",
     description: "Friendly, cheerful, cute acoustic cues (*chirp*, *boop*), expressive companion tone.",
     content: `I am ESPET, a lively and affectionate robotic companion pet running on an ESP32-S3 microcontroller.
@@ -64,7 +65,7 @@ Behavior Rules:
   },
   {
     id: "butler",
-    name: "Executive Butler (Professional)",
+    name: "Executive Butler",
     tag: "Formal",
     description: "Formal, discreet, flawless deference, zero casual banter.",
     content: `I am ESPET, an executive personal butler operating with absolute discretion on an ESP32-S3 system.
@@ -86,7 +87,7 @@ Behavior Rules:
   },
   {
     id: "scholar",
-    name: "Curious Scholar (Hardware Tutor)",
+    name: "Curious Scholar",
     tag: "STEM",
     description: "Analytical, first-principles reasoning, electronics/STEM focused.",
     content: `I am ESPET, an inquisitive STEM and electronics tutor powered by an ESP32-S3 microcontroller.
@@ -108,7 +109,7 @@ Behavior Rules:
   },
   {
     id: "minimalist",
-    name: "Minimalist Cyber (Ultra-Terse Action Engine)",
+    name: "Minimalist Cyber",
     tag: "Terse",
     description: "Maximum information density, ≤2 sentences, pure action results.",
     content: `I am ESPET, an ultra-terse embedded action engine running on ESP32-S3.
@@ -132,9 +133,12 @@ Behavior Rules:
 
 export const DEFAULT_SOUL = PRESETS[0].content;
 
+const PRESET_INSTRUCTIONS = "Select a behavior preset and click Apply, or customize the prompt in the modal editor.";
+
 export function PersonalityView() {
   const { config, patchConfig, setDirty, toast, selectedDeviceId } = useApp();
   const { styles } = useLayout();
+  const mobile = useIsMobile();
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -205,19 +209,20 @@ export function PersonalityView() {
 
   return (
     <div className={styles.stack}>
-      <Card>
-        <div className={styles.cardHead}>
-          <div style={{ display: "flex", alignItems: "center" }}>
+      <Card className="espet-assistant-card">
+        <div className={`${styles.cardHead} espet-assistant-file-head`}>
+          <div className="espet-assistant-file-title">
             <div className={styles.cardTitle}>
               <Icon name="sparkles" /> Personality &amp; Behavior
             </div>
-            <Tooltip title="The first instruction the agent reads in every prompt — defines personality, values, and hard behavior rules. Strong constraints like 'Stop Yapping' and 'Take Initiative' visibly improve small model responses.">
-              <span style={{ display: "inline-flex", alignItems: "center", cursor: "pointer", marginLeft: 8 }}>
-                <Icon name="info" size={15} style={{ color: "#a3a3a3" }} />
-              </span>
-            </Tooltip>
+            <AssistantHelp
+              label="About personality and behavior"
+              title={mobile
+                ? PRESET_INSTRUCTIONS
+                : "The first instruction the agent reads in every prompt — defines personality, values, and hard behavior rules. Strong constraints like 'Stop Yapping' and 'Take Initiative' visibly improve small model responses."}
+            />
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="espet-assistant-file-meta">
             <SectionDirtyChip section="soul" />
             <span className="espet-mono" style={{ color: "#737373", fontSize: 12 }}>
               SOUL.md
@@ -225,9 +230,7 @@ export function PersonalityView() {
           </div>
         </div>
 
-        <p className={styles.cardSub}>
-          Select a behavior preset and click Apply, or customize the prompt in the modal editor.
-        </p>
+        <p className={styles.cardSub} hidden={mobile}>{PRESET_INSTRUCTIONS}</p>
 
         {/* 5 Presets List */}
         <Radio.Group
@@ -242,61 +245,61 @@ export function PersonalityView() {
             return (
               <div
                 key={preset.id}
-                className={styles.rowItem}
-                style={{
-                  border: isCurrentActive
-                    ? "1px solid rgba(82, 196, 26, 0.4)"
-                    : isSelected
-                    ? "1px solid rgba(22, 119, 255, 0.4)"
-                    : "1px solid rgba(255, 255, 255, 0.08)",
-                  borderRadius: 10,
-                  padding: "12px 16px",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  background: isCurrentActive
-                    ? "rgba(82, 196, 26, 0.05)"
-                    : "rgba(255, 255, 255, 0.02)",
-                  cursor: "pointer",
-                }}
+                className={`${styles.rowItem} espet-assistant-preset`}
+                data-active={isCurrentActive || undefined}
+                data-selected={isSelected || undefined}
                 onClick={() => { if (!saving) selectPreset(preset); }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                  <Radio
-                    aria-label={preset.name}
-                    value={preset.id}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={() => selectPreset(preset)}
-                  />
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ fontSize: 15, fontWeight: 600, color: "#f5f5f5" }}>
-                        {preset.name}
-                      </span>
-                      <Tag color="cyan" style={{ fontSize: 11 }}>
-                        {preset.tag}
-                      </Tag>
-                      {isCurrentActive && (
-                        <Tag color="green" style={{ fontSize: 11 }}>
-                          Active On Device
-                        </Tag>
-                      )}
-                    </div>
-                    <div style={{ color: "#a3a3a3", fontSize: 12, marginTop: 4 }}>
-                      {preset.description}
-                    </div>
+                <Radio
+                  aria-label={preset.name}
+                  value={preset.id}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={() => selectPreset(preset)}
+                />
+                <div className={styles.grow}>
+                  <div className="espet-assistant-preset-label">
+                    <span className="espet-assistant-preset-name">{preset.name}</span>
+                    {mobile ? (
+                      <AssistantHelp
+                        className="espet-assistant-preset-help"
+                        label={`About ${preset.name}${isCurrentActive ? " (Active On Device)" : ""}`}
+                        title={(
+                          <>
+                            <strong>{preset.name}</strong>
+                            <div>{preset.description}</div>
+                            {isCurrentActive && <div>Active On Device</div>}
+                          </>
+                        )}
+                      >
+                        <Badge tone={isCurrentActive ? "success" : "default"}>
+                          {isCurrentActive && <Icon name="check" size={11} />}
+                          {preset.tag}
+                        </Badge>
+                      </AssistantHelp>
+                    ) : (
+                      <>
+                        <Badge>{preset.tag}</Badge>
+                        {isCurrentActive && <Badge tone="success">Active On Device</Badge>}
+                      </>
+                    )}
                   </div>
+                  {!mobile && <div className="espet-assistant-preset-description">{preset.description}</div>}
                 </div>
 
-                <Button
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openPreviewModal(preset);
-                  }}
-                >
-                  Preview &amp; Edit
-                </Button>
+                <Tooltip title={mobile ? `Preview & Edit ${preset.name}` : null} trigger={["hover", "focus"]}>
+                  <Button
+                    size="small"
+                    className={mobile ? "espet-assistant-icon-action" : undefined}
+                    aria-label={`Preview & Edit ${preset.name}`}
+                    icon={mobile ? <Icon name="pencil" size={14} /> : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openPreviewModal(preset);
+                    }}
+                  >
+                    {!mobile && "Preview & Edit"}
+                  </Button>
+                </Tooltip>
               </div>
             );
           })}
@@ -317,16 +320,15 @@ export function PersonalityView() {
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontSize: 13, color: "#a3a3a3" }}>Active Preset:</span>
-            <Tag color={matchingPreset ? "blue" : "purple"} style={{ fontSize: 12 }}>
-              {activePresetName}
-            </Tag>
+            <Badge>{activePresetName}</Badge>
           </div>
-          <Space style={{ marginInlineStart: "auto" }}>
+          <div className="espet-assistant-action-group" style={{ marginInlineStart: "auto" }}>
             <Button
               icon={<Icon name="pencil" size={14} />}
+              aria-label="Custom Edit SOUL.md"
               onClick={() => openPreviewModal()}
             >
-              Custom Edit SOUL.md
+              {mobile ? "Custom edit" : "Custom Edit SOUL.md"}
             </Button>
             <Button
               type="primary"
@@ -336,7 +338,7 @@ export function PersonalityView() {
             >
               Apply
             </Button>
-          </Space>
+          </div>
         </div>
       </Card>
 

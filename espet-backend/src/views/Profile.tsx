@@ -3,7 +3,7 @@
    agent expect) and a raw **Markdown** tab (SourceField: exact-byte edit +
    preview). Switching tabs converts in both directions. */
 
-import { Button, Input, Select, Space, Tabs, Tooltip, Typography } from "antd";
+import { Button, Input, Select, Tabs, Tooltip, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { client } from "../api";
 import { Icon } from "../components/Icon";
@@ -150,7 +150,7 @@ export function ProfileView() {
 
   const fieldsForm = (
     <>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 14 }}>
+      <div className="espet-assistant-profile-fields">
         <div>
           <div style={{ fontSize: 12, color: "#a3a3a3", marginBottom: 4 }}>Name</div>
           <Input
@@ -226,9 +226,9 @@ export function ProfileView() {
 
   return (
     <div className={styles.stack}>
-      <Card>
-        <div className={styles.cardHead}>
-          <div style={{ display: "flex", alignItems: "center" }}>
+      <Card className="espet-assistant-card">
+        <div className={`${styles.cardHead} espet-assistant-file-head`}>
+          <div className="espet-assistant-file-title">
             <div className={styles.cardTitle}>
               <Icon name="user" /> User Profile
             </div>
@@ -238,7 +238,7 @@ export function ProfileView() {
               </span>
             </Tooltip>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="espet-assistant-file-meta">
             <SectionDirtyChip section="profile" />
             <span className="espet-mono" style={{ color: "#737373", fontSize: 12 }}>
               USER.md
@@ -254,11 +254,9 @@ export function ProfileView() {
             { key: "markdown", label: "Markdown", children: markdownPane },
           ]}
         />
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-          <Space>
-            <Button onClick={resetToDefault}>
-              Reset to default
-            </Button>
+        <div className="espet-assistant-profile-actions">
+          <Button onClick={resetToDefault}>Reset to default</Button>
+          <div className="espet-assistant-action-group">
             <Button onClick={revert} disabled={!dirty}>
               Revert
             </Button>
@@ -270,7 +268,7 @@ export function ProfileView() {
             >
               Save profile
             </Button>
-          </Space>
+          </div>
         </div>
       </Card>
     </div>

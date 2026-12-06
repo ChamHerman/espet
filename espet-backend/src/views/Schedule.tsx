@@ -349,8 +349,8 @@ export function ScheduleView() {
 
   return (
     <div className={styles.stack}>
-      <Card>
-        <div className={styles.cardHead}>
+      <Card className="espet-assistant-card">
+        <div className={`${styles.cardHead} espet-assistant-schedule-head`}>
           <div style={{ display: "flex", alignItems: "center" }}>
             <div className={styles.cardTitle}>
               <Icon name="calendar" /> Scheduled Jobs
@@ -361,10 +361,11 @@ export function ScheduleView() {
               </span>
             </Tooltip>
           </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <div className="espet-assistant-schedule-actions">
             <Badge>{jobs.length}/{JOB_MAX} jobs</Badge>
             <Button
               type="primary"
+              className="espet-assistant-new-job"
               disabled={jobs.length >= JOB_MAX}
               icon={<Icon name="plus" size={15} />}
               onClick={openNew}

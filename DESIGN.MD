@@ -152,6 +152,10 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   dock in one safe-area-aware column fitted to the visible viewport. Only
   the conversation history scrolls. Hide the dock while the input is focused
   and hide the brand bar at visible heights of 260 px or less.
+- **Mobile Assistant**: Reserve a right gutter for the section rail instead of
+  letting it cover controls. Use 12 px card padding for Personality, User
+  Profile, Working Memory, Long-Term Memory and Scheduled Jobs. File names and
+  unsaved status may wrap together below the card title.
 
 ## 5. Motion (`motion` — "motion/react")
 
@@ -190,6 +194,17 @@ The radio group selects a preset without saving it. Keep the active badge on
 the saved preset and place one primary **Apply** button at the bottom right
 of the card, enabled only when the selection differs from the saved preset.
 Each row keeps its own **Preview & Edit** action.
+Preset names have no parenthesized qualifiers; the trait badge communicates
+the type. On mobile keep the radio, name, trait and pencil action on one row.
+The trait opens the description on tap or focus; a check on the saved trait
+replaces the separate active badge, and the section info carries the
+instructions. Desktop keeps inline descriptions and the full active badge.
+
+### User Profile and Scheduled Jobs
+
+On mobile, put Reset to default on its own row above right-aligned Revert and
+Save profile. Put the Scheduled Jobs count and New job on a row below the
+title. Keep the full button labels inside the cards.
 
 ### Device settings
 
@@ -236,6 +251,8 @@ appears beside Schema and opens the full description in a modal.
 
 Render the scratchpad as a read-only Markdown preview in the card. Keep raw
 Markdown in the editor modal, opened by **Edit Working Memory** with a pencil icon.
+On mobile the button reads **Edit**, with the pencil and full accessible name;
+line and byte counts can wrap independently of the action.
 
 ### Long-Term Memory
 
@@ -248,6 +265,12 @@ source names. Use green for Fact, blue for Preference, gold for Daily Note,
 cyan for Event, and purple for legacy Action. Keep Note and unknown categories
 neutral. Use the same colors in search results.
 Daily Note is an archive badge, not a filter or a category offered for new memories.
+
+On mobile put **Add memory** beside a **Manage** disclosure. Keep cleanup, the
+agent deletion permission and bulk deletion in Manage. Keep search in an inset
+with results below the input, then **Browse memories** with categories,
+selection, and records. Keep **Delete selected** with the selection controls.
+Use compact pagination with a short range and the size selector.
 
 ### Pagination
 

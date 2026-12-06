@@ -20,12 +20,13 @@ import {
 } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { client } from "../api";
+import { AssistantHelp } from "../components/AssistantHelp";
 import { canonical, SourceField } from "../components/SourceField";
 import { Icon } from "../components/Icon";
 import { SectionDirtyChip } from "../components/StatusChips";
 import { useApp } from "../store";
 import { formatKLDateTime, klDateISO } from "../time";
-import { Card, useLayout } from "../ui";
+import { Card, useIsMobile, useLayout } from "../ui";
 import type { MemoryItem, MemoryQueryResult } from "../types";
 
 export const EMPTY_MEMORY = `# Working Memory\n\n(empty - ESPET writes active task context and working notes here)\n`;
@@ -51,14 +52,6 @@ function categoryColor(category: string) {
   return category === "action" ? "purple" : CATEGORIES.find(({ value }) => value === category)?.color;
 }
 
-function MemoryInfo({ label, text }: { label: string; text: string }) {
-  return (
-    <Tooltip title={text} trigger={["hover", "focus", "click"]}>
-      <Button type="text" size="small" aria-label={label} icon={<Icon name="info" size={14} />} />
-    </Tooltip>
-  );
-}
-
 interface ItemDraft {
   id?: number;
   content: string;
@@ -68,6 +61,8 @@ interface ItemDraft {
 export function MemoryView() {
   const { config, patchConfig, setDirty, toast, confirm, selectedDeviceId, dirty: storeDirty } = useApp();
   const { styles } = useLayout();
+  const mobile = useIsMobile();
+  const [managementOpen, setManagementOpen] = useState(false);
 
   // Tier 1: On-Device MEMORY.md state
   const server = config?.memory_md ?? "";
@@ -409,12 +404,47 @@ export function MemoryView() {
     }
   };
 
+  const cleanUp = (
+    <Button icon={<Icon name="sparkles" size={15} />} loading={organizing} onClick={cleanUpMemories}>
+      Clean up
+    </Button>
+  );
+  const deletionPermission = (
+    <div className="espet-assistant-memory-permission">
+      <div className="espet-assistant-memory-label">
+        <span id="allow-memory-deletion-label">Allow ESPET to delete memories</span>
+        <AssistantHelp
+          label="About memory deletion permissions"
+          title="Off by default. When off, ESPET cannot delete long-term memories from Telegram or voice chats. You can still delete memories here."
+        />
+      </div>
+      <Switch
+        aria-labelledby="allow-memory-deletion-label"
+        size="small"
+        checked={allowAgentDelete}
+        loading={togglingAgentDelete}
+        onChange={toggleAgentDelete}
+      />
+    </div>
+  );
+  const deleteAll = (
+    <Button
+      danger
+      size="small"
+      disabled={loading || totalCount === 0}
+      icon={<Icon name="trash" size={14} />}
+      onClick={() => openBulkDeleteModal("all")}
+    >
+      {activeCategory === "all" ? "Delete all memories" : `Delete all in ${categoryLabel(activeCategory)}`}
+    </Button>
+  );
+
   return (
     <div className={styles.stack}>
       {/* ── Tier 1: On-Device Working Memory (MEMORY.md) ── */}
-      <Card>
-        <div className={styles.cardHead}>
-          <div style={{ display: "flex", alignItems: "center" }}>
+      <Card className="espet-assistant-card">
+        <div className={`${styles.cardHead} espet-assistant-file-head`}>
+          <div className="espet-assistant-file-title">
             <div className={styles.cardTitle}>
               <Icon name="sparkles" /> Working Memory (Device Scratchpad)
             </div>
@@ -424,7 +454,7 @@ export function MemoryView() {
               </span>
             </Tooltip>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="espet-assistant-file-meta">
             <SectionDirtyChip section="memory" />
             <span className="espet-mono" style={{ color: "#737373", fontSize: 12 }}>
               MEMORY.md
@@ -453,24 +483,21 @@ export function MemoryView() {
               <span style={{ color: "#737373" }}>(empty working memory)</span>
             )}
           </div>
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginTop: 8,
-            }}
-          >
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div className="espet-assistant-scratchpad-footer">
+            <div className="espet-assistant-scratchpad-counts">
               <Tag color="default">{draft.split("\n").length} lines</Tag>
               <Tag color="default">{new TextEncoder().encode(draft).length} bytes</Tag>
             </div>
-            <Button
-              icon={<Icon name="pencil" size={14} />}
-              onClick={() => setMemoryModalOpen(true)}
-            >
-              Edit Working Memory
-            </Button>
+            <Tooltip title={mobile ? "Edit Working Memory" : null} trigger={["hover", "focus"]}>
+              <Button
+                className="espet-assistant-scratchpad-edit"
+                aria-label="Edit Working Memory"
+                icon={<Icon name="pencil" size={14} />}
+                onClick={() => setMemoryModalOpen(true)}
+              >
+                {mobile ? "Edit" : "Edit Working Memory"}
+              </Button>
+            </Tooltip>
           </div>
         </div>
 
@@ -480,6 +507,7 @@ export function MemoryView() {
           </div>
           <div style={{ display: "flex", gap: 10 }}>
             <Input
+              style={{ minWidth: 0 }}
               value={note}
               placeholder="e.g. Active task: investigating sensor reading jitter"
               onChange={(e) => setNote(e.target.value)}
@@ -552,23 +580,17 @@ export function MemoryView() {
         </div>
       </Modal>
       {/* ── Tier 2: Long-Term Vector Memory (SQLite-Vec RAG) ── */}
-      <Card>
-        <div className={styles.cardHead} style={{ flexWrap: "wrap" }}>
+      <Card className="espet-assistant-card">
+        <div className={`${styles.cardHead} espet-assistant-memory-head`}>
           <div className={styles.cardTitle}>
             <Icon name="database" /> Long-Term Memory
-            <MemoryInfo
+            <AssistantHelp
               label="About long-term memory"
-              text="ESPET can save memories as you chat and recall relevant ones in future replies. Memories are stored and searched by meaning using SQLite-Vec and BAAI/bge-small-en-v1.5."
+              title="ESPET can save memories as you chat and recall relevant ones in future replies. Memories are stored and searched by meaning using SQLite-Vec and BAAI/bge-small-en-v1.5."
             />
           </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <Button
-              icon={<Icon name="sparkles" size={15} />}
-              loading={organizing}
-              onClick={cleanUpMemories}
-            >
-              Clean up
-            </Button>
+          <div className="espet-assistant-action-group">
+            {!mobile && cleanUp}
             <Button
               type="primary"
               icon={<Icon name="plus" size={15} />}
@@ -576,38 +598,47 @@ export function MemoryView() {
             >
               Add memory
             </Button>
+            {mobile && (
+              <Button
+                aria-label="Manage memories"
+                aria-expanded={managementOpen}
+                aria-controls="long-term-memory-management"
+                onClick={() => setManagementOpen((open) => !open)}
+              >
+                Manage
+              </Button>
+            )}
           </div>
         </div>
 
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4px 12px", flexWrap: "wrap", marginBottom: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-              <label htmlFor="long-term-memory-search" style={{ fontSize: 13, fontWeight: 500 }}>
+        {mobile && (
+          <div
+            role="region"
+            aria-label="Manage memories"
+            id="long-term-memory-management"
+            className="espet-assistant-memory-management"
+            hidden={!managementOpen}
+          >
+            {cleanUp}
+            {deletionPermission}
+            {deleteAll}
+          </div>
+        )}
+
+        <div className="espet-assistant-memory-search">
+          <div className="espet-assistant-memory-search-head">
+            <div className="espet-assistant-memory-label">
+              <label htmlFor="long-term-memory-search">
                 Search memories
               </label>
-              <MemoryInfo
+              <AssistantHelp
                 label="About memory search"
-                text="Finds up to five memories by meaning for the selected device. The search uses a cosine distance threshold of 0.28 and reports retrieval time in milliseconds."
+                title="Finds up to five memories by meaning for the selected device. The search uses a cosine distance threshold of 0.28 and reports retrieval time in milliseconds."
               />
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <span id="allow-memory-deletion-label" style={{ fontSize: 13 }}>Allow ESPET to delete memories</span>
-                <MemoryInfo
-                  label="About memory deletion permissions"
-                  text="Off by default. When off, ESPET cannot delete long-term memories from Telegram or voice chats. You can still delete memories here."
-                />
-              </div>
-              <Switch
-                aria-labelledby="allow-memory-deletion-label"
-                size="small"
-                checked={allowAgentDelete}
-                loading={togglingAgentDelete}
-                onChange={toggleAgentDelete}
-              />
-            </div>
+            {!mobile && deletionPermission}
           </div>
-          <div style={{ display: "flex", gap: 10 }}>
+          <div className="espet-assistant-memory-search-controls">
             <Input
               id="long-term-memory-search"
               value={testQuery}
@@ -616,14 +647,16 @@ export function MemoryView() {
               onPressEnter={handleTestSearch}
             />
             <Button
+              className={mobile ? "espet-assistant-icon-action" : undefined}
+              aria-label="Search"
               onClick={handleTestSearch}
               loading={searching}
               icon={<Icon name="search" size={15} />}
             >
-              Search
+              {!mobile && "Search"}
             </Button>
             {searchResults && (
-              <Button onClick={clearSearch}>
+              <Button className="espet-assistant-memory-clear" onClick={clearSearch}>
                 Clear
               </Button>
             )}
@@ -649,7 +682,7 @@ export function MemoryView() {
                       gap: 10,
                     }}
                   >
-                    <div>
+                    <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                       <Tag color={categoryColor(r.source_type)} style={{ marginRight: 6 }}>{categoryLabel(r.source_type)}</Tag>
                       <span style={{ color: "#f5f5f5" }}>{r.content}</span>
                     </div>
@@ -663,7 +696,13 @@ export function MemoryView() {
           )}
         </div>
 
-        <div aria-label="Memory categories" role="group" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+        {mobile && <h3 className="espet-assistant-browse-heading">Browse memories</h3>}
+        <div
+          className="espet-assistant-memory-categories"
+          aria-label="Memory categories"
+          role="group"
+          style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}
+        >
           {CATEGORIES.map((c) => (
             <Button
               key={c.value}
@@ -709,15 +748,7 @@ export function MemoryView() {
                 Delete selected ({selectedIds.length})
               </Button>
             )}
-            <Button
-              danger
-              size="small"
-              disabled={loading || totalCount === 0}
-              icon={<Icon name="trash" size={14} />}
-              onClick={() => openBulkDeleteModal("all")}
-            >
-              {activeCategory === "all" ? "Delete all memories" : `Delete all in ${categoryLabel(activeCategory)}`}
-            </Button>
+            {!mobile && deleteAll}
           </div>
         </div>
 
@@ -774,15 +805,19 @@ export function MemoryView() {
         </div>
 
         {totalCount > 0 && (
-          <div className="espet-pagination">
+          <div className="espet-pagination espet-assistant-memory-pagination">
             <Pagination
               current={page}
               pageSize={pageSize}
               total={totalCount}
+              size={mobile ? "small" : undefined}
+              simple={mobile ? { readOnly: true } : undefined}
               // Portal to body so the next glass card can't cover the menu.
               showSizeChanger={{ getPopupContainer: () => document.body }}
               pageSizeOptions={[10, 25, 50, 100]}
-              showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} records`}
+              showTotal={(total, [start, end]) => mobile ? (
+                <span aria-label={`${start}–${end} of ${total} records`}>{start}–{end} / {total}</span>
+              ) : `${start}–${end} of ${total} records`}
               // antd fires onChange for page *and* page-size changes. On a size
               // change, restart at page 1 and re-pull the server page at the new
               // size in a single pass, so there is no second reload and no jump.

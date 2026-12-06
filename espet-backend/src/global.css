@@ -272,6 +272,161 @@ body {
 .espet-memory-list { transition: opacity 140ms ease; }
 .espet-memory-list[data-loading] { opacity: 0.45; pointer-events: none; }
 
+/* Assistant cards: reserve space for the floating rail without clipping actions. */
+.espet-assistant-file-title,
+.espet-assistant-file-meta,
+.espet-assistant-action-group,
+.espet-assistant-profile-actions,
+.espet-assistant-schedule-actions,
+.espet-assistant-preset-label,
+.espet-assistant-scratchpad-footer,
+.espet-assistant-scratchpad-counts,
+.espet-assistant-memory-search-head,
+.espet-assistant-memory-permission,
+.espet-assistant-memory-label,
+.espet-assistant-memory-search-controls {
+  display: flex;
+  align-items: center;
+}
+
+.espet-assistant-action-group,
+.espet-assistant-profile-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.espet-assistant-file-meta,
+.espet-assistant-schedule-actions { gap: 10px; }
+.espet-assistant-file-title > .ant-btn { flex: none; }
+.espet-assistant-file-title > span { margin-inline-start: 8px; }
+.espet-assistant-file-title > div > svg { flex: none; }
+
+.espet-assistant-preset.espet-assistant-preset {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 12px 16px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.espet-assistant-preset[data-selected] { border-color: rgba(147, 197, 253, 0.35); }
+.espet-assistant-preset[data-active] {
+  border-color: rgba(143, 217, 174, 0.28);
+  background: rgba(143, 217, 174, 0.1);
+}
+.espet-assistant-preset .ant-radio-wrapper { margin-inline-end: 0; }
+.espet-assistant-preset-label { gap: 8px; }
+.espet-assistant-preset-name { font-weight: 600; color: #f5f5f5; }
+.espet-assistant-preset-description { color: #a3a3a3; font-size: 12px; margin-top: 4px; }
+
+.espet-assistant-profile-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.espet-assistant-profile-fields > div { min-width: 0; }
+.espet-assistant-profile-actions { justify-content: flex-end; margin-top: 16px; }
+
+.espet-assistant-scratchpad-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.espet-assistant-scratchpad-counts { flex-wrap: wrap; gap: 8px; }
+.espet-assistant-scratchpad-counts > .ant-tag { margin-inline-end: 0; }
+.espet-assistant-scratchpad-edit { flex: none; margin-inline-start: auto; }
+
+.espet-assistant-memory-head,
+.espet-assistant-memory-search-head { flex-wrap: wrap; }
+.espet-assistant-memory-search { margin-bottom: 16px; }
+.espet-assistant-memory-search-head {
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+.espet-assistant-memory-label { gap: 4px; min-width: 0; font-size: 13px; }
+.espet-assistant-memory-label > label { font-weight: 500; }
+.espet-assistant-memory-label > .ant-btn,
+.espet-assistant-memory-permission > .ant-switch { flex: none; }
+.espet-assistant-memory-permission { gap: 8px; }
+.espet-assistant-memory-search-controls { gap: 10px; }
+.espet-assistant-memory-search-controls > .ant-input { flex: 1 1 0; min-width: 0; }
+.espet-assistant-memory-search-controls > .ant-btn { flex: none; }
+
+@media (max-width: 819px) {
+  .espet-assistant-card.espet-assistant-card { padding: 12px; }
+  .espet-assistant-file-head.espet-assistant-file-head { flex-wrap: wrap; gap: 8px; }
+  .espet-assistant-file-meta {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+  }
+  .espet-assistant-preset.espet-assistant-preset { gap: 3px; padding: 4px; }
+  .espet-assistant-preset-label { gap: 3px; }
+  .espet-assistant-preset-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .espet-assistant-preset-help.ant-btn {
+    flex: none;
+    height: 36px;
+    padding-inline: 0;
+  }
+  .espet-assistant-preset-help.ant-btn > span { gap: 3px; padding: 2px 4px; font-size: 11px; }
+  .espet-assistant-icon-action.ant-btn { flex: none; width: 36px; height: 36px; padding: 0; }
+  .espet-assistant-scratchpad-edit.ant-btn,
+  .espet-assistant-memory-head > .espet-assistant-action-group > .ant-btn,
+  .espet-assistant-memory-clear.ant-btn { height: 36px; padding-inline: 12px; }
+
+  .espet-assistant-profile-actions { flex-direction: column; align-items: flex-start; }
+  .espet-assistant-profile-actions > .espet-assistant-action-group {
+    align-self: flex-end;
+    justify-content: flex-end;
+  }
+  .espet-assistant-schedule-head.espet-assistant-schedule-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .espet-assistant-schedule-actions { flex-wrap: wrap; }
+  .espet-assistant-new-job { margin-inline-start: auto; }
+
+  .espet-assistant-memory-head > .espet-assistant-action-group { flex-basis: 100%; }
+  .espet-assistant-memory-management,
+  .espet-assistant-memory-search {
+    padding: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.035);
+  }
+  .espet-assistant-memory-management:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .espet-assistant-memory-management .espet-assistant-memory-permission { width: 100%; justify-content: space-between; }
+  .espet-assistant-memory-search-controls { gap: 6px; }
+  .espet-assistant-memory-search-controls > .ant-input { height: 36px; }
+  .espet-assistant-memory-categories > .ant-btn { padding-inline: 10px; }
+  .espet-assistant-browse-heading { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  .espet-assistant-memory-pagination .ant-pagination {
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .espet-assistant-memory-pagination .ant-pagination > li { margin-inline: 0; }
+  .espet-assistant-memory-pagination .ant-pagination .ant-pagination-options { display: list-item; }
+  .espet-assistant-memory-pagination .ant-pagination-options-size-changer,
+  .espet-assistant-memory-pagination .ant-pagination-total-text { font-size: 12px; }
+}
+
 .espet-tool-provider { max-width: 45%; min-width: 0; }
 .espet-tool-provider svg { flex-shrink: 0; }
 .espet-tool-provider span { overflow: hidden; text-overflow: ellipsis; }
