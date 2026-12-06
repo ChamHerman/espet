@@ -2,6 +2,7 @@
    summary, and what the device pulls on sync. */
 
 import { Button, Input, Select } from "antd";
+import { createStyles } from "antd-style";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { client } from "../api";
@@ -19,6 +20,36 @@ const PHOTO_DESTINATIONS: { value: PhotoDestination; label: string }[] = [
   { value: "telegram", label: "Telegram" },
   { value: "both", label: "Web Chat and Telegram" },
 ];
+
+const useDeviceSummaryStyles = createStyles(({ css }) => ({
+  columns: css`
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    @media (max-width: 720px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  `,
+  stackOnPhone: css`
+    @media (max-width: 720px) {
+      && {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+      }
+    }
+  `,
+  wrapText: css`
+    overflow-wrap: anywhere;
+  `,
+  channelName: css`
+    @media (max-width: 720px) {
+      && {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+      }
+    }
+  `,
+}));
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -63,6 +94,7 @@ function Field({ label, hint, aside, children }: {
 export function DeviceView() {
   const { config, selectedDeviceId, patchConfig, setDirty, toast } = useApp();
   const { styles } = useLayout();
+  const { styles: summary, cx } = useDeviceSummaryStyles();
   const dev = config?.device;
   const [name, setName] = useState(dev?.name ?? "");
   const [speakerVoice, setSpeakerVoice] = useState(dev?.tts_voice ?? "");
@@ -410,9 +442,9 @@ export function DeviceView() {
         </div>
       </Card>
 
-      <div className={`${styles.grid} ${styles.cols2}`}>
+      <div className={cx(styles.grid, summary.columns)}>
         <Card>
-          <div className={styles.cardHead}>
+          <div className={cx(styles.cardHead, summary.stackOnPhone)}>
             <div className={styles.cardTitle}>
               <Icon name="send" /> Messaging channels
             </div>
@@ -433,9 +465,9 @@ export function DeviceView() {
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
             {channels.map((c) => (
-              <div className={styles.rowItem} key={c.name}>
-                <div className={styles.grow}>
-                  <div className={styles.name}>{c.name}</div>
+              <div className={cx(styles.rowItem, summary.stackOnPhone)} key={c.name}>
+                <div className={cx(styles.grow, summary.wrapText)}>
+                  <div className={cx(styles.name, summary.channelName)}>{c.name}</div>
                   <div className={styles.meta}>{c.meta}</div>
                 </div>
                 <Badge tone={c.tone}>{c.badge}</Badge>
@@ -444,7 +476,7 @@ export function DeviceView() {
           </div>
         </Card>
 
-        <Card>
+        <Card className={summary.wrapText}>
           <div className={styles.cardHead}>
             <div className={styles.cardTitle}>
               <Icon name="refresh" /> What the device pulls
@@ -452,7 +484,7 @@ export function DeviceView() {
           </div>
           <KV rows={pullRows} />
           <div className={styles.sectionNote} style={{ marginTop: 12 }}>
-            <Icon name="shield" size={16} />
+            <Icon name="shield" size={16} style={{ flexShrink: 0 }} />
             <span>
               Transport is plain HTTP with a shared device API key (Bearer).
               Serve over HTTPS when the host terminates TLS.

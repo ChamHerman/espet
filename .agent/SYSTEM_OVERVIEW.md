@@ -636,6 +636,9 @@ bundle is served by FastAPI exactly as before (`GET /` → `static/index.html`,
   the seeded `data/config.json`); **MimiClaw appears only as the credit** —
   footer "ESPET Control Center · powered by MimiClaw" (firmware C identifiers
   `mimi_*` and docs keep the name as internal/credit usage).
+- **System on phones**: Messaging channels and What the device pulls fit at
+  320 px. On narrow screens, the Cloud Gateway action sits below the heading,
+  badges sit below channel descriptions, and long sync values wrap in place.
 
 **Theme note:** uses `antd-style`'s `ThemeProvider` directly, not
 `@lobehub/ui`'s wrapper (lobe-ui 5.40.3's ThemeProvider throws in a useMemo
@@ -921,6 +924,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-06 — Fitted the System tab’s messaging and sync cards to narrow phones without clipping actions, badges, or sync values (files: espet-backend/src/views/Device.tsx, DESIGN.MD).
 
 - 2026-12-05 — Removed name-question and follow-up phrase matching. Conversational requests now include the current saved name and use model interpretation (files: espet-backend/api/cloud_router.py, espet-backend/tests/test_context_engineering.py, espet-backend/tests/test_cloud_gateway.py).
 

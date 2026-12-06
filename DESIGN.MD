@@ -201,6 +201,15 @@ Place the camera-button destination in Device settings. Use the standard
 Select control for Web Chat, Telegram, or both. Show the bound Telegram chat
 selector when Telegram is included. Save both values with Device settings.
 
+### System summaries
+
+At 720 px and below, stack Messaging channels and What the device pulls in
+one column that fits at 320 px. Place the Cloud Gateway action below the
+Messaging channels heading and each badge below its description. Wrap channel
+names instead of truncating them. Keep sync labels and values side by side
+and wrap long values within the card. Above 720 px, keep the summary cards
+side by side and the messaging action and badges inline.
+
 ### MCP Marketplace cards
 
 Home → MCP Marketplace uses glass cards in a two-column grid that stacks
