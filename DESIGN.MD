@@ -252,9 +252,9 @@ footer stays put.
 
 - **Sign-in**: Center a single glass card on the standard canvas, with the
   ESPET mark, a labeled password input, and a dim-blue primary button. Show
-  sign-in errors inside the card. Place Sign out in the dashboard footer except
-  on mobile Home, where it belongs in the top glass bar. Leave enough space
-  after the final card to clear the bottom dock, including the safe area.
+  sign-in errors inside the card. Place Sign out in the top glass bar on all
+  mobile dashboard pages and in the footer on desktop. Leave enough space
+  after the final content to clear the bottom dock, including the safe area.
 - **Card** (`ui.tsx`): glass fill + hairline + radius 16; `hover` prop adds the
   lift + brighter border.
 - **Badge/Chip**: pill, 13 px, semantic tone (`ui.tsx` `Badge` tone

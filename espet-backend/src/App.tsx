@@ -120,14 +120,14 @@ function Shell() {
   };
 
   const meta = viewMeta(route.view);
-  const mobileHome = useIsMobile() && route.view === "overview";
+  const mobile = useIsMobile();
   const View = views[route.view] ?? views.overview;
 
   return (
     <div className={styles.shell}>
       <GradientBackground />
-      <GlassNav current={route.view} onNavigate={navigate} mobileAction={mobileHome ? <SignOutForm /> : undefined} />
-      <main className={styles.content} id="view-root" style={mobileHome ? { paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" } : undefined}>
+      <GlassNav current={route.view} onNavigate={navigate} mobileAction={mobile ? <SignOutForm /> : undefined} />
+      <main className={styles.content} id="view-root" style={mobile ? { paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" } : undefined}>
         {route.view !== "chat" && (
           <header className={styles.head}>
             <h1>{meta.title}</h1>
@@ -146,7 +146,7 @@ function Shell() {
           <View section={route.section} />
         </Suspense>
       </main>
-      {!mobileHome && (
+      {!mobile && (
         <footer className={styles.footer}>
           <span className={styles.footBrand}>ESPET Control Center</span>
           <span className={styles.footSep}>·</span>

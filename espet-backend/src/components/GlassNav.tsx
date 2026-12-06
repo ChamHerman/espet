@@ -156,7 +156,7 @@ const useS = createStyles(({ css }) => ({
   `,
   dock: css`
     position: fixed;
-    bottom: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     left: 16px;
     right: 16px;
     margin-inline: auto;
@@ -169,9 +169,6 @@ const useS = createStyles(({ css }) => ({
     border-radius: 22px;
     ${GLASS}
     background: rgba(255, 255, 255, 0.08);
-  `,
-  homeDock: css`
-    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
     @media (max-width: 360px) {
       & > div {
         min-width: 43px;
@@ -346,7 +343,7 @@ export function GlassNav({
           {mobileAction}
         </motion.div>
         <motion.nav
-          className={cx(styles.dock, mobileAction && styles.homeDock)}
+          className={styles.dock}
           aria-label="Primary"
           initial={reduce ? false : { y: 90, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
