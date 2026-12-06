@@ -549,26 +549,27 @@ export function MemoryView() {
         title="Edit Working Memory (MEMORY.md)"
         width={760}
         onCancel={() => setMemoryModalOpen(false)}
-        footer={[
-          <Button key="clear" danger onClick={clear} icon={<Icon name="trash" size={14} />}>
-            Clear
-          </Button>,
-          <Button key="revert" onClick={() => apply(config.memory_md)} disabled={!dirty}>
-            Revert
-          </Button>,
-          <Button
-            key="save"
-            type="primary"
-            disabled={!dirty}
-            icon={<Icon name="save" size={14} />}
-            onClick={async () => {
-              await save();
-              setMemoryModalOpen(false);
-            }}
-          >
-            Save to Device
-          </Button>,
-        ]}
+        footer={(
+          <div className="espet-assistant-action-group espet-assistant-memory-editor-actions">
+            <Button danger onClick={clear} icon={<Icon name="trash" size={14} />}>
+              Clear
+            </Button>
+            <Button onClick={() => apply(config.memory_md)} disabled={!dirty}>
+              Revert
+            </Button>
+            <Button
+              type="primary"
+              disabled={!dirty}
+              icon={<Icon name="save" size={14} />}
+              onClick={async () => {
+                await save();
+                setMemoryModalOpen(false);
+              }}
+            >
+              {mobile ? "Save" : "Save to Device"}
+            </Button>
+          </div>
+        )}
       >
         <div style={{ paddingTop: 8 }}>
           <SourceField

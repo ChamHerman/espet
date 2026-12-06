@@ -336,6 +336,7 @@ body {
 .espet-assistant-scratchpad-counts { flex-wrap: wrap; gap: 8px; }
 .espet-assistant-scratchpad-counts > .ant-tag { margin-inline-end: 0; }
 .espet-assistant-scratchpad-edit { flex: none; margin-inline-start: auto; }
+.espet-assistant-memory-editor-actions { justify-content: flex-end; }
 
 .espet-assistant-memory-head,
 .espet-assistant-memory-search-head { flex-wrap: wrap; }
@@ -382,8 +383,10 @@ body {
   .espet-assistant-memory-head > .espet-assistant-action-group > .ant-btn,
   .espet-assistant-memory-clear.ant-btn { height: 36px; padding-inline: 12px; }
 
-  .espet-assistant-profile-actions { gap: 6px; }
-  .espet-assistant-profile-actions > .ant-btn { padding-inline: 6px; font-size: 13px; }
+  .espet-assistant-profile-actions,
+  .espet-assistant-memory-editor-actions { gap: 6px; }
+  .espet-assistant-profile-actions > .ant-btn,
+  .espet-assistant-memory-editor-actions > .ant-btn { padding-inline: 6px; font-size: 13px; }
   .espet-assistant-count-head.espet-assistant-count-head {
     flex-direction: column;
     align-items: stretch;

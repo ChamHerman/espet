@@ -254,6 +254,7 @@ Render the scratchpad as a read-only Markdown preview in the card. Keep raw
 Markdown in the editor modal, opened by **Edit Working Memory** with a pencil icon.
 On mobile the button reads **Edit**, with the pencil and full accessible name;
 line and byte counts can wrap independently of the action.
+The mobile editor footer keeps **Clear**, **Revert**, and **Save** on one row.
 
 ### Long-Term Memory
 
