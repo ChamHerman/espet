@@ -272,6 +272,17 @@ body {
 .espet-memory-list { transition: opacity 140ms ease; }
 .espet-memory-list[data-loading] { opacity: 0.45; pointer-events: none; }
 
+/* The checked mark must contrast with its fill, including on hover. */
+#sec-memory .ant-checkbox:is(.ant-checkbox-checked, .ant-checkbox-indeterminate):not(.ant-checkbox-disabled) {
+  background-color: var(--espet-blue);
+  border-color: var(--espet-blue);
+}
+#sec-memory .ant-checkbox-checked:not(.ant-checkbox-disabled)::after { border-color: var(--espet-bg); }
+#sec-memory .ant-checkbox-indeterminate:not(.ant-checkbox-disabled)::after {
+  height: 3px;
+  background-color: var(--espet-bg);
+}
+
 /* Assistant cards: reserve space for the floating rail without clipping actions. */
 .espet-assistant-file-title,
 .espet-assistant-file-meta,

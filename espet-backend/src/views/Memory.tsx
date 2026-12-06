@@ -730,12 +730,13 @@ export function MemoryView() {
           }}
         >
           <Checkbox
+            title="Select all memories on this page"
             checked={allVisibleSelected}
             indeterminate={someVisibleSelected}
             disabled={loading || memories.length === 0}
             onChange={(e) => toggleSelectAllVisible(e.target.checked)}
           >
-            <span style={{ fontSize: 13, color: "#d4d4d4" }}>Select all on this page</span>
+            <span style={{ fontSize: 13, color: "#d4d4d4" }}>Select All</span>
           </Checkbox>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             {selectedIds.length > 0 && (
@@ -746,7 +747,7 @@ export function MemoryView() {
                 icon={<Icon name="trash" size={14} />}
                 onClick={() => openBulkDeleteModal("selected")}
               >
-                Delete selected ({selectedIds.length})
+                Delete ({selectedIds.length})
               </Button>
             )}
             {!mobile && deleteAll}

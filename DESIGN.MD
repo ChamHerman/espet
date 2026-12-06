@@ -271,7 +271,9 @@ Daily Note is an archive badge, not a filter or a category offered for new memor
 On mobile put **Add memory** beside a **Manage** disclosure. Keep cleanup, the
 agent deletion permission and bulk deletion in Manage. Keep search in an inset
 with results below the input, then **Browse memories** with categories,
-selection, and records. Keep **Delete selected** with the selection controls.
+selection, and records. Keep **Delete (N)** with the selection controls.
+Use a dark checkmark on a light-blue fill for selected memories and a dark
+dash for a partially selected page.
 Use compact pagination with a short range and the size selector.
 
 ### Pagination
@@ -287,7 +289,7 @@ Memory pages on the server
 "N–M of T records"); Marketplace pages client-side at 6 per page
 (6/12/24) and Tools at 24 per page (12/24/48/96). Changing a category, tab,
 search term, or page size returns to page 1. Memory selection is ID-based and
-persists across pages. “Select all on this page” toggles only the current
+persists across pages. “Select All” toggles only the current
 page's rows. Use antd's `Pagination` as-is — never hand-roll page controls.
 On mobile Home, use compact previous/current/next controls and an abbreviated
 range (`N–M / T`) alongside the size selector on one row.
