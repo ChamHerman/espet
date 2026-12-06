@@ -672,6 +672,9 @@ content clear of the fixed bar (desktop Chat height uses it too). Scroll rules:
 Modal's body scroll-lock can't reset it (fixed: opening New job / New skill
 modals no longer jumps the page to top); `hidden` (instead of `clip`) would
 make body a scroll container and break `window.scrollY`.
+Dialogs, image previews and selection popups lock the document scroll until
+dismissed. Desktop Chat omits the footer and gives remaining viewport height
+to the scrollable history.
 
 | View | What it does |
 |---|---|
@@ -1724,3 +1727,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-06 — Extended top-bar Sign out and bottom dock clearance to every mobile dashboard page (files: App.tsx, GlassNav.tsx, DESIGN.MD).
 - 2026-12-06 — Moved mobile Cloud help into tooltips, kept its configuration actions on one row, and fitted mobile Chat around the keyboard so only history scrolls (files: App.tsx, GlassNav.tsx, Cloud.tsx, Chat.tsx, DESIGN.MD).
 - 2026-12-06 — Moved Hybrid Mode help to the left of the mobile Cloud configuration buttons (files: Cloud.tsx, DESIGN.MD).
+- 2026-12-06 — Fitted desktop Chat to the viewport, restored visible personality preset names, and locked background scrolling beneath dashboard dialogs and selection popups (files: App.tsx, Chat.tsx, global.css, DESIGN.MD).

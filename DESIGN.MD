@@ -120,6 +120,10 @@ rendered content, it's Outfit.* Body `15px / 1.55`. No other fonts.
   propagation, so antd Modal's body scroll-lock can't reset `window.scrollY`
   (the "modal opens, page jumps to top" bug). Never `overflow-x: hidden`
   either (it would make body a scroll container and break `window.scrollY`).
+- Lock the document while a dialog, image preview, select or picker popup is
+  open. Keep the overlay scrollable and restore page scrolling on dismissal.
+- **Desktop Chat**: fit the header, history and composer below the nav within
+  the viewport. Omit the page footer; only the history scrolls.
 - Section rail (Assistant page): fixed right 14, vertical center;
   solid 36 px bubbles (32 px mobile) on a 2 px white gradient line passing
   through their centres; label pill collapsed to zero width except the active

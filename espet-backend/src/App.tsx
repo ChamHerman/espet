@@ -30,6 +30,10 @@ const useS = createStyles(({ css }) => ({
     display: flex;
     flex-direction: column;
   `,
+  desktopChatShell: css`
+    height: 100dvh;
+    overflow: clip;
+  `,
   mobileChatShell: css`
     position: fixed;
     inset-inline: 0;
@@ -59,13 +63,16 @@ const useS = createStyles(({ css }) => ({
       }
     }
   `,
-  mobileChatContent: css`
+  chatContent: css`
     flex: 1 1 0;
     min-height: 0;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    padding: 0;
+    padding: 0 22px 10px;
+    @media (max-width: 819px) {
+      padding: 0;
+    }
   `,
   head: css`
     margin-bottom: 18px;
@@ -152,7 +159,8 @@ function Shell() {
   const meta = viewMeta(route.view);
   const mobile = useIsMobile();
   const mobileCloud = mobile && route.view === "cloud";
-  const mobileChat = mobile && route.view === "chat";
+  const chat = route.view === "chat";
+  const mobileChat = mobile && chat;
   const shellRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -206,15 +214,15 @@ function Shell() {
   const View = views[route.view] ?? views.overview;
 
   return (
-    <div className={cx(styles.shell, mobileChat && styles.mobileChatShell)} ref={shellRef}>
+    <div className={cx(styles.shell, chat && (mobile ? styles.mobileChatShell : styles.desktopChatShell))} ref={shellRef}>
       <GradientBackground />
       <GlassNav current={route.view} onNavigate={navigate} mobileAction={mobile ? <SignOutForm /> : undefined} />
       <main
-        className={cx(styles.content, mobileChat && styles.mobileChatContent, route.view === "assistant" && styles.mobileAssistantContent)}
+        className={cx(styles.content, chat && styles.chatContent, route.view === "assistant" && styles.mobileAssistantContent)}
         id="view-root"
         style={mobile && !mobileChat ? { paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" } : undefined}
       >
-        {route.view !== "chat" && (
+        {!chat && (
           <header className={styles.head}>
             <h1>{meta.title}</h1>
             {!mobileCloud && <p>{meta.subtitle}</p>}
@@ -232,7 +240,7 @@ function Shell() {
           <View section={route.section} />
         </Suspense>
       </main>
-      {!mobile && (
+      {!mobile && !chat && (
         <footer className={styles.footer}>
           <span className={styles.footBrand}>ESPET Control Center</span>
           <span className={styles.footSep}>·</span>

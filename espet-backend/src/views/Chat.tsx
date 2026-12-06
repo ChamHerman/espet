@@ -38,12 +38,9 @@ const useS = createStyles(({ css }) => ({
   wrap: css`
     display: flex;
     flex-direction: column;
-    height: calc(100dvh - var(--espet-nav-h) - 32px);
-    min-height: 420px;
+    flex: 1 1 0;
+    min-height: 0;
     @media (max-width: 819px) {
-      flex: 1 1 0;
-      min-height: 0;
-      height: auto;
       gap: 4px;
     }
   `,
@@ -52,9 +49,9 @@ const useS = createStyles(({ css }) => ({
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 2px;
+    flex: none;
+    padding: 0 2px 8px;
     @media (max-width: 819px) {
-      flex: none;
       gap: 6px;
       padding: 0;
       & button {
@@ -79,7 +76,9 @@ const useS = createStyles(({ css }) => ({
     }
   `,
   list: css`
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    min-height: 0;
+    overscroll-behavior-y: contain;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -87,9 +86,6 @@ const useS = createStyles(({ css }) => ({
     padding: 8px 4px 16px;
     scroll-behavior: smooth;
     @media (max-width: 819px) {
-      flex: 1 1 0;
-      min-height: 0;
-      overscroll-behavior-y: contain;
       scroll-behavior: auto;
       gap: 8px;
       padding: 2px 0 4px;
@@ -97,10 +93,10 @@ const useS = createStyles(({ css }) => ({
   `,
   row: css`
     display: flex;
+    flex: none;
     gap: 10px;
     max-width: 860px;
     @media (max-width: 819px) {
-      flex: none;
       gap: 6px;
       max-width: 100%;
     }
@@ -142,6 +138,7 @@ const useS = createStyles(({ css }) => ({
   `,
   composer: css`
     display: flex;
+    flex: none;
     gap: 10px;
     align-items: flex-end;
     padding: 12px;
@@ -150,7 +147,6 @@ const useS = createStyles(({ css }) => ({
     backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.1);
     @media (max-width: 819px) {
-      flex: none;
       gap: 6px;
       padding: 6px;
       & textarea {
@@ -462,9 +458,9 @@ export function ChatView() {
       <div
         className={styles.list}
         ref={listRef}
-        role={mobile ? "region" : undefined}
-        aria-label={mobile ? "Chat history" : undefined}
-        tabIndex={mobile ? 0 : undefined}
+        role="region"
+        aria-label="Chat history"
+        tabIndex={0}
         onScroll={mobile ? (e) => {
           const { scrollHeight, clientHeight, scrollTop } = e.currentTarget;
           atTailRef.current = scrollHeight - clientHeight - scrollTop <= 2;
