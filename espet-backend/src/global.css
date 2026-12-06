@@ -382,11 +382,8 @@ body {
   .espet-assistant-memory-head > .espet-assistant-action-group > .ant-btn,
   .espet-assistant-memory-clear.ant-btn { height: 36px; padding-inline: 12px; }
 
-  .espet-assistant-profile-actions { flex-direction: column; align-items: flex-start; }
-  .espet-assistant-profile-actions > .espet-assistant-action-group {
-    align-self: flex-end;
-    justify-content: flex-end;
-  }
+  .espet-assistant-profile-actions { gap: 6px; }
+  .espet-assistant-profile-actions > .ant-btn { padding-inline: 6px; font-size: 13px; }
   .espet-assistant-count-head.espet-assistant-count-head {
     flex-direction: column;
     align-items: stretch;

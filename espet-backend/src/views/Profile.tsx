@@ -256,19 +256,12 @@ export function ProfileView() {
         />
         <div className="espet-assistant-profile-actions">
           <Button onClick={resetToDefault}>Reset to default</Button>
-          <div className="espet-assistant-action-group">
-            <Button onClick={revert} disabled={!dirty}>
-              Revert
-            </Button>
-            <Button
-              type="primary"
-              disabled={!dirty}
-              icon={<Icon name="save" size={15} />}
-              onClick={save}
-            >
-              Save profile
-            </Button>
-          </div>
+          <Button onClick={revert} disabled={!dirty}>
+            Revert
+          </Button>
+          <Button type="primary" disabled={!dirty} onClick={save}>
+            Save
+          </Button>
         </div>
       </Card>
     </div>

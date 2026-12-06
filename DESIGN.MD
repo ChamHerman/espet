@@ -203,9 +203,9 @@ instructions. Desktop keeps inline descriptions and the full active badge.
 
 ### User Profile, Scheduled Jobs, and Skills
 
-On mobile, put Reset to default on its own row above right-aligned Revert and
-Save profile. Put the count and the New job or New skill action on a row
-below their respective titles. Keep the full button labels inside the cards.
+Keep Reset to default, Revert, and Save in a single right-aligned profile
+footer row on mobile, using tighter horizontal button padding. Put the
+count and the New job or New skill action on a row below their respective titles.
 
 ### Device settings
 
