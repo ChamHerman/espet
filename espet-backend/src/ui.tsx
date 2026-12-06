@@ -5,6 +5,21 @@
 
 import { createStyles } from "antd-style";
 import type { CSSObject, HTMLAttributes, PropsWithChildren } from "react";
+import { useEffect, useState } from "react";
+
+export function useIsMobile() {
+  const [m, setM] = useState(
+    typeof window !== "undefined" &&
+      window.matchMedia("(max-width: 819px)").matches
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 819px)");
+    const on = () => setM(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return m;
+}
 
 export const useGlass = createStyles(({ css, cx }) => ({
   glass: css`

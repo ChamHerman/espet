@@ -240,6 +240,8 @@ Memory pages on the server
 search term, or page size returns to page 1. Memory selection is ID-based and
 persists across pages. “Select all on this page” toggles only the current
 page's rows. Use antd's `Pagination` as-is — never hand-roll page controls.
+On mobile Home, use compact previous/current/next controls and an abbreviated
+range (`N–M / T`) alongside the size selector on one row.
 
 Pagination must never jump. Its `onChange` fires for page *and* page-size
 changes; a size change resets to page 1 and re-pulls once, and a stale response
@@ -250,7 +252,9 @@ footer stays put.
 
 - **Sign-in**: Center a single glass card on the standard canvas, with the
   ESPET mark, a labeled password input, and a dim-blue primary button. Show
-  sign-in errors inside the card. Place Sign out in the dashboard footer.
+  sign-in errors inside the card. Place Sign out in the dashboard footer except
+  on mobile Home, where it belongs in the top glass bar. Leave enough space
+  after the final card to clear the bottom dock, including the safe area.
 - **Card** (`ui.tsx`): glass fill + hairline + radius 16; `hover` prop adds the
   lift + brighter border.
 - **Badge/Chip**: pill, 13 px, semantic tone (`ui.tsx` `Badge` tone
@@ -306,6 +310,11 @@ Device settings previews the wake phrase and offers pronunciation suggestions in
 The Camera page keeps stream state and view controls visible. Frame rate and orientation use defaults without dashboard controls or readouts.
 
 Home places the full-width Owner Face Profile card immediately below the welcome card. It uses the standard card, status badge, and button styles. The photo preview sits beside the controls on desktop and above them on narrow screens.
+On mobile, fit the whole photo inside a compact centered preview, move the
+instructions to a focusable info tooltip, and keep the available actions in
+one row. The MCP category rail shows part of the next category as a swipe cue
+without obscuring it with a fade. Tool schemas wrap long lines by default on
+mobile and offer a “Wrap lines” toggle above the code.
 
 Home's Get started checklist uses the server's configuration status for the
 Cloud Gateway & LLM step. Show the check mark when configured and the Set up

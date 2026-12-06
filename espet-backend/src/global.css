@@ -276,6 +276,55 @@ body {
 .espet-tool-provider svg { flex-shrink: 0; }
 .espet-tool-provider span { overflow: hidden; text-overflow: ellipsis; }
 
+.espet-tool-categories { max-width: 100%; overflow-x: auto; }
+
+@media (max-width: 819px) {
+  .espet-tool-categories {
+    flex: 0 0 100%;
+    min-width: 0;
+    max-width: min(100%, 500px);
+    container-type: inline-size;
+  }
+  .espet-tool-categories .ant-segmented-item {
+    flex: 0 0 calc((100cqw - 4px) / 3.5);
+    min-width: 0;
+  }
+  .espet-tool-categories .ant-segmented-group { width: max-content; }
+  .espet-tool-categories .ant-segmented-item-label { padding-inline: 4px; font-size: 12px; }
+
+  @container (min-width: 300px) {
+    .espet-tool-categories .ant-segmented-item { flex-basis: calc((100cqw - 4px) / 4.5); }
+  }
+  @container (min-width: 400px) {
+    .espet-tool-categories .ant-segmented-item { flex-basis: calc((100cqw - 4px) / 5.5); }
+  }
+
+  .espet-tool-pagination .ant-pagination {
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .espet-tool-pagination .ant-pagination > li { margin-inline: 0; }
+  .espet-tool-pagination .ant-pagination .ant-pagination-options { display: list-item; }
+  .espet-tool-pagination .ant-pagination-options-size-changer { font-size: 12px; }
+  .espet-tool-pagination .ant-pagination-total-text { font-size: 12px; }
+  .espet-tool-pagination :is(.ant-pagination-prev, .ant-pagination-next) {
+    width: 24px;
+    min-width: 24px;
+  }
+
+  .espet-tool-schema-control {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .espet-tool-schema-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+
 /* Fixed rows keep tool previews and actions aligned across the catalog. */
 .espet-tool-card {
   display: grid;

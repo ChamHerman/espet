@@ -1,12 +1,12 @@
 /* Tools — MCP tools discovered from the backend's connected servers.
    client-side search + category filter, schema viewer modal. */
 
-import { Input, Modal, Pagination, Segmented } from "antd";
+import { Input, Modal, Pagination, Segmented, Switch } from "antd";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { client } from "../api";
 import { Icon, type IconName } from "../components/Icon";
 import { useApp } from "../store";
-import { Badge, Card } from "../ui";
+import { Badge, Card, useIsMobile } from "../ui";
 import type { McpTool } from "../types";
 
 type Cat = "custom" | "github" | "lucid" | "all" | "gmail" | "calendar" | "docs" | "drive" | "system";
@@ -81,6 +81,8 @@ function ToolCard({ tool, onOpen }: { tool: McpTool; onOpen: (view: ToolDetailVi
 
 export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
   const { toast } = useApp();
+  const mobile = useIsMobile();
+  const [wrapSchema, setWrapSchema] = useState(true);
   const [tools, setTools] = useState<McpTool[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
@@ -146,7 +148,7 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
             onChange={(e) => setQ(e.target.value)}
             style={{ maxWidth: 320 }}
           />
-          <div style={{ maxWidth: "100%", overflowX: "auto" }}>
+          <div className="espet-tool-categories">
           <Segmented
             value={cat}
             onChange={(v) => setCat(v as Cat)}
@@ -188,14 +190,18 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
         )}
 
         {filtered.length > pageSize && (
-          <div className="espet-pagination">
+          <div className={`espet-pagination${mobile ? " espet-tool-pagination" : ""}`}>
             <Pagination
               current={page}
               pageSize={pageSize}
               total={filtered.length}
+              size={mobile ? "small" : undefined}
+              simple={mobile ? { readOnly: true } : undefined}
               showSizeChanger={{ getPopupContainer: () => document.body }}
               pageSizeOptions={[12, 24, 48, 96]}
-              showTotal={(total, range) => `${range[0]}–${range[1]} of ${total} tools`}
+              showTotal={(total, [start, end]) => mobile ? (
+                <span aria-label={`${start}–${end} of ${total} tools`}>{start}–{end} / {total}</span>
+              ) : `${start}–${end} of ${total} tools`}
               // Page and page-size changes arrive through the same callback;
               // a size change restarts at page 1.
               onChange={(nextPage, nextSize) => {
@@ -217,8 +223,15 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
         {detail?.view === "description" ? (
           <p className="espet-tool-full-description">{detail.tool.description}</p>
         ) : (
+          <>
+          {mobile && detail && (
+            <label className="espet-tool-schema-control">
+              Wrap lines
+              <Switch size="small" checked={wrapSchema} onChange={setWrapSchema} aria-label="Wrap lines" />
+            </label>
+          )}
           <pre
-            className="espet-mono"
+            className={`espet-mono${mobile && wrapSchema ? " espet-tool-schema-wrap" : ""}`}
             style={{
               margin: 0,
               padding: 14,
@@ -233,6 +246,7 @@ export function ToolsView({ catalogVersion }: { catalogVersion: number }) {
           >
             {JSON.stringify(detail?.tool.input_schema || {}, null, 2)}
           </pre>
+          </>
         )}
       </Modal>
     </div>

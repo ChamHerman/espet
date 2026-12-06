@@ -11,6 +11,7 @@ import { GlassNav } from "./components/GlassNav";
 import { parseRoute, viewMeta } from "./routes";
 import { StoreProvider, useApp } from "./store";
 import { AppProviders } from "./theme";
+import { useIsMobile } from "./ui";
 
 const views: Record<string, React.ComponentType<{ section?: string }>> = {
   overview: lazy(() => import("./views/Home").then((m) => ({ default: m.HomeView }))),
@@ -75,6 +76,14 @@ function readRoute(): { view: string; section?: string } {
   return parseRoute(location.hash.replace(/^#/, "") || "overview");
 }
 
+function SignOutForm() {
+  return (
+    <form action="/logout" method="post">
+      <Button type="text" size="small" htmlType="submit">Sign out</Button>
+    </form>
+  );
+}
+
 function Shell() {
   const { styles } = useS();
   const { anyDirty, clearAllDirty, confirm } = useApp();
@@ -111,13 +120,14 @@ function Shell() {
   };
 
   const meta = viewMeta(route.view);
+  const mobileHome = useIsMobile() && route.view === "overview";
   const View = views[route.view] ?? views.overview;
 
   return (
     <div className={styles.shell}>
       <GradientBackground />
-      <GlassNav current={route.view} onNavigate={navigate} />
-      <main className={styles.content} id="view-root">
+      <GlassNav current={route.view} onNavigate={navigate} mobileAction={mobileHome ? <SignOutForm /> : undefined} />
+      <main className={styles.content} id="view-root" style={mobileHome ? { paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" } : undefined}>
         {route.view !== "chat" && (
           <header className={styles.head}>
             <h1>{meta.title}</h1>
@@ -136,13 +146,13 @@ function Shell() {
           <View section={route.section} />
         </Suspense>
       </main>
-      <footer className={styles.footer}>
-        <span className={styles.footBrand}>ESPET Control Center</span>
-        <span className={styles.footSep}>·</span>
-        <form action="/logout" method="post">
-          <Button type="text" size="small" htmlType="submit">Sign out</Button>
-        </form>
-      </footer>
+      {!mobileHome && (
+        <footer className={styles.footer}>
+          <span className={styles.footBrand}>ESPET Control Center</span>
+          <span className={styles.footSep}>·</span>
+          <SignOutForm />
+        </footer>
+      )}
     </div>
   );
 }

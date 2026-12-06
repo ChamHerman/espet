@@ -10,8 +10,9 @@
 
 import { motion, useReducedMotion } from "motion/react";
 import { createStyles } from "antd-style";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ASSISTANT_PAGE, PRIMARY, SYSTEM_PAGE, viewMeta } from "../routes";
+import { useIsMobile } from "../ui";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
 
@@ -169,6 +170,15 @@ const useS = createStyles(({ css }) => ({
     ${GLASS}
     background: rgba(255, 255, 255, 0.08);
   `,
+  homeDock: css`
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    @media (max-width: 360px) {
+      & > div {
+        min-width: 43px;
+        padding-inline: 4px;
+      }
+    }
+  `,
   dockBtn: css`
     position: relative;
     display: flex;
@@ -244,20 +254,6 @@ function useScrollShrink() {
   return scrolled;
 }
 
-function useIsMobile() {
-  const [m, setM] = useState(
-    typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 819px)").matches
-  );
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 819px)");
-    const on = () => setM(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return m;
-}
-
 function NavItem({
   active,
   onClick,
@@ -305,9 +301,11 @@ function NavItem({
 export function GlassNav({
   current,
   onNavigate,
+  mobileAction,
 }: {
   current: string;
   onNavigate: (id: string) => void;
+  mobileAction?: ReactNode;
 }) {
   const { styles, cx } = useS();
   const isMobile = useIsMobile();
@@ -345,9 +343,10 @@ export function GlassNav({
               <div className={styles.brandSub}>{viewMeta(current).title}</div>
             </div>
           </div>
+          {mobileAction}
         </motion.div>
         <motion.nav
-          className={styles.dock}
+          className={cx(styles.dock, mobileAction && styles.homeDock)}
           aria-label="Primary"
           initial={reduce ? false : { y: 90, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
