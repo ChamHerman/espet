@@ -622,10 +622,10 @@ export function CloudView() {
 
       {/* BOTTOM ACTIONS */}
       <div className={cx(styles.btnRow, styles.actions)}>
+        {mobile && <CloudHelp label="Hybrid Mode" text={HELP.hybrid} />}
         <Button onClick={loadData} icon={<Icon name="refresh" size={14} />}>
           Reload
         </Button>
-        {mobile && <CloudHelp label="Hybrid Mode" text={HELP.hybrid} />}
         <Button
           type="primary"
           onClick={onSaveConfig}

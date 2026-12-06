@@ -177,8 +177,8 @@ input. For older backend-only firmware the Wi-Fi card explains why editing is di
 
 - **Cloud**: Keep field labels and live status visible. Move section and field
   help into adjacent info buttons that work on tap and keyboard focus. Keep
-  Reload, Hybrid Mode help, and the primary **Save & Restart** on one row at
-  320 px. Desktop keeps the full labels and inline help.
+  Hybrid Mode help to the left of the adjacent Reload and **Save & Restart**
+  buttons on one row at 320 px. Desktop keeps the full labels and inline help.
 - **Chat**: Use a single connection row with a 12 px status chip and labeled
   36 px icon buttons, a short 12 px notice, and 13 px message text with 24 px
   avatars. The composer stays visible below history; use 16 px input text to
