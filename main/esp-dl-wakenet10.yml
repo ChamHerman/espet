@@ -1,0 +1,12 @@
+# Additional esp-dl Conv kernels required by WakeNet10 w8a16 models (e.g. wn10_heynova)
+# that are omitted from esp-sr/tool/esp-sr-req.yml (packed key 0x0202: w8a16 1x1 no-bias).
+kernel_abi: 1
+
+ops:
+  - Conv
+
+kernels:
+  - dl_tie728_w8a16_conv2d_11cn
+  - dl_tie728_w8a16_conv2d_11cn_bias
+  - dl_tie728_w8a16_unaligned_conv2d_11cn
+  - dl_tie728_w8a16_unaligned_conv2d_11cn_bias

@@ -21,7 +21,7 @@
 
 ```
         YOU
-        │  "Hi ESP" wake word · camera button · Telegram / Feishu / dashboard
+        │  "Hey Nova" wake word · camera button · Telegram / Feishu / dashboard
         ▼
 ┌────────────────────────────────────────────────────────────────────┐
 │                     ESP32-S3 DEVICE  (MimiClaw)                    │
@@ -175,7 +175,7 @@ wake-word models, esp-sr), 64 KB coredump.
 
 | Peripheral | Chip / Part | Pins | Notes |
 |---|---|---|---|
-| Microphone | INMP441 (I²S) | SD 40, SCK 38, WS 39 | L/R tied to GND; always-on WakeNet listener ("Hi ESP") |
+| Microphone | INMP441 (I²S) | SD 40, SCK 38, WS 39 | L/R tied to GND; always-on WakeNet listener ("Hey Nova") |
 | Speaker amp | MAX98357A (I²S) | DIN 21, BCLK 38, LRC 39 | Shares I²S bus with the mic — full-duplex TX+RX pair; tones + TTS WAV playback (§7.1 voice flow) |
 | Camera button | Push (input pull-up) | 41 | Short press = snapshot → Telegram, hold ≥600 ms = video |
 | White button | Push (input pull-up) | *Unassigned* | Disabled / unassigned |
@@ -850,7 +850,7 @@ espet/
 │   ├── memory/                memory_store, session_mgr
 │   ├── channels/              telegram_bot, feishu_bot
 │   ├── gateway/  cli/  onboard/  ota/  wifi/  proxy/  bus/  skills/
-│   ├── voice/                 voice_client (WakeNet "Hi ESP" → STT → bus, TTS → speaker)
+│   ├── voice/                 voice_client (WakeNet "Hey Nova" → STT → bus, TTS → speaker)
 ├── spiffs_data/               default SOUL.md · USER.md · MEMORY.md · skills
 ├── espet-backend/
 │   ├── main.py                FastAPI app wiring
@@ -915,7 +915,7 @@ Herman's full gap analysis and prioritized roadmap of needed tools/functions:
 - Voice command capture is single-buffered: re-triggering while the previous
   command is still uploading can overwrite the PCM being sent (future:
   double-buffer).
-- Wake phrase is fixed to the free WakeNet models ("Hi ESP"); custom wake
+- Wake phrase is fixed to the free WakeNet models ("Hey Nova"); custom wake
   words require Espressif commercial models.
 
 ---
@@ -1734,3 +1734,5 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-06 — Moved Hybrid Mode help to the left of the mobile Cloud configuration buttons (files: Cloud.tsx, DESIGN.MD).
 - 2026-12-06 — Fitted desktop Chat to the viewport, restored visible personality preset names, and locked background scrolling beneath dashboard dialogs and selection popups (files: App.tsx, Chat.tsx, global.css, DESIGN.MD).
 - 2026-12-07 — Added upstream tool-call recovery for leaked `<value#hex>` argument delimiter tags: detected provider `"Could not execute tool(s): ... not in enum"` validation rejections in `_llm_relay()` and offline cron fallback, retried with `enum`-folded (and scalar-type-relaxed) tool schemas, stripped leaked `<value#hex>` prefixes/suffixes and restored typed scalars in `mcp_normalizer.py` / `mcp_router.py`, and added regression tests in `test_cron_schedules.py` (files: espet-backend/api/mcp_normalizer.py, espet-backend/api/cloud_router.py, espet-backend/api/mcp_router.py, espet-backend/tests/test_cron_schedules.py, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-07 — Switched wake-word detection from software RMS VAD + backend Whisper verification to on-chip `esp-sr` WakeNet10 (`CONFIG_SR_WN_WN10_HEYNOVA=y`, `"Hey Nova"`): updated `sdkconfig.defaults.esp32s3` and `sdkconfig` (`CONFIG_SR_WN_WN10_HEYNOVA=y`, `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256`), registered `main/esp-dl-wakenet10.yml` in `main/CMakeLists.txt` so `esp-dl` links `dl_tie728_w8a16_conv2d_11cn` (`0x0202`) omitted by `esp-sr-req.yml`, started `config_sync_start()` before `voice_client_start()` in `main/mimi.c`, initialized `esp_srmodel_init("model")` + `esp_wn_handle_from_name()` inside `voice_client_start()` on `main_task`'s internal SRAM stack (avoiding `esp_partition_mmap` cache-freeze panics on PSRAM task stacks), and rewrote `voice_task` in `main/voice/voice_client.c` to run `wakenet->detect()` on 16 kHz I2S ring chunks, triggering immediate `ack_play()` + `voice_run_command()` on `WAKENET_DETECTED` while preserving barge-in, gesture wake, and follow-up listening (files: sdkconfig.defaults.esp32s3, sdkconfig, main/esp-dl-wakenet10.yml, main/CMakeLists.txt, main/mimi.c, main/voice/voice_client.c, main/voice/voice_client.h, main/tools/tool_audio.c, .agent/SYSTEM_OVERVIEW.md).
+- 2026-12-07 — Updated Dashboard System (`Device.tsx`) UI to reflect fixed `"Hey Nova"` on-chip WakeNet wake phrase: removed `checkWakeName` lookups, `wake_pronunciation` selector, and `"Wake phrase after saving: Hey ..."` hint, keeping `Device name` strictly as the dashboard display name and rebuilding `static/vendor/app/` (files: espet-backend/src/views/Device.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, .agent/SYSTEM_OVERVIEW.md).

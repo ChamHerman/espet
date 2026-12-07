@@ -14,7 +14,7 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=98304
 CONFIG_SPIRAM_MEMTEST=n
 
@@ -45,9 +45,9 @@ CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
 # Fix I2C driver conflict between esp32-camera (new driver default) and ssd1306 (legacy driver)
 CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY=y
 
-# --- esp-sr WakeNet (voice wake word "Hi ESP") ---
+# --- esp-sr WakeNet (voice wake word "Hey Nova") ---
 # WakeNet models live in the dedicated 2MB "model" partition (see partitions.csv)
-CONFIG_SR_WN_WN9_HIESP=y
+CONFIG_SR_WN_WN10_HEYNOVA=y
 
 # Allow FreeRTOS task stacks in PSRAM (voice_wake task; internal heap too fragmented)
 CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y

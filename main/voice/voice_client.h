@@ -5,8 +5,8 @@
  *   → STT: raw 16 kHz mono 16-bit PCM  (POST /api/voice/transcribe)
  *   ← TTS: WAV 16 kHz mono 16-bit PCM  (POST /api/voice/tts)
  *
- * The ESP32 only moves bytes — Whisper and edge-tts run on the backend,
- * and wake-word detection (esp-sr WakeNet, "Hi ESP") runs on-chip.
+ * Wake-word detection (esp-sr WakeNet, "Hey Nova") runs on-chip, while
+ * Whisper STT and edge-tts run on the companion backend.
  */
 
 #pragma once
@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 /**
- * @brief Start the wake-word listener ("Hi ESP" → Yes? → command → reply).
+ * @brief Start the wake-word listener ("Hey Nova" → Yes? → command → reply).
  *
  * Loads the WakeNet model from the "model" partition, pre-caches the
  * "Yes?" ack WAV from the backend, and spawns the listener task.
