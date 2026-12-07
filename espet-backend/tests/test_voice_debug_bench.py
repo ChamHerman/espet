@@ -222,6 +222,7 @@ class TestVoiceDebugBench(unittest.TestCase):
                     )
                     frame = json.loads(await asyncio.wait_for(ws.recv(), 5))
                     self.assertEqual(frame["type"], "tts_say")
+                    self.assertTrue(frame.get("force"))
                     self.assertEqual(frame["text"], "Speaker bench hello")
                     self.assertEqual(frame["display_title"], "Bench Test")
                     await ws.send(json.dumps({"type": "tts_say_status", "ok": True}))

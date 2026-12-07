@@ -1232,9 +1232,11 @@
         $("tts-state-badge").textContent = `ESP32 Playing (${resp.latency_ms}ms ack)`;
         log(`ESP32 speaker triggered on ${resp.device_id} (ack ${resp.latency_ms}ms): "${text}"`);
       } catch (e) {
+        const msg = (e && e.message) ? e.message : "Error";
         $("tts-state-badge").className = "badge err";
-        $("tts-state-badge").textContent = "Error";
-        log(`ESP32 speaker error: ${e.message}`, "ERR");
+        $("tts-state-badge").textContent = msg.length > 36 ? `Error: ${msg.slice(0, 33)}...` : `Error: ${msg}`;
+        $("tts-state-badge").title = msg;
+        log(`ESP32 speaker error: ${msg}`, "ERR");
       }
     });
 

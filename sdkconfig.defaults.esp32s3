@@ -10,6 +10,10 @@ CONFIG_ESPTOOLPY_BAUD=2000000
 # CPU 240MHz
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
+# app_main runs HTTPS config_sync, voice ack_fetch (mbedTLS), and esp_srmodel_init
+# before returning and freeing its stack; 3584-byte default overflows in voice_http_post.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
 # PSRAM 8MB Octal
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y

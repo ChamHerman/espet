@@ -210,7 +210,7 @@ typedef struct {
     double rms;
 } transcribe_req_t;
 
-#define CLOUD_WORKER_STACK_WORDS (8192 / sizeof(StackType_t))
+#define CLOUD_WORKER_STACK_WORDS (12288 / sizeof(StackType_t))
 static StackType_t *s_trans_stack = NULL;
 static StaticTask_t s_trans_tcb;
 static volatile bool s_trans_active = false;

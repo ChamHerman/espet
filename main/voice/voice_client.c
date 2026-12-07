@@ -482,12 +482,13 @@ static esp_err_t voice_http_post(const char *path, const char *content_type,
         return ESP_ERR_NO_MEM;
     }
 
-    char base[96];
-    backend_discovery_base_url(base, sizeof(base));
-    char url[128];
-    snprintf(url, sizeof(url), "%s%s", base, path);
+    static char base[96];
+    static char url[160];
 
     xSemaphoreTake(s_voice_http_mutex, portMAX_DELAY);
+
+    backend_discovery_base_url(base, sizeof(base));
+    snprintf(url, sizeof(url), "%s%s", base, path);
 
     esp_err_t err = ESP_FAIL;
     int status = 0;

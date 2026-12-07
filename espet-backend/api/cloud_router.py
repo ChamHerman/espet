@@ -1897,7 +1897,7 @@ async def trigger_tts_say(
     fut = loop.create_future()
     _pending_tts_say[did] = fut
 
-    frame: dict[str, Any] = {"type": "tts_say", "text": text}
+    frame: dict[str, Any] = {"type": "tts_say", "text": text, "force": True}
     title = str(data.get("display_title") or "").strip()
     body = str(data.get("display_body") or "").strip()
     if title:
