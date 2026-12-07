@@ -1575,6 +1575,7 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             await cloud_router._llm_relay(ws, 90, json.dumps(req_body), device_id="ESP-VALINT1", compact=False)
 
         self.assertEqual(len(sent_payloads), 2)
+        self.assertNotIn("tool_choice", sent_payloads[1])
         sched_p2 = next(t for t in sent_payloads[1]["tools"] if t["function"]["name"] == "manage_schedules")
         self.assertEqual(sched_p2["function"]["parameters"]["properties"]["interval_s"]["type"], "string")
         pushed = json.loads(ws.send_text.await_args.args[0])

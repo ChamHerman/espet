@@ -1373,14 +1373,24 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                 )
                 retry_body = dict(body)
                 retry_body["tools"] = relax_tool_schemas(body["tools"], strip_types=strip_types)
-                if initial_schedule:
-                    retry_body["tool_choice"] = "required"
                 async with httpx.AsyncClient(timeout=90) as retry_client:
                     retry_resp = await retry_client.post(url, json=retry_body, headers=headers)
                 if retry_resp.status_code == 200:
                     resp = retry_resp
                     if not is_upstream_tool_validation_error(resp.text):
                         break
+                    logger.warning(
+                        "LLM relay: relaxed schema retry (strip_types=%s) still got upstream error: %.200s",
+                        strip_types,
+                        resp.text,
+                    )
+                else:
+                    logger.warning(
+                        "LLM relay: relaxed schema retry (strip_types=%s) HTTP %d: %.200s",
+                        strip_types,
+                        retry_resp.status_code,
+                        retry_resp.text,
+                    )
 
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
