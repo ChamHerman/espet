@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     voice_hw_rate_8k: bool = False
     # STT: faster-whisper model size: tiny, base, small, medium...
     voice_stt_model: str = "base"
+    # Cloud STT provider: "auto" (uses Groq when GROQ_API_KEY is set, else local),
+    # "groq" (Groq primary + local fallback), or "local" (always local faster-whisper)
+    voice_stt_provider: str = "auto"
+    groq_api_key: str = ""
+    groq_stt_url: str = "https://api.groq.com/openai/v1/audio/transcriptions"
+    groq_stt_model: str = "whisper-large-v3-turbo"
+    groq_stt_timeout_s: float = 10.0
     # STT device: "auto", "cuda", or "cpu"
     voice_stt_device: str = "auto"
     # STT compute type: "auto", "float16", "int8", "int8_float16"

@@ -12,13 +12,24 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 
 # Ensure backend root is on PYTHONPATH
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from api.voice_router import _get_stt_model, _setup_windows_cuda_dlls, _transcribe_pcm
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api import voice_router
+from api.voice_router import (
+    _get_stt_model,
+    _normalize_stt_language,
+    _setup_windows_cuda_dlls,
+    _transcribe_pcm,
+    pcm_to_wav_bytes,
+)
 from config import settings
 
 
@@ -54,6 +65,90 @@ def test_stt_transcribe_pcm_synthetic_latency():
     # CPU latency for 1s on 'base' model with greedy decoding is typically 300-800ms
     # Allow up to 3.0s as generous test ceiling for CI/loaded CPU machines
     assert elapsed < 3.0, f"STT took too long: {elapsed:.2f}s"
+
+
+def test_groq_stt_primary_and_local_fallback():
+    """Verify /api/voice/transcribe uses Groq when configured and falls back locally on errors."""
+    app = FastAPI()
+    app.include_router(voice_router.router)
+    client = TestClient(app)
+    headers = {
+        "Authorization": f"Bearer {settings.device_api_key}",
+        "Content-Type": "audio/wav",
+        "X-STT-Mode": "command",
+    }
+    # Loud enough synthetic wave to pass voice_min_rms
+    t = np.linspace(0, 1.0, 16000, endpoint=False)
+    pcm = (np.sin(2 * np.pi * 440 * t) * 6000).astype(np.int16)
+    wav_blob = pcm_to_wav_bytes(pcm)
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "task": "transcribe",
+        "language": "English",
+        "duration": 1.0,
+        "text": " All good, how can I help?",
+        "segments": [{"avg_logprob": -0.11, "no_speech_prob": 0.02}],
+    }
+    mock_http = MagicMock()
+    mock_http.post = AsyncMock(return_value=mock_resp)
+
+    with (
+        patch.object(settings, "voice_stt_provider", "auto"),
+        patch.object(settings, "groq_api_key", "gsk_test_key"),
+        patch.object(settings, "voice_allowed_languages", "en,zh"),
+        patch.object(voice_router, "_get_groq_http_client", return_value=mock_http),
+        patch.object(voice_router, "_transcribe_pcm_impl") as local_mock,
+    ):
+        resp = client.post("/api/voice/transcribe", content=wav_blob, headers=headers)
+        assert resp.status_code == 200
+        assert resp.json()["raw_text"] == "All good, how can I help?"
+        mock_http.post.assert_awaited_once()
+        local_mock.assert_not_called()
+
+    # Fallback to local faster-whisper when Groq returns HTTP 429
+    err_resp = MagicMock()
+    err_resp.status_code = 429
+    err_resp.text = "rate limit exceeded"
+    mock_http.post = AsyncMock(return_value=err_resp)
+    local_result = {
+        "text": "fallback transcript",
+        "avg_logprob": -0.2,
+        "no_speech_prob": 0.05,
+        "detected_language": "en",
+        "language_prob": 0.99,
+        "duration_s": 1.0,
+        "rms_processed": 3000.0,
+        "wav_bytes": wav_blob,
+        "samples_out": 16000,
+    }
+    with (
+        patch.object(settings, "voice_stt_provider", "auto"),
+        patch.object(settings, "groq_api_key", "gsk_test_key"),
+        patch.object(voice_router, "_get_groq_http_client", return_value=mock_http),
+        patch.object(voice_router, "_transcribe_pcm_impl", return_value=local_result) as local_mock,
+    ):
+        resp = client.post("/api/voice/transcribe", content=wav_blob, headers=headers)
+        assert resp.status_code == 200
+        assert resp.json()["raw_text"] == "fallback transcript"
+        local_mock.assert_called_once()
+
+    # Explicit "local" bypasses Groq even if GROQ_API_KEY is set
+    mock_http.post = AsyncMock()
+    with (
+        patch.object(settings, "voice_stt_provider", "local"),
+        patch.object(settings, "groq_api_key", "gsk_test_key"),
+        patch.object(voice_router, "_get_groq_http_client", return_value=mock_http),
+        patch.object(voice_router, "_transcribe_pcm_impl", return_value=local_result) as local_mock,
+    ):
+        resp = client.post("/api/voice/transcribe", content=wav_blob, headers=headers)
+        assert resp.status_code == 200
+        mock_http.post.assert_not_called()
+        local_mock.assert_called_once()
+
+    assert _normalize_stt_language("English") == "en"
+    assert _normalize_stt_language("Chinese") == "zh"
 
 
 if __name__ == "__main__":

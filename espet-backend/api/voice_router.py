@@ -29,6 +29,7 @@ import time
 import uuid
 from pathlib import Path
 import subprocess
+import httpx
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -467,6 +468,149 @@ def _load_stt_model():
     return _stt_model
 
 
+_GROQ_LANG_ALIASES = {
+    "english": "en",
+    "chinese": "zh",
+    "mandarin": "zh",
+    "yue": "zh",
+    "cantonese": "zh",
+}
+
+_groq_http_client: httpx.AsyncClient | None = None
+
+
+def _get_groq_http_client() -> httpx.AsyncClient:
+    """Return a shared async HTTP client so Groq STT reuses pooled TLS connections."""
+    global _groq_http_client
+    if _groq_http_client is None or _groq_http_client.is_closed:
+        _groq_http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(max(2.0, float(settings.groq_stt_timeout_s)), connect=5.0)
+        )
+    return _groq_http_client
+
+
+def _should_use_groq_stt() -> bool:
+    prov = (settings.voice_stt_provider or "auto").strip().lower()
+    if prov == "local":
+        return False
+    if prov in ("auto", "groq"):
+        return bool((settings.groq_api_key or "").strip())
+    return False
+
+
+def _allowed_stt_languages() -> list[str]:
+    return [
+        lang.strip().lower()
+        for lang in (settings.voice_allowed_languages or "").split(",")
+        if lang.strip()
+    ]
+
+
+def _normalize_stt_language(raw_lang: str | None) -> str:
+    val = (raw_lang or "").strip().lower()
+    return _GROQ_LANG_ALIASES.get(val, val)
+
+
+def _filter_allowed_scripts(text: str, allowed_langs: list[str]) -> str:
+    """Strip any foreign scripts outside English (ASCII) and Chinese (\u4e00-\u9fff)."""
+    if not text or not allowed_langs or not (set(allowed_langs) <= {"en", "zh"}):
+        return text
+    clean_text = _re_mod.sub(r"[^\x00-\x7F\u4e00-\u9fff\u3000-\u303f]+", " ", text).strip()
+    clean_text = _re_mod.sub(r"\s+", " ", clean_text).strip()
+    if clean_text != text:
+        logger.info("Filtered non-en/zh characters: '%s' -> '%s'", text, clean_text)
+    return clean_text
+
+
+def _empty_stt_result(pcm16: np.ndarray) -> dict:
+    return {
+        "text": "",
+        "avg_logprob": 0.0,
+        "no_speech_prob": 1.0,
+        "detected_language": "",
+        "language_prob": 0.0,
+        "duration_s": round(len(pcm16) / ESP_SAMPLE_RATE, 3),
+        "rms_processed": float(np.sqrt(np.mean(pcm16.astype(np.float64) ** 2))) if len(pcm16) else 0.0,
+    }
+
+
+def _prepare_stt_input(pcm16: np.ndarray, *, apply_denoise: bool, save_capture: bool) -> tuple[np.ndarray, float, bytes]:
+    """Optionally denoise/boost PCM, compute RMS, encode WAV, and persist debug capture."""
+    if apply_denoise:
+        pcm16 = denoise_and_boost_audio(pcm16)
+    rms_processed = float(np.sqrt(np.mean(pcm16.astype(np.float64) ** 2))) if len(pcm16) else 0.0
+    wav_bytes = pcm_to_wav_bytes(pcm16)
+    if save_capture:
+        try:
+            _atomic_write_bytes(Path("data/last_capture.wav"), wav_bytes)
+        except Exception:
+            pass
+    return pcm16, rms_processed, wav_bytes
+
+
+async def _transcribe_wav_via_groq(
+    wav_bytes: bytes,
+    target_lang: str | None,
+    effective_prompt: str | None,
+    allowed_langs: list[str],
+    rms_processed: float,
+    samples_out: int,
+) -> dict:
+    """Send WAV audio to Groq's OpenAI-compatible Whisper endpoint with verbose_json stats."""
+    api_key = (settings.groq_api_key or "").strip()
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY is not configured")
+
+    form_data: dict[str, str] = {
+        "model": settings.groq_stt_model or "whisper-large-v3-turbo",
+        "response_format": "verbose_json",
+        "temperature": "0",
+    }
+    if target_lang:
+        form_data["language"] = target_lang
+    if effective_prompt:
+        form_data["prompt"] = effective_prompt
+
+    client = _get_groq_http_client()
+    resp = await client.post(
+        settings.groq_stt_url,
+        headers={"Authorization": f"Bearer {api_key}"},
+        data=form_data,
+        files={"file": ("audio.wav", wav_bytes, "audio/wav")},
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Groq STT HTTP {resp.status_code}: {resp.text[:200]}")
+
+    payload = resp.json()
+    raw_text = str(payload.get("text") or "").strip()
+    text = _filter_allowed_scripts(raw_text, allowed_langs)
+    segs = payload.get("segments") or []
+    if segs and isinstance(segs[0], dict):
+        avg_logprob = float(segs[0].get("avg_logprob", 0.0))
+        no_speech_prob = float(segs[0].get("no_speech_prob", 0.0))
+    else:
+        avg_logprob = 0.0
+        no_speech_prob = 0.0 if text else 1.0
+
+    det_lang = _normalize_stt_language(payload.get("language"))
+    dur_s = float(payload.get("duration") or (samples_out / ESP_SAMPLE_RATE))
+    logger.info(
+        "Groq STT ok (model=%s, lang=%s, %.1f s audio, logp=%.2f nsp=%.2f): %.80s",
+        form_data["model"], det_lang or "?", dur_s, avg_logprob, no_speech_prob, text,
+    )
+    return {
+        "text": text,
+        "avg_logprob": avg_logprob,
+        "no_speech_prob": no_speech_prob,
+        "detected_language": det_lang,
+        "language_prob": 1.0 if det_lang else 0.0,
+        "duration_s": dur_s,
+        "rms_processed": rms_processed,
+        "wav_bytes": wav_bytes,
+        "samples_out": samples_out,
+    }
+
+
 def _transcribe_pcm_impl(
     pcm16: np.ndarray,
     language: str | None,
@@ -477,35 +621,18 @@ def _transcribe_pcm_impl(
 ) -> dict:
     """Internal Whisper runner returning transcript + acoustic/confidence diagnostics."""
     if len(pcm16) < ESP_SAMPLE_RATE // 5:  # < 0.2 s of audio
-        return {
-            "text": "",
-            "avg_logprob": 0.0,
-            "no_speech_prob": 1.0,
-            "detected_language": "",
-            "language_prob": 0.0,
-            "duration_s": round(len(pcm16) / ESP_SAMPLE_RATE, 3),
-            "rms_processed": float(np.sqrt(np.mean(pcm16.astype(np.float64) ** 2))) if len(pcm16) else 0.0,
-        }
+        return _empty_stt_result(pcm16)
 
     # Clean electrical buzz (OLED charge pump 169 Hz harmonics) and normalize human voice
-    if apply_denoise:
-        pcm16 = denoise_and_boost_audio(pcm16)
-    rms_processed = float(np.sqrt(np.mean(pcm16.astype(np.float64) ** 2))) if len(pcm16) else 0.0
+    pcm16, rms_processed, wav_bytes = _prepare_stt_input(
+        pcm16, apply_denoise=apply_denoise, save_capture=save_capture
+    )
 
     model = _get_stt_model()
-    wav_bytes = pcm_to_wav_bytes(pcm16)
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         f.write(wav_bytes)
         tmp_path = f.name
-    # Save last audio capture atomically (never clobber during synthetic regression runs)
-    if save_capture:
-        try:
-            _atomic_write_bytes(Path("data/last_capture.wav"), wav_bytes)
-        except Exception:
-            pass
-    allowed_langs = [
-        l.strip().lower() for l in (settings.voice_allowed_languages or "").split(",") if l.strip()
-    ]
+    allowed_langs = _allowed_stt_languages()
     target_lang = language if language else (allowed_langs[0] if len(allowed_langs) == 1 else None)
 
     try:
@@ -609,13 +736,7 @@ def _transcribe_pcm_impl(
             segs = list(segments)
             text = " ".join(seg.text.strip() for seg in segs).strip()
 
-        # Strip any foreign scripts outside English (ASCII) and Chinese (\u4e00-\u9fff)
-        if allowed_langs and set(allowed_langs) <= {"en", "zh"}:
-            clean_text = _re.sub(r"[^\x00-\x7F\u4e00-\u9fff\u3000-\u303f]+", " ", text).strip()
-            clean_text = _re.sub(r"\s+", " ", clean_text).strip()
-            if clean_text != text:
-                logger.info("Filtered non-en/zh characters: '%s' -> '%s'", text, clean_text)
-            text = clean_text
+        text = _filter_allowed_scripts(text, allowed_langs)
 
         if segs:
             avg_logprob = float(segs[0].avg_logprob)
@@ -654,6 +775,51 @@ def _transcribe_pcm(pcm16: np.ndarray, language: str | None) -> tuple[str, float
     """
     res = _transcribe_pcm_impl(pcm16, language, apply_denoise=True, save_capture=True)
     return res["text"], res["avg_logprob"], res["no_speech_prob"]
+
+
+async def _transcribe_pcm_async(
+    pcm16: np.ndarray,
+    language: str | None,
+    *,
+    apply_denoise: bool = True,
+    save_capture: bool = True,
+    initial_prompt_override: str | None = None,
+) -> dict:
+    """Use Groq Whisper when enabled/configured, falling back to local faster-whisper."""
+    if len(pcm16) < ESP_SAMPLE_RATE // 5:
+        return _empty_stt_result(pcm16)
+
+    if _should_use_groq_stt():
+        allowed_langs = _allowed_stt_languages()
+        target_lang = language if language else (allowed_langs[0] if len(allowed_langs) == 1 else None)
+        effective_prompt = (
+            initial_prompt_override
+            if initial_prompt_override is not None
+            else (settings.voice_stt_prompt or None)
+        )
+        proc_pcm, rms_processed, wav_bytes = _prepare_stt_input(
+            pcm16, apply_denoise=apply_denoise, save_capture=save_capture
+        )
+        try:
+            return await _transcribe_wav_via_groq(
+                wav_bytes=wav_bytes,
+                target_lang=target_lang,
+                effective_prompt=effective_prompt,
+                allowed_langs=allowed_langs,
+                rms_processed=rms_processed,
+                samples_out=int(len(proc_pcm)),
+            )
+        except Exception as exc:
+            logger.warning("Groq STT failed (%s); falling back to local faster-whisper", exc)
+
+    return await asyncio.to_thread(
+        _transcribe_pcm_impl,
+        pcm16,
+        language,
+        apply_denoise=apply_denoise,
+        save_capture=save_capture,
+        initial_prompt_override=initial_prompt_override,
+    )
 
 
 def active_wake_words(device_id: str | None = None) -> list[str]:
@@ -827,8 +993,7 @@ async def transcribe(request: Request):
             return {"text": "", "raw_text": "", "wake_matched": False, "wake_word": ""}
         stt_mode = (request.headers.get("x-stt-mode") or "wake").strip().lower()
         cmd_prompt = _get_stt_command_prompt() if stt_mode == "command" else None
-        stt_res = await asyncio.to_thread(
-            _transcribe_pcm_impl,
+        stt_res = await _transcribe_pcm_async(
             pcm,
             settings.voice_language,
             apply_denoise=True,
@@ -1052,6 +1217,8 @@ async def debug_voice_config():
         active_device = getattr(getattr(_stt_model, "model", None), "device", None) or settings.voice_stt_device
 
     return {
+        "stt_provider": "groq" if _should_use_groq_stt() else "local",
+        "groq_stt_model": settings.groq_stt_model,
         "stt_model": settings.voice_stt_model,
         "stt_device_pref": settings.voice_stt_device,
         "stt_compute_type": settings.voice_stt_compute_type,
@@ -1169,8 +1336,7 @@ async def debug_transcribe(
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
         }
 
-    stt_res = await asyncio.to_thread(
-        _transcribe_pcm_impl,
+    stt_res = await _transcribe_pcm_async(
         pcm,
         lang_override,
         apply_denoise=not skip_denoise,
