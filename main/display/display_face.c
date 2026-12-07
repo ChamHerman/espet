@@ -55,6 +55,8 @@ static eye_state_t s_left_eye;
 static eye_state_t s_right_eye;
 static int64_t s_next_working_frame_us;
 static unsigned s_working_dots;
+static char s_work_base1[32] = MIMI_AGENT_WORKING_LABEL;
+static char s_work_line2[32] = "";
 
 /* Blink and saccade animation control */
 static volatile bool s_blink_active = false;
@@ -416,10 +418,17 @@ static void render_working_frame(void)
     int64_t now_us = esp_timer_get_time();
     if (now_us < s_next_working_frame_us) return;
 
-    uint8_t label[] = MIMI_AGENT_WORKING_STATUS;
-    label[sizeof(MIMI_AGENT_WORKING_LABEL) - 1 + s_working_dots] = '\0';
+    static const char *const k_dots[4] = {"", ".", "..", "..."};
+    char line1[36];
+    snprintf(line1, sizeof(line1), "%s%s", s_work_base1, k_dots[s_working_dots & 3]);
+
     ssd1306_clear_screen(s_dev, 0x00);
-    ssd1306_draw_string(s_dev, 0, 8, label, 16, 1);
+    if (line1[0]) {
+        ssd1306_draw_string(s_dev, 0, 8, (const uint8_t *)line1, 16, 1);
+    }
+    if (s_work_line2[0]) {
+        ssd1306_draw_string(s_dev, 0, 32, (const uint8_t *)s_work_line2, 16, 1);
+    }
     ssd1306_refresh_gram(s_dev);
 
     s_working_dots = (s_working_dots + 1) % 4;
@@ -519,6 +528,8 @@ void display_face_set_state(face_state_t state)
 
     ESP_LOGI(TAG, "Face state transition: %d -> %d", (int)s_face_state, (int)state);
     if (state == FACE_STATE_WORKING) {
+        strlcpy(s_work_base1, MIMI_AGENT_WORKING_LABEL, sizeof(s_work_base1));
+        s_work_line2[0] = '\0';
         s_working_dots = 0;
         s_next_working_frame_us = 0;
     }
@@ -533,6 +544,41 @@ void display_face_set_state(face_state_t state)
     }
 
     reset_eyes_to_state(state);
+}
+
+void display_face_set_working_text(const char *line1, const char *line2)
+{
+    char base1[sizeof(s_work_base1)];
+    strlcpy(base1, (line1 && line1[0]) ? line1 : MIMI_AGENT_WORKING_LABEL, sizeof(base1));
+    size_t len = strlen(base1);
+    while (len > 0 && base1[len - 1] == '.') {
+        base1[--len] = '\0';
+    }
+
+    char sub2[sizeof(s_work_line2)];
+    strlcpy(sub2, line2 ? line2 : "", sizeof(sub2));
+
+    if (s_face_state == FACE_STATE_WORKING &&
+        strcmp(s_work_base1, base1) == 0 &&
+        strcmp(s_work_line2, sub2) == 0) {
+        return;
+    }
+
+    if (s_face_state != FACE_STATE_WORKING) {
+        ESP_LOGI(TAG, "Face state transition: %d -> %d", (int)s_face_state, (int)FACE_STATE_WORKING);
+    }
+    strlcpy(s_work_base1, base1, sizeof(s_work_base1));
+    strlcpy(s_work_line2, sub2, sizeof(s_work_line2));
+    s_working_dots = 0;
+    s_next_working_frame_us = 0;
+    s_face_state = FACE_STATE_WORKING;
+    s_saccade_offset_x = 0;
+    s_saccade_offset_y = 0;
+    s_blink_active = false;
+
+    if (s_dev) {
+        render_working_frame();
+    }
 }
 
 face_state_t display_face_get_state(void)

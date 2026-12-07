@@ -1128,7 +1128,7 @@ static void voice_run_command(uint32_t parent_gen, int64_t followup_deadline_ms)
         return;
     }
 
-    display_status_set(parent_gen ? "Your turn" : "Listening...", "Say command");
+    display_status_set(parent_gen ? "Your turn..." : "Listening...", "Say command");
     int16_t scratch[VAD_CHUNK_SAMPLES];
     size_t filled = 0, total = 0, analyzed = 0;
     size_t speech_begin = 0, speech_end = 0;
@@ -1215,6 +1215,7 @@ static void voice_run_command(uint32_t parent_gen, int64_t followup_deadline_ms)
     pcm += offset;
     samples = end - offset;
     ESP_LOGI(TAG, "[CMD] sending %u samples to STT (recorded %u ms)", (unsigned)samples, (unsigned)dur);
+    display_status_set(MIMI_AGENT_WORKING_STATUS, "");
 
     voice_stt_result_t stt_res = {0};
     bool ok = voice_client_transcribe_with_mode(pcm, samples, "command", &stt_res);

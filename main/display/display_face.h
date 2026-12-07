@@ -36,6 +36,10 @@ void display_face_init(ssd1306_handle_t dev, SemaphoreHandle_t mutex);
 /* Transition to a new face state. Thread-safe. */
 void display_face_set_state(face_state_t state);
 
+/* Transition to FACE_STATE_WORKING with animated trailing dots on line1.
+ * Caller must hold the display mutex. */
+void display_face_set_working_text(const char *line1, const char *line2);
+
 /* Query the current face state. */
 face_state_t display_face_get_state(void);
 

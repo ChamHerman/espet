@@ -210,7 +210,7 @@ static face_state_t map_status_to_face(const char *l1, const char *l2)
         return FACE_STATE_IDLE;
     }
     if (l2 && strcmp(l2, "Say command") == 0) {
-        return FACE_STATE_TEXT;
+        return FACE_STATE_WORKING;
     }
     if (strcasestr(l1, "Listening") || strcasestr(l1, "Say command")) {
         return FACE_STATE_LISTEN;
@@ -234,6 +234,10 @@ static void display_status_output(const char *line1, const char *line2)
     if (display_hw_init() != ESP_OK || s_dev == NULL) return;
 
     face_state_t target_face = map_status_to_face(line1, line2);
+    if (target_face == FACE_STATE_WORKING) {
+        display_face_set_working_text(line1, line2);
+        return;
+    }
     if (target_face != FACE_STATE_TEXT) {
         display_face_set_state(target_face);
         return;
