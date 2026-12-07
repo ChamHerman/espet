@@ -362,6 +362,9 @@ export function CameraView() {
   const absenceRem = status?.absence_remaining_s ?? ownerFace?.absence_remaining_s ?? 0;
   const strangerCooldownRem = status?.stranger_cooldown_remaining_s ?? ownerFace?.stranger_cooldown_remaining_s ?? 0;
   const welcomeReady = status?.welcome_ready ?? ownerFace?.welcome_ready ?? false;
+  const quietActive = Boolean(status?.quiet_hours_active ?? ownerFace?.quiet_hours_active);
+  const quietStart = status?.quiet_hours_start ?? ownerFace?.quiet_hours_start ?? "23:00";
+  const quietEnd = status?.quiet_hours_end ?? ownerFace?.quiet_hours_end ?? "07:00";
   const strangerRecentlyTriggered = !!status?.last_stranger_event && (Date.now() / 1000 - status.last_stranger_event.ts) < 12;
 
   const toggleLive = async () => {
@@ -421,7 +424,7 @@ export function CameraView() {
     }
   };
 
-  const readinessLabel = !ownerFace?.enrolled
+  const readinessLabel = !ownerFace?.enrolled || quietActive
     ? null
     : welcomeReady
       ? "Welcome Armed"
@@ -654,6 +657,11 @@ export function CameraView() {
               {readinessLabel && (
                 <StatusChip tone={welcomeReady ? "success" : "neutral"}>
                   {readinessLabel}
+                </StatusChip>
+              )}
+              {quietActive && (
+                <StatusChip tone="warning">
+                  Quiet Hours · {quietStart}–{quietEnd}
                 </StatusChip>
               )}
               {strangerRecentlyTriggered && (

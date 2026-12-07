@@ -598,3 +598,90 @@ body {
 .espet-login-card button[type="submit"] {
   margin-top: 8px;
 }
+
+/* ── Quiet / Sleep hours controls & status strip ── */
+.espet-quiet-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+.espet-quiet-toggle-label {
+  color: #e5e5e5;
+  font-size: 14px;
+  line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.espet-quiet-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+.espet-quiet-banner[data-active="true"] {
+  background: rgba(230, 207, 148, 0.08);
+  border-color: rgba(230, 207, 148, 0.28);
+}
+.espet-quiet-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.espet-quiet-banner-icon {
+  flex: none;
+  margin-top: 2px;
+  color: #a3a3a3;
+}
+.espet-quiet-banner[data-active="true"] .espet-quiet-banner-icon {
+  color: #e6cf94;
+}
+.espet-quiet-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.espet-quiet-banner-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e5e5e5;
+  line-height: 1.35;
+}
+.espet-quiet-banner[data-active="true"] .espet-quiet-banner-title {
+  color: #e6cf94;
+}
+.espet-quiet-banner-meta {
+  font-size: 12px;
+  color: #a3a3a3;
+  line-height: 1.45;
+}
+.espet-quiet-banner-action {
+  flex: none;
+}
+
+@media (max-width: 480px) {
+  .espet-quiet-banner {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .espet-quiet-banner-action {
+    margin-inline-start: auto;
+  }
+}

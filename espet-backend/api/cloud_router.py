@@ -41,6 +41,7 @@ from services.gateway_settings import gateway_settings
 from services.telegram_gateway import TelegramGateway, get_gateway, set_gateway
 from services.rag_service import rag_service
 from services.memory_organizer import memory_organizer
+from services.quiet_hours import is_quiet_hours_active, quiet_hours_status
 import config_store as store
 logger = logging.getLogger("espet-backend.cloud")
 
@@ -1135,6 +1136,11 @@ def _is_initial_schedule_turn(body: dict, user_query: str) -> bool:
     return isinstance(messages, list) and bool(messages) and _active_user_index(messages) == len(messages) - 1
 
 
+def _is_heartbeat_turn(user_query: str) -> bool:
+    q = user_query or ""
+    return "HEARTBEAT.md" in q and "HEARTBEAT_OK" in q
+
+
 async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",
                      *, compact: bool = False) -> None:
     cfg = gateway_settings.llm_config()
@@ -1180,6 +1186,22 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         if active_idx >= 0:
             request_prefix = original_messages[:active_idx + 1]
             user_query, search_query, include_actions = _extract_query_and_rag_inputs(request_prefix)
+        if _is_heartbeat_turn(user_query) and is_quiet_hours_active(device_config.get("device")):
+            logger.info("Heartbeat suppressed during quiet hours for %s", device_id)
+            await _reply(
+                True,
+                200,
+                json.dumps({
+                    "id": f"quiet-heartbeat-{int(time.time())}",
+                    "object": "chat.completion",
+                    "choices": [{
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "HEARTBEAT_OK"},
+                    }],
+                }),
+            )
+            return
         scheduled_execution = _is_cron_execution_turn(body)
         initial_schedule = _is_initial_schedule_turn(body, user_query)
 
@@ -2042,11 +2064,15 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
     for device_id in device_ids:
         ws = conns.get(device_id)
         online = ws is not None
+        qh = quiet_hours_status(store.get_device_settings_readonly(device_id), now)
+        quiet_silent = bool(qh["active"] and qh["mode"] == "silent")
+        delivery_ws = None if quiet_silent else ws
         due_jobs, changed = store.pop_due_jobs(
             device_id,
             now,
             online=online,
             hardware_bound_fn=_is_hardware_bound_message,
+            telegram_available=gw is not None,
         )
         ws_sent_for_device = 0
         for job in due_jobs:
@@ -2075,11 +2101,16 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                     try:
                         await gw.send_text(chat_id, f"⏰ Reminder: {msg_text}")
                         sent_any = True
-                        store.record_job_result(job.get("id", ""), device_id, ok=True, detail=f"telegram {chat_id}")
+                        detail = (
+                            f"telegram {chat_id} (speaker muted: quiet hours)"
+                            if quiet_silent and channel == "both"
+                            else f"telegram {chat_id}"
+                        )
+                        store.record_job_result(job.get("id", ""), device_id, ok=True, detail=detail)
                     except Exception as e:
                         logger.warning("Direct Telegram cron failed for %s: %s", device_id, e)
                         store.record_job_result(job.get("id", ""), device_id, ok=False, detail=str(e))
-                if channel in ("system", "both") and ws is not None:
+                if channel in ("system", "both") and delivery_ws is not None:
                     if ws_sent_for_device > 0:
                         await asyncio.sleep(0.25)
                     title = str(job.get("name") or "Reminder")[:16]
@@ -2092,7 +2123,7 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                         "session_note": f"[Scheduled reminder delivered: {msg_text}]",
                     }
                     try:
-                        await ws.send_text(json.dumps(frame))
+                        await delivery_ws.send_text(json.dumps(frame))
                         ws_sent_for_device += 1
                         sent_any = True
                     except Exception as e:
@@ -2100,7 +2131,7 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                 if sent_any:
                     fired_total += 1
             else:
-                if ws is not None:
+                if delivery_ws is not None:
                     if ws_sent_for_device > 0:
                         await asyncio.sleep(0.25)
                     frame = {
@@ -2112,7 +2143,7 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                         "chat_id": chat_id,
                     }
                     try:
-                        await ws.send_text(json.dumps(frame))
+                        await delivery_ws.send_text(json.dumps(frame))
                         ws_sent_for_device += 1
                         fired_total += 1
                         logger.info(
@@ -2126,7 +2157,12 @@ async def run_cron_scheduler_tick(now_epoch: int | None = None) -> int:
                     try:
                         await gw.send_text(chat_id, reply_text)
                         fired_total += 1
-                        store.record_job_result(job.get("id", ""), device_id, ok=True, detail=f"telegram {chat_id}")
+                        detail = (
+                            f"telegram {chat_id} (speaker muted: quiet hours)"
+                            if quiet_silent
+                            else f"telegram {chat_id}"
+                        )
+                        store.record_job_result(job.get("id", ""), device_id, ok=True, detail=detail)
                     except Exception as e:
                         logger.warning("Offline agent Telegram cron failed for %s: %s", device_id, e)
                         store.record_job_result(job.get("id", ""), device_id, ok=False, detail=str(e))

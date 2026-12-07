@@ -32,6 +32,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from services.cron_expr import next_cron_epoch, validate_cron_expr
+from services.quiet_hours import (
+    DEFAULT_QUIET_HOURS_ENABLED,
+    DEFAULT_QUIET_HOURS_END,
+    DEFAULT_QUIET_HOURS_MODE,
+    DEFAULT_QUIET_HOURS_START,
+    quiet_hours_status,
+)
 from services.working_memory import split_markdown, update_tasks
 
 logger_name = "espet-backend.config_store"
@@ -260,6 +267,10 @@ def _default_config() -> dict:
             "tts_volume": DEFAULT_TTS_VOLUME,
             "photo_destination": "web",
             "photo_telegram_chat_id": "",
+            "quiet_hours_enabled": DEFAULT_QUIET_HOURS_ENABLED,
+            "quiet_hours_start": DEFAULT_QUIET_HOURS_START,
+            "quiet_hours_end": DEFAULT_QUIET_HOURS_END,
+            "quiet_hours_mode": DEFAULT_QUIET_HOURS_MODE,
         },
         "jobs": [],
         "skills": _seed_skills(),
@@ -405,6 +416,28 @@ def _save_unlocked(cfg: dict, device_id: str | None = None) -> None:
 def get_config(device_id: str | None = None) -> dict:
     with _lock:
         return _load_unlocked(device_id)
+
+
+def get_device_settings_readonly(device_id: str | None = None) -> dict:
+    """Return merged device settings without creating or modifying files on disk."""
+    defaults = _default_config()["device"]
+    with _lock:
+        target = _device_config_path(device_id)
+        for path in (target, _CONFIG_FILE):
+            if not path.exists():
+                continue
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                dev = raw.get("device") if isinstance(raw, dict) else None
+                if isinstance(dev, dict):
+                    return {**defaults, **dev}
+                return dict(defaults)
+            except (json.JSONDecodeError, OSError):
+                if path == target and target != _CONFIG_FILE:
+                    continue
+                return dict(defaults)
+        return dict(defaults)
 
 def _bump(cfg: dict, section: str) -> None:
     cfg["versions"][section] = cfg["versions"].get(section, 0) + 1
@@ -561,6 +594,10 @@ def update_device_settings(
     wake_pronunciation: str | None = None, tts_voice: str | None = None,
     tts_volume: int | None = None,
     photo_destination: str | None = None, photo_telegram_chat_id: str = "",
+    quiet_hours_enabled: bool | None = None,
+    quiet_hours_start: str | None = None,
+    quiet_hours_end: str | None = None,
+    quiet_hours_mode: str | None = None,
 ) -> dict:
     with _lock:
         cfg = _load_unlocked(device_id)
@@ -576,6 +613,14 @@ def update_device_settings(
         if photo_destination is not None:
             dev["photo_destination"] = photo_destination
             dev["photo_telegram_chat_id"] = photo_telegram_chat_id
+        if quiet_hours_enabled is not None:
+            dev["quiet_hours_enabled"] = bool(quiet_hours_enabled)
+        if quiet_hours_start is not None:
+            dev["quiet_hours_start"] = quiet_hours_start
+        if quiet_hours_end is not None:
+            dev["quiet_hours_end"] = quiet_hours_end
+        if quiet_hours_mode is not None:
+            dev["quiet_hours_mode"] = quiet_hours_mode
         if timezone_iana:
             dev["timezone"] = timezone_iana
         if sync_interval_s:
@@ -774,6 +819,7 @@ def pop_due_jobs(
     *,
     online: bool = True,
     hardware_bound_fn=None,
+    telegram_available: bool = True,
 ) -> tuple[list[dict], bool]:
     """
     Evaluate scheduled jobs for a device against server time (`now_epoch`),
@@ -787,6 +833,9 @@ def pop_due_jobs(
     with _lock:
         cfg = _load_unlocked(device_id)
         dev_tz = cfg["device"]["timezone"]
+        qh = quiet_hours_status(cfg.get("device"), now)
+        quiet_active = bool(qh["active"])
+        quiet_mode = qh["mode"]
         remaining: list[dict] = []
         for job in cfg.get("jobs", []):
             _normalize_job(job)
@@ -797,12 +846,17 @@ def pop_due_jobs(
             kind = job.get("kind", "every")
             mode = job.get("execution_mode", "agent")
             channel = job.get("channel", "system")
+            non_hw_or_direct = mode == "direct" or (
+                hardware_bound_fn is None or not hardware_bound_fn(job.get("message", ""))
+            )
             can_run_offline = channel == "email" or (
-                channel in ("telegram", "both")
-                and (
-                    mode == "direct"
-                    or (hardware_bound_fn is None or not hardware_bound_fn(job.get("message", "")))
-                )
+                channel in ("telegram", "both") and non_hw_or_direct
+            )
+            can_run_silent = channel == "email" or (
+                channel in ("telegram", "both") and telegram_available and non_hw_or_direct
+            )
+            quiet_suppressed = quiet_active and (
+                quiet_mode == "suppress" or not can_run_silent
             )
 
             if kind == "at":
@@ -817,6 +871,16 @@ def pop_due_jobs(
                     job["enabled"] = False
                     job["next_run"] = 0
                     job["last_error"] = "missed: overdue by more than 15 minutes"
+                    remaining.append(job)
+                    continue
+                if quiet_suppressed:
+                    changed = True
+                    if job.get("delete_after_run", False):
+                        continue
+                    job["enabled"] = False
+                    job["next_run"] = 0
+                    job["last_error"] = None
+                    job["last_result"] = "suppressed (quiet hours)"
                     remaining.append(job)
                     continue
                 if not online and not can_run_offline:
@@ -842,6 +906,13 @@ def pop_due_jobs(
                     remaining.append(job)
                     continue
                 if now < next_run:
+                    remaining.append(job)
+                    continue
+                if quiet_suppressed:
+                    job["next_run"] = next_cron_epoch(cron_expr, dev_tz, now)
+                    job["last_error"] = None
+                    job["last_result"] = "suppressed (quiet hours)"
+                    changed = True
                     remaining.append(job)
                     continue
                 if not online and not can_run_offline:
@@ -875,6 +946,13 @@ def pop_due_jobs(
                     changed = True
 
                 if now < next_run:
+                    remaining.append(job)
+                    continue
+                if quiet_suppressed:
+                    job["next_run"] = now + interval_s
+                    job["last_error"] = None
+                    job["last_result"] = "suppressed (quiet hours)"
+                    changed = True
                     remaining.append(job)
                     continue
                 if not online and not can_run_offline:
@@ -1262,6 +1340,10 @@ def device_bundle(cfg: dict) -> dict:
             "tts_volume": dev.get("tts_volume", DEFAULT_TTS_VOLUME),
             "photo_destination": dev.get("photo_destination", "web"),
             "photo_telegram_chat_id": dev.get("photo_telegram_chat_id", ""),
+            "quiet_hours_enabled": bool(dev.get("quiet_hours_enabled", DEFAULT_QUIET_HOURS_ENABLED)),
+            "quiet_hours_start": dev.get("quiet_hours_start", DEFAULT_QUIET_HOURS_START),
+            "quiet_hours_end": dev.get("quiet_hours_end", DEFAULT_QUIET_HOURS_END),
+            "quiet_hours_mode": dev.get("quiet_hours_mode", DEFAULT_QUIET_HOURS_MODE),
             "sync_interval_s": dev["sync_interval_s"],
         },
         "jobs": [],

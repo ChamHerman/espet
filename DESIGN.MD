@@ -211,6 +211,10 @@ instructions. Desktop keeps inline descriptions and the full active badge.
 Keep Reset to default, Revert, and Save in a single right-aligned profile
 footer row on mobile, using tighter horizontal button padding. Put the
 count and the New job or New skill action on a row below their respective titles.
+Scheduled Jobs renders a compact `.espet-quiet-banner` status strip below its
+subtitle (amber border/tint when active, neutral glass otherwise) with a
+`Configure` button linking to `#device`, and displays a `Quiet Hours` warning
+badge on job rows whose latest run was skipped by quiet hours.
 
 ### Device settings
 
@@ -221,6 +225,15 @@ current percentage beside the label. Save the value with Device settings.
 Place the camera-button destination in Device settings. Use the standard
 Select control for Web Chat, Telegram, or both. Show the bound Telegram chat
 selector when Telegram is included. Save both values with Device settings.
+
+Place **Quiet hours** (`#sec-quiet-hours`) below Sync, audio & camera using the
+four-field `cols2` grid (`minmax(0, 1fr)`, collapsing to one column at
+`720 px`): a 40 px glass-soft toggle row (`.espet-quiet-toggle` with `<Switch>`
+and wrapped label) paired with a Title Case semantic `Badge` (`Active Now` /
+`Scheduled` / `Off`), a behavior mode `Select` (`Mute all proactive alerts` /
+`Mute speaker & OLED only`), and 24-hour `HH:mm` start/end `TimePicker`s
+(`inputReadOnly` on mobile, immediate `onSelect` feedback, and inline dimmed-red
+validation when start and end match). Save all four values with Device settings.
 
 ### System summaries
 
@@ -364,7 +377,7 @@ footer stays put.
 
 Device settings previews the wake phrase and offers pronunciation suggestions in the standard Select for names outside the English pronunciation dictionary.
 
-The Camera page keeps stream state and view controls visible. Frame rate and orientation use defaults without dashboard controls or readouts.
+The Camera page keeps stream state and view controls visible. Frame rate and orientation use defaults without dashboard controls or readouts. When sleep/quiet hours are active, replace the readiness pill with a single `Quiet Hours` warning `StatusChip` showing the active window (`Quiet Hours · HH:MM–HH:MM`).
 
 Home places the full-width Owner Face Profile card immediately below the welcome card. It uses the standard card, status badge, and button styles. The photo preview sits beside the controls on desktop and above them on narrow screens.
 On mobile, fit the whole photo inside a compact centered preview, move the

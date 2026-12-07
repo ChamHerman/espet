@@ -41,6 +41,7 @@ from services.camera_vision_ai import rotate_jpeg_bytes
 from services.gateway_settings import gateway_settings
 from services.owner_briefing import build_owner_welcome_briefing
 from services.owner_face_service import owner_face_service
+from services.quiet_hours import quiet_hours_status
 from services.telegram_gateway import get_gateway
 from api.cloud_router import _broadcast_to_web_chat, registry, record_new_photo
 
@@ -168,18 +169,22 @@ async def _handle_gesture_action(device_id: str, gesture: str, jpeg: bytes) -> b
 
 
 async def _handle_stranger_alert(device_id: str, jpeg: bytes, unknown_count: int) -> bool:
+    qh = quiet_hours_status(store.get_device_settings_readonly(device_id))
+    if qh["active"] and qh["mode"] == "suppress":
+        return False
     who = f"{unknown_count} unknown people" if unknown_count > 1 else "Unknown person"
     tg_sent = await _publish_snap_to_telegram(
         device_id,
         jpeg,
         f"⚠️ [Stranger Alert] {who} detected at your desk!",
     )
-    await _send_tts_say(
-        device_id,
-        f"Warning! {who} detected at your desk.",
-        display_title="Stranger Alert",
-        display_body="Unknown Person" if unknown_count == 1 else f"{unknown_count} Strangers",
-    )
+    if not qh["active"]:
+        await _send_tts_say(
+            device_id,
+            f"Warning! {who} detected at your desk.",
+            display_title="Stranger Alert",
+            display_body="Unknown Person" if unknown_count == 1 else f"{unknown_count} Strangers",
+        )
     return tg_sent or True
 
 
@@ -217,6 +222,9 @@ async def _owner_watch_loop() -> None:
             devices = registry.connected_devices()
             for device_id in devices:
                 policy = camera_watch_policy.get()
+                qh = quiet_hours_status(store.get_device_settings_readonly(device_id))
+                if qh["active"] and (qh["mode"] == "suppress" or not policy["stranger_alert"]):
+                    continue
                 face_status = owner_face_service.status(device_id)
                 if not face_status.get("enrolled") or face_status.get("error"):
                     continue
@@ -568,6 +576,11 @@ async def _merged_owner_face_status(device_id: str) -> dict:
         "welcome_cooldown_remaining_s": st_snap["welcome_cooldown_remaining_s"],
         "absence_remaining_s": st_snap["absence_remaining_s"],
         "stranger_cooldown_remaining_s": st_snap["stranger_cooldown_remaining_s"],
+        "quiet_hours_active": st_snap["quiet_hours_active"],
+        "quiet_hours_enabled": st_snap["quiet_hours_enabled"],
+        "quiet_hours_start": st_snap["quiet_hours_start"],
+        "quiet_hours_end": st_snap["quiet_hours_end"],
+        "quiet_hours_mode": st_snap["quiet_hours_mode"],
     }
 
 

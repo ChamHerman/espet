@@ -1,25 +1,41 @@
 /* Device — identity/timezone/sync (PUT /api/ui/device), messaging-channel
    summary, and what the device pulls on sync. */
 
-import { Button, Input, Select } from "antd";
+import { Button, Input, Select, Switch, TimePicker } from "antd";
 import { createStyles } from "antd-style";
+import dayjs from "dayjs";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { client } from "../api";
 import { Icon } from "../components/Icon";
 import { SectionDirtyChip } from "../components/StatusChips";
 import { humanInterval, useApp } from "../store";
-import type { PhotoDestination } from "../types";
-import { Badge, Card, KV, useLayout } from "../ui";
+import { isQuietHoursActive } from "../time";
+import type { PhotoDestination, QuietHoursMode } from "../types";
+import { Badge, Card, KV, useIsMobile, useLayout } from "../ui";
 import { TIMEZONES } from "./deviceZones";
 
 const SYNC_INTERVALS = [60, 300, 900, 1800, 3600];
 const DEFAULT_SPEAKER_VOLUME = 100;
+const DEFAULT_QUIET_START = "23:00";
+const DEFAULT_QUIET_END = "07:00";
+const DEFAULT_QUIET_MODE: QuietHoursMode = "suppress";
 const PHOTO_DESTINATIONS: { value: PhotoDestination; label: string }[] = [
   { value: "web", label: "Web Chat" },
   { value: "telegram", label: "Telegram" },
   { value: "both", label: "Web Chat and Telegram" },
 ];
+const QUIET_MODES: { value: QuietHoursMode; label: string }[] = [
+  { value: "suppress", label: "Mute all proactive alerts" },
+  { value: "silent", label: "Mute speaker & OLED only" },
+];
+
+function parseHHmm(val: string) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(val.trim());
+  const hh = m ? Number(m[1]) : 23;
+  const mm = m ? Number(m[2]) : 0;
+  return dayjs().hour(hh).minute(mm).second(0).millisecond(0);
+}
 
 const useDeviceSummaryStyles = createStyles(({ css }) => ({
   columns: css`
@@ -94,6 +110,7 @@ function Field({ label, hint, aside, children }: {
 export function DeviceView() {
   const { config, selectedDeviceId, patchConfig, setDirty, toast } = useApp();
   const { styles } = useLayout();
+  const isMobile = useIsMobile();
   const { styles: summary, cx } = useDeviceSummaryStyles();
   const dev = config?.device;
   const [name, setName] = useState(dev?.name ?? "");
@@ -105,6 +122,13 @@ export function DeviceView() {
   const [speakerVoices, setSpeakerVoices] = useState<{ value: string; label: string }[]>([]);
   const [tz, setTz] = useState(dev?.timezone ?? "");
   const [interval, setIntervalS] = useState(dev?.sync_interval_s ?? 300);
+  const [quietEnabled, setQuietEnabled] = useState(dev?.quiet_hours_enabled ?? false);
+  const [quietStart, setQuietStart] = useState(dev?.quiet_hours_start ?? DEFAULT_QUIET_START);
+  const [quietEnd, setQuietEnd] = useState(dev?.quiet_hours_end ?? DEFAULT_QUIET_END);
+  const [quietMode, setQuietMode] = useState<QuietHoursMode>(
+    dev?.quiet_hours_mode === "silent" ? "silent" : DEFAULT_QUIET_MODE
+  );
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   useEffect(() => {
     if (config?.device) {
@@ -115,8 +139,17 @@ export function DeviceView() {
       setPhotoTelegramChat(config.device.photo_telegram_chat_id ?? "");
       setTz(config.device.timezone ?? "");
       setIntervalS(config.device.sync_interval_s ?? 300);
+      setQuietEnabled(Boolean(config.device.quiet_hours_enabled));
+      setQuietStart(config.device.quiet_hours_start ?? DEFAULT_QUIET_START);
+      setQuietEnd(config.device.quiet_hours_end ?? DEFAULT_QUIET_END);
+      setQuietMode(config.device.quiet_hours_mode === "silent" ? "silent" : DEFAULT_QUIET_MODE);
     }
   }, [config?.device]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -142,24 +175,59 @@ export function DeviceView() {
     return () => { active = false; };
   }, [toast]);
 
-  if (!config || !dev) return null;
-
-  const savedSpeakerVolume = dev.tts_volume ?? DEFAULT_SPEAKER_VOLUME;
-  const volumeDirty = speakerVolume !== savedSpeakerVolume;
-  const savedPhotoDestination = dev.photo_destination ?? "web";
-  const savedPhotoChat = dev.photo_telegram_chat_id ?? "";
+  const savedSpeakerVolume = dev?.tts_volume ?? DEFAULT_SPEAKER_VOLUME;
+  const volumeDirty = !!dev && speakerVolume !== savedSpeakerVolume;
+  const savedPhotoDestination = dev?.photo_destination ?? "web";
+  const savedPhotoChat = dev?.photo_telegram_chat_id ?? "";
   const needsTelegramChat = photoDestination !== "web";
-  const photoDirty = photoDestination !== savedPhotoDestination ||
-    (needsTelegramChat && photoTelegramChat !== savedPhotoChat);
+  const photoDirty = !!dev && (
+    photoDestination !== savedPhotoDestination ||
+    (needsTelegramChat && photoTelegramChat !== savedPhotoChat)
+  );
   const photoSelectionValid = !needsTelegramChat || telegramChats.includes(photoTelegramChat);
-  const otherSettingsDirty =
+  const savedQuietEnabled = Boolean(dev?.quiet_hours_enabled);
+  const savedQuietStart = dev?.quiet_hours_start ?? DEFAULT_QUIET_START;
+  const savedQuietEnd = dev?.quiet_hours_end ?? DEFAULT_QUIET_END;
+  const savedQuietMode: QuietHoursMode =
+    dev?.quiet_hours_mode === "silent" ? "silent" : DEFAULT_QUIET_MODE;
+  const quietTimesEqual = quietEnabled && quietStart === quietEnd;
+  const quietValid = !quietTimesEqual;
+  const quietDirty = !!dev && (
+    quietEnabled !== savedQuietEnabled ||
+    quietStart !== savedQuietStart ||
+    quietEnd !== savedQuietEnd ||
+    quietMode !== savedQuietMode
+  );
+  const otherSettingsDirty = !!dev && (
     name.trim() !== dev.name ||
     tz !== dev.timezone ||
     speakerVoice !== (dev.tts_voice ?? "") ||
-    interval !== dev.sync_interval_s;
-  const dirty = otherSettingsDirty || volumeDirty || photoDirty;
+    interval !== dev.sync_interval_s
+  );
+  const dirty = !!dev && (otherSettingsDirty || volumeDirty || photoDirty || quietDirty);
+
+  useEffect(() => {
+    setDirty("device", dirty);
+  }, [dirty, setDirty]);
+
+  if (!config || !dev) return null;
+
+  const isQuietNow = isQuietHoursActive(
+    { enabled: quietEnabled, start: quietStart, end: quietEnd, timezone: tz || dev.timezone },
+    new Date(nowTick)
+  );
+  const quietWindowSummary = quietStart > quietEnd
+    ? `Overnight window: ${quietStart} → ${quietEnd} next day.`
+    : `Same-day window: ${quietStart} → ${quietEnd}.`;
+  const savedQuietSummary = savedQuietEnabled
+    ? `${savedQuietStart}–${savedQuietEnd} (${savedQuietMode === "silent" ? "Speaker muted" : "All suppressed"})`
+    : "Off";
 
   const save = async () => {
+    if (!quietValid) {
+      toast("Quiet hours start and end times must be different.", "error");
+      return;
+    }
     try {
       const res = await client.saveDevice({
         name: name.trim(),
@@ -167,13 +235,17 @@ export function DeviceView() {
         tts_volume: speakerVolume,
         timezone: tz,
         sync_interval_s: interval,
+        quiet_hours_enabled: quietEnabled,
+        quiet_hours_start: quietStart,
+        quiet_hours_end: quietEnd,
+        quiet_hours_mode: quietMode,
         ...(photoDirty ? {
           photo_destination: photoDestination,
           photo_telegram_chat_id: needsTelegramChat ? photoTelegramChat : "",
         } : {}),
       }, selectedDeviceId || undefined);
       patchConfig((c) => {
-        c.device = res.device;
+        c.device = { ...c.device, ...res.device };
         c.versions.device = res.versions.device;
       });
       setDirty("device", false);
@@ -190,6 +262,7 @@ export function DeviceView() {
     { k: "cron.json", v: "schedules" },
     { k: "skills/*.md", v: "playbooks" },
     { k: "Timezone (TZ)", v: dev.posix_tz || "UTC0" },
+    { k: "Quiet hours", v: savedQuietSummary },
   ];
 
   const channels = [
@@ -238,7 +311,7 @@ export function DeviceView() {
         </div>
         <div className={styles.stack} style={{ gap: 24 }}>
           <Group title="Identity">
-            <div className={`${styles.grid} ${styles.cols2}`}>
+            <div className={cx(styles.grid, summary.columns)}>
               <Field
                 label="Device name"
                 hint='Display name in the dashboard. Voice wake phrase is fixed to "Hey Nova" (on-chip WakeNet).'
@@ -246,17 +319,7 @@ export function DeviceView() {
                 <Input
                   maxLength={31}
                   value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setDirty(
-                      "device",
-                      e.target.value.trim() !== dev.name ||
-                        volumeDirty || photoDirty ||
-                        speakerVoice !== (dev.tts_voice ?? "") ||
-                        tz !== dev.timezone ||
-                        interval !== dev.sync_interval_s
-                    );
-                  }}
+                  onChange={(e) => setName(e.target.value)}
                 />
               </Field>
               <Field
@@ -266,13 +329,7 @@ export function DeviceView() {
                 <Select
                   style={{ width: "100%" }}
                   value={tz}
-                  onChange={(v) => {
-                    setTz(v);
-                    setDirty(
-                      "device",
-                      volumeDirty || photoDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || v !== dev.timezone || interval !== dev.sync_interval_s
-                    );
-                  }}
+                  onChange={(v) => setTz(v)}
                   options={[
                     ...TIMEZONES.map((t) => ({ value: t, label: t })),
                     ...(TIMEZONES.includes(dev.timezone)
@@ -285,7 +342,7 @@ export function DeviceView() {
           </Group>
 
           <Group title="Sync, audio & camera">
-            <div className={`${styles.grid} ${styles.cols2}`}>
+            <div className={cx(styles.grid, summary.columns)}>
               <Field
                 label="Config sync interval"
                 hint="How often the ESP32 pulls this config (it also pulls once at boot)."
@@ -293,13 +350,7 @@ export function DeviceView() {
                 <Select
                   style={{ width: "100%" }}
                   value={interval}
-                  onChange={(v) => {
-                    setIntervalS(v);
-                    setDirty(
-                      "device",
-                      volumeDirty || photoDirty || speakerVoice !== (dev.tts_voice ?? "") || name.trim() !== dev.name || tz !== dev.timezone || v !== dev.sync_interval_s
-                    );
-                  }}
+                  onChange={(v) => setIntervalS(v)}
                   options={[
                     ...SYNC_INTERVALS.map((s) => ({ value: s, label: `Every ${humanInterval(s)}` })),
                     ...(SYNC_INTERVALS.includes(dev.sync_interval_s)
@@ -323,10 +374,7 @@ export function DeviceView() {
                   value={speakerVoice}
                   options={speakerVoices}
                   disabled={speakerVoices.length === 0}
-                  onChange={(value) => {
-                    setSpeakerVoice(value);
-                    setDirty("device", true);
-                  }}
+                  onChange={(value) => setSpeakerVoice(value)}
                 />
               </Field>
               <Field
@@ -342,11 +390,7 @@ export function DeviceView() {
                   aria-label="Speaker volume"
                   aria-valuetext={`${speakerVolume}%`}
                   style={{ accentColor: "var(--espet-accent)", width: "100%", height: 32, margin: 0 }}
-                  onChange={(event) => {
-                    const value = event.currentTarget.valueAsNumber;
-                    setSpeakerVolume(value);
-                    setDirty("device", otherSettingsDirty || photoDirty || value !== savedSpeakerVolume);
-                  }}
+                  onChange={(event) => setSpeakerVolume(event.currentTarget.valueAsNumber)}
                 />
               </Field>
               <Field
@@ -366,8 +410,6 @@ export function DeviceView() {
                     const chat = photoTelegramChat || (telegramChats.length === 1 ? telegramChats[0] : "");
                     setPhotoDestination(destination);
                     setPhotoTelegramChat(chat);
-                    setDirty("device", otherSettingsDirty || volumeDirty ||
-                      destination !== savedPhotoDestination || (destination !== "web" && chat !== savedPhotoChat));
                   }}
                 />
                 {needsTelegramChat && (
@@ -377,21 +419,126 @@ export function DeviceView() {
                     style={{ width: "100%", marginTop: 8 }}
                     value={photoTelegramChat || undefined}
                     options={telegramChats.map((chatId) => ({ value: chatId, label: `Telegram chat ${chatId}` }))}
-                    onChange={(chatId) => {
-                      setPhotoTelegramChat(chatId);
-                      setDirty("device", otherSettingsDirty || volumeDirty ||
-                        photoDestination !== savedPhotoDestination || chatId !== savedPhotoChat);
-                    }}
+                    onChange={(chatId) => setPhotoTelegramChat(chatId)}
                   />
                 )}
               </Field>
             </div>
           </Group>
 
+          <div id="sec-quiet-hours" className="espet-section">
+            <Group title="Quiet hours">
+              <div className={cx(styles.grid, summary.columns)}>
+                <Field
+                  label="Sleep / quiet hours"
+                  aside={
+                    quietEnabled ? (
+                      isQuietNow ? (
+                        <Badge tone="warning">Active Now</Badge>
+                      ) : (
+                        <Badge tone="success">Scheduled</Badge>
+                      )
+                    ) : (
+                      <Badge>Off</Badge>
+                    )
+                  }
+                  hint="Pauses unprompted reminders, heartbeats, and camera greetings during sleep hours. Voice wake, buttons, and chat still work."
+                >
+                  <div className="espet-quiet-toggle">
+                    <Switch
+                      checked={quietEnabled}
+                      aria-label="Enable quiet hours"
+                      onChange={(checked) => setQuietEnabled(checked)}
+                    />
+                    <span className="espet-quiet-toggle-label">
+                      {quietEnabled ? "Enabled during sleep window" : "Disabled"}
+                    </span>
+                  </div>
+                </Field>
+
+                <Field
+                  label="During quiet hours"
+                  hint={
+                    quietMode === "silent"
+                      ? "Mutes ESP32 speaker & OLED; Telegram and email schedules still deliver silently."
+                      : "Suppresses all scheduled jobs, heartbeats, welcome greetings, and stranger alerts."
+                  }
+                >
+                  <Select<QuietHoursMode>
+                    aria-label="During quiet hours"
+                    style={{ width: "100%" }}
+                    value={quietMode}
+                    disabled={!quietEnabled}
+                    options={QUIET_MODES}
+                    onChange={(value) => setQuietMode(value)}
+                  />
+                </Field>
+
+                <Field
+                  label="Start time"
+                  hint={
+                    <>
+                      Evaluated in{" "}
+                      <span className="espet-mono">{tz || dev.timezone || "Asia/Kuala_Lumpur"}</span>{" "}
+                      (24-hour clock).
+                    </>
+                  }
+                >
+                  <TimePicker
+                    aria-label="Quiet hours start time"
+                    format="HH:mm"
+                    allowClear={false}
+                    needConfirm={false}
+                    inputReadOnly={isMobile}
+                    style={{ width: "100%" }}
+                    disabled={!quietEnabled}
+                    status={quietTimesEqual ? "error" : undefined}
+                    value={parseHHmm(quietStart)}
+                    onSelect={(v) => {
+                      if (v) setQuietStart(v.format("HH:mm"));
+                    }}
+                    onChange={(v) => {
+                      if (v) setQuietStart(v.format("HH:mm"));
+                    }}
+                  />
+                </Field>
+
+                <Field
+                  label="End time"
+                  hint={
+                    quietTimesEqual ? (
+                      <span style={{ color: "#eda7a7" }}>Start and end times must be different.</span>
+                    ) : (
+                      <span className="espet-mono">{quietWindowSummary}</span>
+                    )
+                  }
+                >
+                  <TimePicker
+                    aria-label="Quiet hours end time"
+                    format="HH:mm"
+                    allowClear={false}
+                    needConfirm={false}
+                    inputReadOnly={isMobile}
+                    style={{ width: "100%" }}
+                    disabled={!quietEnabled}
+                    status={quietTimesEqual ? "error" : undefined}
+                    value={parseHHmm(quietEnd)}
+                    onSelect={(v) => {
+                      if (v) setQuietEnd(v.format("HH:mm"));
+                    }}
+                    onChange={(v) => {
+                      if (v) setQuietEnd(v.format("HH:mm"));
+                    }}
+                  />
+                </Field>
+              </div>
+            </Group>
+          </div>
+
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Button
               type="primary"
-              disabled={!dirty || !name.trim() || (photoDirty && !photoSelectionValid)}
+              disabled={!dirty || !name.trim() || !quietValid || (photoDirty && !photoSelectionValid)}
               icon={<Icon name="save" size={15} />}
               onClick={save}
             >

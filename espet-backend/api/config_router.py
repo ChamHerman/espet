@@ -30,6 +30,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from auth.device_auth import verify_device_key
 import config_store as store
 from api.cloud_router import broadcast_config_updated, notify_device_sync, registry
+from services.quiet_hours import QUIET_HOURS_MODES, normalize_quiet_hours, validate_hhmm
 
 router = APIRouter(prefix="/api", tags=["config"])
 logger = logging.getLogger("espet-backend.api.config")
@@ -192,11 +193,47 @@ async def put_device(
 
         if tts_voice != "" and not any(preset["id"] == tts_voice for preset in DEBUG_VOICE_PRESETS):
             raise HTTPException(422, "Unknown speaker voice")
+
+    quiet_hours_enabled = None
+    if "quiet_hours_enabled" in body and body["quiet_hours_enabled"] is not None:
+        if type(body["quiet_hours_enabled"]) is not bool:
+            raise HTTPException(422, "quiet_hours_enabled must be true or false")
+        quiet_hours_enabled = body["quiet_hours_enabled"]
+
+    quiet_hours_start = None
+    if "quiet_hours_start" in body and body["quiet_hours_start"] is not None:
+        quiet_hours_start = validate_hhmm(body["quiet_hours_start"])
+        if quiet_hours_start is None:
+            raise HTTPException(422, "Quiet hours start time must be HH:MM (00:00–23:59)")
+
+    quiet_hours_end = None
+    if "quiet_hours_end" in body and body["quiet_hours_end"] is not None:
+        quiet_hours_end = validate_hhmm(body["quiet_hours_end"])
+        if quiet_hours_end is None:
+            raise HTTPException(422, "Quiet hours end time must be HH:MM (00:00–23:59)")
+
+    quiet_hours_mode = None
+    if "quiet_hours_mode" in body and body["quiet_hours_mode"] is not None:
+        if body["quiet_hours_mode"] not in QUIET_HOURS_MODES:
+            raise HTTPException(422, "Unknown quiet hours mode")
+        quiet_hours_mode = body["quiet_hours_mode"]
+
+    if any(v is not None for v in (quiet_hours_enabled, quiet_hours_start, quiet_hours_end, quiet_hours_mode)):
+        existing_qh = normalize_quiet_hours(store.get_device_settings_readonly(did))
+        eff_start = quiet_hours_start if quiet_hours_start is not None else existing_qh["start"]
+        eff_end = quiet_hours_end if quiet_hours_end is not None else existing_qh["end"]
+        if eff_start == eff_end:
+            raise HTTPException(422, "Quiet hours start and end times must be different")
+
     cfg = store.update_device_settings(
         tts_voice=tts_voice,
         tts_volume=tts_volume,
         photo_destination=photo_destination,
         photo_telegram_chat_id=photo_chat,
+        quiet_hours_enabled=quiet_hours_enabled,
+        quiet_hours_start=quiet_hours_start,
+        quiet_hours_end=quiet_hours_end,
+        quiet_hours_mode=quiet_hours_mode,
         name=body.get("name", ""),
         wake_pronunciation=body.get("wake_pronunciation"),
         timezone_iana=body.get("timezone", ""),

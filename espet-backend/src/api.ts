@@ -9,6 +9,7 @@ import type {
   McpTool,
   MemoryItem,
   MemoryQueryResponse,
+  QuietHoursMode,
   Skill,
 } from "./types";
 export interface DeviceInfo {
@@ -73,6 +74,11 @@ export interface CameraStatus {
   absence_remaining_s?: number;
   stranger_cooldown_remaining_s?: number;
   welcome_ready?: boolean;
+  quiet_hours_active?: boolean;
+  quiet_hours_enabled?: boolean;
+  quiet_hours_start?: string;
+  quiet_hours_end?: string;
+  quiet_hours_mode?: QuietHoursMode;
 }
 
 export interface OwnerFaceStatus {
@@ -101,6 +107,11 @@ export interface OwnerFaceStatus {
   welcome_cooldown_remaining_s?: number;
   absence_remaining_s?: number;
   stranger_cooldown_remaining_s?: number;
+  quiet_hours_active?: boolean;
+  quiet_hours_enabled?: boolean;
+  quiet_hours_start?: string;
+  quiet_hours_end?: string;
+  quiet_hours_mode?: QuietHoursMode;
   vision_ai?: {
     gesture_model_present?: boolean;
     gesture_ready?: boolean;

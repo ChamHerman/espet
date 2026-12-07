@@ -10,6 +10,7 @@ export interface Versions {
 }
 
 export type PhotoDestination = "web" | "telegram" | "both";
+export type QuietHoursMode = "suppress" | "silent";
 
 export interface DeviceSettings {
   name: string;
@@ -20,6 +21,10 @@ export interface DeviceSettings {
   tts_volume?: number;
   photo_destination?: PhotoDestination;
   photo_telegram_chat_id?: string;
+  quiet_hours_enabled?: boolean;
+  quiet_hours_start?: string;
+  quiet_hours_end?: string;
+  quiet_hours_mode?: QuietHoursMode;
   sync_interval_s: number;
 }
 

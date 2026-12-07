@@ -20,7 +20,7 @@ import { useEffect, useState } from "react";
 import { client } from "../api";
 import { Icon } from "../components/Icon";
 import { humanInterval, useApp } from "../store";
-import { formatKLDateTime } from "../time";
+import { formatKLDateTime, isQuietHoursActive } from "../time";
 import { Badge, Card, useLayout } from "../ui";
 import type { Job } from "../types";
 
@@ -203,6 +203,7 @@ export function ScheduleView() {
   const { styles } = useLayout();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Job | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [form] = Form.useForm<JobDraft>();
   const uiTrigger = Form.useWatch("ui_trigger", form);
   const execMode = Form.useWatch("execution_mode", form);
@@ -221,9 +222,28 @@ export function ScheduleView() {
     }
   }, [open, editing, form, boundTelegramChatId]);
 
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
   if (!config) return null;
 
   const jobs = config.jobs;
+  const dev = config.device;
+  const quietEnabled = Boolean(dev.quiet_hours_enabled);
+  const quietStart = dev.quiet_hours_start || "23:00";
+  const quietEnd = dev.quiet_hours_end || "07:00";
+  const quietMode = dev.quiet_hours_mode === "silent" ? "silent" : "suppress";
+  const quietActive = isQuietHoursActive(
+    {
+      enabled: quietEnabled,
+      start: quietStart,
+      end: quietEnd,
+      timezone: dev.timezone,
+    },
+    new Date(nowTick)
+  );
   const intervalOptions =
     intervalWatch && !INTERVAL_PRESETS.some((o) => o.value === intervalWatch)
       ? [{ value: intervalWatch, label: `${humanInterval(intervalWatch)} (custom)` }, ...INTERVAL_PRESETS]
@@ -377,6 +397,44 @@ export function ScheduleView() {
           Backend-scheduled reminders and AI tasks evaluated in{" "}
           <span className="espet-mono">{config.device.timezone || "Asia/Kuala_Lumpur"}</span>.
         </p>
+        <div
+          className="espet-quiet-banner"
+          data-active={quietActive ? "true" : undefined}
+        >
+          <div className="espet-quiet-banner-main">
+            <span className="espet-quiet-banner-icon">
+              <Icon name="moon" size={15} />
+            </span>
+            <div className="espet-quiet-banner-text">
+              <div className="espet-quiet-banner-title">
+                {quietActive
+                  ? "Quiet Hours Active"
+                  : quietEnabled
+                    ? `Quiet Hours · ${quietStart}–${quietEnd}`
+                    : "Quiet Hours Off"}
+              </div>
+              <div className="espet-quiet-banner-meta">
+                {quietEnabled ? (
+                  <>
+                    <span className="espet-mono">{quietStart}–{quietEnd}</span> ·{" "}
+                    {quietMode === "silent"
+                      ? "Speaker & OLED muted (Telegram & email active)"
+                      : "All proactive jobs suppressed"}
+                  </>
+                ) : (
+                  "Scheduled jobs run 24/7. Set sleep hours in Device settings."
+                )}
+              </div>
+            </div>
+          </div>
+          <Button
+            size="small"
+            className="espet-quiet-banner-action"
+            onClick={() => { location.hash = "#device"; }}
+          >
+            Configure
+          </Button>
+        </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {jobs.length ? (
             jobs.map((j) => (
@@ -397,6 +455,9 @@ export function ScheduleView() {
                     </Badge>
                     {runText(j) && <Badge>{runText(j)}</Badge>}
                     {j.completed_at && <Badge tone="success">Completed</Badge>}
+                    {j.last_result && j.last_result.toLowerCase().includes("quiet hours") && (
+                      <Badge tone="warning" title={j.last_result}>Quiet Hours</Badge>
+                    )}
                     <span>{destText(j)}</span>
                   </div>
                 </div>

@@ -155,6 +155,7 @@ const P: Record<string, ReactNode> = {
       <path d="m21 21-4.3-4.3" />
     </>
   ),
+  moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />,
 };
 
 export type IconName = keyof typeof P;

@@ -9,9 +9,11 @@ from pathlib import Path
 from threading import Lock
 from typing import Awaitable, Callable
 
+import config_store as store
 from config import settings
 from services.camera_vision_ai import camera_vision_ai, rotate_jpeg_bytes
 from services.owner_face_service import owner_face_service
+from services.quiet_hours import is_quiet_hours_active, quiet_hours_status
 
 logger = logging.getLogger(__name__)
 
@@ -365,6 +367,9 @@ class CameraStreamState:
     async def _maybe_trigger_stranger_alert(self, now: float, jpeg: bytes, policy: dict) -> None:
         if not policy.get("stranger_alert") or not self.owner_face_enrolled or not _stranger_alert_callback:
             return
+        qh = quiet_hours_status(store.get_device_settings_readonly(self.device_id), now)
+        if qh["active"] and qh["mode"] == "suppress":
+            return
         unknown_faces = [d for d in self.latest_detections if d.get("label") == "Unknown Face"]
         if not unknown_faces:
             self._stranger_miss_count += 1
@@ -392,6 +397,8 @@ class CameraStreamState:
 
     async def _maybe_trigger_owner_welcome(self, now: float, policy: dict | None = None) -> None:
         if not settings.camera_owner_welcome_enabled:
+            return
+        if is_quiet_hours_active(store.get_device_settings_readonly(self.device_id), now):
             return
         p = policy or camera_watch_policy.get()
         if self._owner_confirm_count < p["confirm_count"]:
@@ -460,10 +467,12 @@ class CameraStreamState:
             if self.stranger_alert_last_ts > 0
             else 0.0
         )
+        qh = quiet_hours_status(store.get_device_settings_readonly(self.device_id), now)
         welcome_ready = bool(
             self.owner_face_enrolled
             and not self.owner_face_error
             and settings.camera_owner_welcome_enabled
+            and not qh["active"]
             and cooldown_remaining_s <= 0.0
             and (absence_remaining_s <= 0.0 or self._owner_return_pending)
         )
@@ -505,6 +514,11 @@ class CameraStreamState:
             "absence_remaining_s": absence_remaining_s,
             "stranger_cooldown_remaining_s": stranger_cooldown_remaining_s,
             "welcome_ready": welcome_ready,
+            "quiet_hours_active": qh["active"],
+            "quiet_hours_enabled": qh["enabled"],
+            "quiet_hours_start": qh["start"],
+            "quiet_hours_end": qh["end"],
+            "quiet_hours_mode": qh["mode"],
         }
 
 

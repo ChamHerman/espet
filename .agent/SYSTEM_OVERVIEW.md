@@ -303,6 +303,20 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
   agent can check for due context and act unprompted (Herman's proactive loop).
   Runs as its own 3 KB / priority 3 / core 0 FreeRTOS task (`heartbeat_start()`),
   which replaced the cron task's timer loop; SPIFFS VFS I/O stays off `Tmr Svc`.
+- **Quiet / Sleep Hours Gate (`services/quiet_hours.py`)** — user-configurable
+  sleep window (`quiet_hours_enabled`, `quiet_hours_start`, `quiet_hours_end`,
+  `quiet_hours_mode` in `config_store.py`) evaluated against the device's IANA
+  timezone with overnight wrap-around (`[start, end)`). Enforced across all three
+  proactive engines without blocking reactive voice/button/chat turns:
+  - `suppress` (default): skips due scheduled jobs (advances `next_run` without
+    consuming `max_runs`, records `last_result="suppressed (quiet hours)"`),
+    short-circuits 30-min heartbeat relays to `HEARTBEAT_OK` before calling the
+    upstream LLM, and suppresses Proactive Vision owner welcomes, stranger
+    alerts, and background watch sampling.
+  - `silent`: mutes ESP32 speaker & OLED (`tts_say`, `cron_fire`, owner welcome,
+    heartbeat, and stranger-alert speaker alarms), while allowing silent
+    Telegram and Email deliveries (including backend LLM+MCP fallback for
+    non-hardware agent schedules).
 - **`sync/backend_discovery.c`** — runtime backend discovery. After Wi-Fi
   connects (and on every config-sync cycle) it queries mDNS for
   `_espet._tcp.local.` (advertised by the FastAPI backend via python-zeroconf)
@@ -453,7 +467,7 @@ changes reset to page 1.
 | `GET` | `/api/config` | device key | **Config bundle the device pulls** |
 | `GET` | `/api/config/version` | device key | Per-section versions (cheap poll) |
 | `PUT` | `/api/ui/profile` · `/soul` · `/memory` | device key | Edit USER.md / SOUL.md / MEMORY.md |
-| `PUT` | `/api/ui/device` | device key | Name, timezone (IANA + generated POSIX TZ), sync interval |
+| `PUT` | `/api/ui/device` | device key | Name, timezone (IANA + generated POSIX TZ), sync interval, speaker voice/volume, camera-button routing, quiet hours (`quiet_hours_*`) |
 | `GET/POST/PUT/DELETE` | `/api/ui/jobs[/{id}]` | device key | Web-managed cron jobs |
 | `GET/POST/PUT/DELETE` | `/api/ui/skills[/{id}]` | device key | Web-managed skill markdown files |
 | `GET` | `/api/skills/sync` | device key | Skill bundle the device pulls when `versions.skills` advances (enabled skills only) |
@@ -497,6 +511,14 @@ on LAN; put TLS in front before leaving the local network.
     "name": "MimiClaw",
     "timezone": "Asia/Kuala_Lumpur",
     "posix_tz": "KUALAL-8",
+    "tts_voice": "",
+    "tts_volume": 100,
+    "photo_destination": "web",
+    "photo_telegram_chat_id": "",
+    "quiet_hours_enabled": false,
+    "quiet_hours_start": "23:00",
+    "quiet_hours_end": "07:00",
+    "quiet_hours_mode": "suppress",
     "sync_interval_s": 120
   }
 }
@@ -688,14 +710,14 @@ to the scrollable history.
 | **Mobile dashboard** (≤819 px) | Sign out is in the top bar; scrolling pages reserve space below their content for the safe-area-aware dock. Desktop keeps Sign out in the footer. |
 | **Cloud** | Configuration for the Telegram gateway poller, LLM proxy relay, and chat bindings. On mobile, info tooltips replace explanatory prose and Hybrid Mode help sits to the left of Reload and Save & Restart. |
 | **Chat** | Browser connects to the backend relay at `/api/cloud/ws/chat`; the relay routes messages to ESP32 over Cloud Link in a dashboard session separate from Telegram. On mobile the composer follows the visual viewport, while the primary dock stays anchored behind the keyboard across dashboard pages. |
-| **Camera** | Live view of the OV2640 through the backend relay: `<img>` consumes `/api/camera/stream` MJPEG, the backend rotates incoming ESP32 frames/snapshots (`camera_rotation_deg`, default `270`° / 90° CCW) across live streaming, `vision-query`, and `photo_out` before display, Vision LLM, or Telegram delivery; reference-counts viewers and sends `camera_stream_start/stop` over `/api/cloud/ws/device`; Snapshot opens `/api/camera/snapshot`, the dashboard requests 8 FPS and uses the backend’s default 270° orientation, AI Overlay toggles raw vs processed mode and renders vector corner-bracket face & hand-gesture HUD overlays aligned to the `object-fit: contain` frame (`Owner` / `Unknown Face` / `Face` + MediaPipe hand gestures), stale-frame detection auto-restarts the stream when `last_frame_age_ms` exceeds the live threshold, and the Gestures switch keeps a low-rate standby JPEG feed running for MediaPipe, independently of viewers, AI Overlay, and owner enrollment. Each device fires one action per held gesture. Two consecutive valid detections without either tracked pose re-arm gesture actions, even if the next pose is the same. Owner face and stranger detection still use the existing sampling windows in standby. Local AI controls support gesture actions (`Victory` → Telegram snapshot, `Thumb_Up` → `wake_trigger`), Stranger Alert (captures & sends rotated unknown-face snapshots to Telegram + OLED/TTS when the owner is absent, with 120s/15s cooldown), optional Google Calendar/Gmail welcome briefings (via `token_store`), Presentation Demo mode, and Re-arm Welcome |
+| **Camera** | Live view of the OV2640 through the backend relay: `<img>` consumes `/api/camera/stream` MJPEG, the backend rotates incoming ESP32 frames/snapshots (`camera_rotation_deg`, default `270`° / 90° CCW) across live streaming, `vision-query`, and `photo_out` before display, Vision LLM, or Telegram delivery; reference-counts viewers and sends `camera_stream_start/stop` over `/api/cloud/ws/device`; Snapshot opens `/api/camera/snapshot`, the dashboard requests 8 FPS and uses the backend’s default 270° orientation, AI Overlay toggles raw vs processed mode and renders vector corner-bracket face & hand-gesture HUD overlays aligned to the `object-fit: contain` frame (`Owner` / `Unknown Face` / `Face` + MediaPipe hand gestures), stale-frame detection auto-restarts the stream when `last_frame_age_ms` exceeds the live threshold, and the Gestures switch keeps a low-rate standby JPEG feed running for MediaPipe, independently of viewers, AI Overlay, and owner enrollment. Each device fires one action per held gesture. Two consecutive valid detections without either tracked pose re-arm gesture actions, even if the next pose is the same. Owner face and stranger detection still use the existing sampling windows in standby. Local AI controls support gesture actions (`Victory` → Telegram snapshot, `Thumb_Up` → `wake_trigger`), Stranger Alert (captures & sends rotated unknown-face snapshots to Telegram + OLED/TTS when the owner is absent, with 120s/15s cooldown), optional Google Calendar/Gmail welcome briefings (via `token_store`), Presentation Demo mode, Re-arm Welcome, and a `Quiet Hours` warning chip when active |
 | **Profile** | USER.md — **Fields / Markdown** tabs: structured form (name/language/timezone/notes) or raw USER.md source editing (both convert on tab switch); mobile footer fits Reset to default, Revert, and Save on one row |
 | **Assistant** (scroll page) | One page stacking Personality → Profile → Memory → Schedule → Skills with the bubble rail; mobile cards are centered, the rail clears their controls, and each section keeps its own dirty tracking + save flow |
 | **Personality** (section) | SOUL.md — select a short preset name, then **Apply** to save it; preview/edit in `SourceField`. On mobile each preset fits one row with its description on the trait badge |
 | **Memory** (section) | Working Memory uses the unified Edit / Preview editor and quick-note append. On mobile Long-Term Memory separates search and browse from a Manage disclosure for cleanup, deletion permission, and bulk deletion |
 | **Skills** | Skill CRUD; editor uses an **exact-byte source textarea + lobe Markdown preview** (Edit/Preview tabs, not WYSIWYG) so the `# Title` contract and 8192-byte cap survive to the device |
-| **Schedule** | Cron job CRUD (antd Form modal: recurring/one-time, device/Telegram delivery); on mobile New job and the count sit below the title |
-| **Device** | Name, timezone, sync interval, **live-chat device address** (localStorage), channel overview, config-version pull table |
+| **Schedule** | Cron job CRUD (antd Form modal: recurring/one-time, device/Telegram delivery), plus a compact Quiet Hours status strip with link to Device settings and `Quiet Hours` warning badges on suppressed job rows; on mobile New job and the count sit below the title |
+| **Device** | Name, timezone, sync interval, speaker voice/volume, camera-button routing, **Quiet hours** (toggle, mode, 24-hour start/end times), channel overview, config-version pull table |
 | **Tools** | Searchable/filterable MCP tool explorer + JSON schema modal; `@lobehub/icons` brand marks |
 
 The cloud Telegram gateway splits long text replies into ordered messages within
@@ -932,6 +954,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-07 — Added user-configurable Sleep / Quiet Hours across the backend proactive interruption gate (Backend Scheduler, 30-Min Heartbeat, and Proactive Vision with `suppress` and `silent` modes) and responsive `DESIGN.MD`-compliant dashboard UI on Device, Schedule, and Camera views (files: espet-backend/services/quiet_hours.py, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/api/cloud_router.py, espet-backend/services/camera_processor.py, espet-backend/api/camera_router.py, espet-backend/src/types.ts, espet-backend/src/api.ts, espet-backend/src/time.ts, espet-backend/src/components/Icon.tsx, espet-backend/src/global.css, espet-backend/src/views/Device.tsx, espet-backend/src/views/Schedule.tsx, espet-backend/src/views/Camera.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_quiet_hours.py, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 
 - 2026-12-06 — Fitted the System tab’s messaging and sync cards to narrow phones without clipping actions, badges, or sync values (files: espet-backend/src/views/Device.tsx, DESIGN.MD).
 
