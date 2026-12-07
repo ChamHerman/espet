@@ -6,7 +6,7 @@
 /* Called once per complete 32 ms PCM frame. Isolated peaks neither confirm a
  * command nor extend a pause between words. */
 #define COMMAND_ONSET_FRAMES 3
-#define COMMAND_TRAILING_MS 1000
+#define COMMAND_TRAILING_MS 1500
 
 typedef struct {
     unsigned consecutive;
