@@ -1261,6 +1261,244 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(msg2["To"], "owner@gmail.com")
             self.assertIn("Unknown Email Recipient", msg2["Subject"])
 
+    async def test_llm_relay_recovers_from_upstream_enum_rejection_and_leaked_value_tags(self):
+        """Reproduces upstream `<value#hex>\\ncreate` enum error and verifies relaxed retry + tag cleanup."""
+        enum_err_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": (
+                            '⚠️ Could not execute tool(s): "action": value "<value#c9c8599b>\\ncreate" '
+                            'not in enum ["create","list","update","toggle","delete"]'
+                        ),
+                    },
+                }]
+            }),
+        )
+        type_err_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": '⚠️ Could not execute tool(s): "in_seconds": value "<value#11223344>\\n300" is not an integer',
+                    },
+                }]
+            }),
+        )
+        tool_call_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_val_1",
+                            "type": "function",
+                            "function": {
+                                "name": "manage_schedules",
+                                "arguments": json.dumps({
+                                    "action": "<value#7927be61>\ncreate",
+                                    "name": "<value#aaaa1111>\nDrink water",
+                                    "schedule_type": "<value#bbbb2222>\nat",
+                                    "in_seconds": "<value#cccc3333>\n300",
+                                    "message": "<value#dddd4444>\nTime to drink water!</value#dddd4444>",
+                                }),
+                            },
+                        }],
+                    },
+                }]
+            }),
+        )
+
+        sent_payloads: list[dict] = []
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, json=None, headers=None):
+                sent_payloads.append(json)
+                if len(sent_payloads) == 1:
+                    return enum_err_resp
+                if len(sent_payloads) == 2:
+                    return type_err_resp
+                return tool_call_resp
+
+        ws = AsyncMock()
+        req_body = {
+            "messages": [
+                {"role": "system", "content": "You are ESPET."},
+                {"role": "user", "content": "[via telegram]: Remind me to drink water after 5 minutes."},
+            ],
+            "tools": [],
+        }
+        with (
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value={
+                "api_key": "k",
+                "base_url": "https://api.xkiro.com/v1",
+                "model": "sensenova/sensenova-6.8-flash-lite",
+            }),
+            patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({"results": []}, [])),
+            patch.object(cloud_router.httpx, "AsyncClient", _FakeAsyncClient),
+        ):
+            await cloud_router._llm_relay(ws, 88, json.dumps(req_body), device_id="ESP-VALTAG1", compact=False)
+
+        self.assertEqual(len(sent_payloads), 3)
+        # Attempt 2 stripped enums while preserving allowed values in description
+        sched_p2 = next(t for t in sent_payloads[1]["tools"] if t["function"]["name"] == "manage_schedules")
+        self.assertNotIn("enum", sched_p2["function"]["parameters"]["properties"]["action"])
+        self.assertIn("Allowed values:", sched_p2["function"]["parameters"]["properties"]["action"]["description"])
+        self.assertEqual(sched_p2["function"]["parameters"]["properties"]["in_seconds"]["type"], "integer")
+
+        # Attempt 3 also relaxed scalar types so wrapped integer values pass upstream
+        sched_p3 = next(t for t in sent_payloads[2]["tools"] if t["function"]["name"] == "manage_schedules")
+        self.assertEqual(sched_p3["function"]["parameters"]["properties"]["in_seconds"]["type"], "string")
+
+        # Returned tool_calls to ESP32 have leaked `<value#...>` tags stripped and int restored
+        pushed = json.loads(ws.send_text.await_args.args[0])
+        self.assertTrue(pushed["ok"])
+        fn = json.loads(pushed["body"])["choices"][0]["message"]["tool_calls"][0]["function"]
+        args = json.loads(fn["arguments"])
+        self.assertEqual(args["action"], "create")
+        self.assertEqual(args["name"], "Drink water")
+        self.assertEqual(args["schedule_type"], "at")
+        self.assertEqual(args["in_seconds"], 300)
+        self.assertIsInstance(args["in_seconds"], int)
+        self.assertEqual(args["message"], "Time to drink water!")
+        self.assertEqual(args["channel"], "both")
+
+        # Executing the sanitized args through mcp_router succeeds and persists the job
+        from api import mcp_router
+        with (
+            patch.object(custom_tools.registry, "primary_chat_for_device", return_value="998877"),
+            patch.object(custom_tools, "notify_device_sync", AsyncMock()),
+            patch.object(mcp_router, "_check_rate_limit"),
+        ):
+            exec_res = await mcp_router.execute_tool(
+                mcp_router.MCPExecuteRequest(
+                    tool_name="manage_schedules",
+                    arguments={
+                        "action": "<value#c9c8599b>\ncreate",
+                        "name": "<value#11112222>\nDrink water",
+                        "schedule_type": "at",
+                        "in_seconds": 300,
+                        "message": "<value#33334444>\nTime to drink water!",
+                        "channel": "both",
+                    },
+                ),
+                x_device_id="ESP-VALTAG1",
+                _key="test-key",
+            )
+        self.assertTrue(exec_res.success, exec_res.error)
+        self.assertEqual(exec_res.result["job"]["name"], "Drink water")
+
+    async def test_llm_relay_recovers_non_schedule_enum_error(self):
+        """Non-schedule tools (e.g. manage_memory) also recover from upstream enum validation failures."""
+        enum_err_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": (
+                            '⚠️ Could not execute tool(s): "action": value "<value#deadbeef>\\nsave" '
+                            'not in enum ["save","search","list","update","forget","clear_all","append_working_note"]'
+                        ),
+                    },
+                }]
+            }),
+        )
+        ok_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_mem_1",
+                            "type": "function",
+                            "function": {
+                                "name": "manage_memory",
+                                "arguments": json.dumps({
+                                    "action": "<value#deadbeef>\nsave",
+                                    "content": "<value#cafebabe>\nPrefers warm water",
+                                    "category": "<value#12345678>\npreference",
+                                }),
+                            },
+                        }],
+                    },
+                }]
+            }),
+        )
+        sent_payloads: list[dict] = []
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, json=None, headers=None):
+                sent_payloads.append(json)
+                return enum_err_resp if len(sent_payloads) == 1 else ok_resp
+
+        ws = AsyncMock()
+        mem_meta = custom_tools.CUSTOM_TOOLS["manage_memory"]
+        req_body = {
+            "messages": [
+                {"role": "system", "content": "You are ESPET."},
+                {"role": "user", "content": "[via telegram]: Remember to save this in memory: I prefer warm water."},
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "manage_memory",
+                    "description": mem_meta["description"],
+                    "parameters": mem_meta["input_schema"],
+                },
+            }],
+        }
+        with (
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value={
+                "api_key": "k",
+                "base_url": "https://api.xkiro.com/v1",
+                "model": "sensenova/sensenova-6.8-flash-lite",
+            }),
+            patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({"results": []}, [])),
+            patch.object(cloud_router.httpx, "AsyncClient", _FakeAsyncClient),
+        ):
+            await cloud_router._llm_relay(ws, 89, json.dumps(req_body), device_id="ESP-VALTAG2", compact=False)
+
+        self.assertEqual(len(sent_payloads), 2)
+        pushed = json.loads(ws.send_text.await_args.args[0])
+        self.assertTrue(pushed["ok"])
+        args = json.loads(json.loads(pushed["body"])["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(args, {
+            "action": "save",
+            "content": "Prefers warm water",
+            "category": "preference",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

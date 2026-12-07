@@ -338,7 +338,12 @@ ESPET employs a hierarchical 3-tier memory lifecycle balancing device flash limi
   outbound WebSocket connection (`/api/cloud/ws/device`) to the backend.
   Transports inbound Telegram updates (`message_in`), outbound replies
   (`message_out`, `photo_out`), and tunnels LLM inference requests
-  (`llm.request` / `llm.response`) for keyless device execution. It also
+  (`llm.request` / `llm.response`) for keyless device execution. When an
+  upstream OpenAI-compatible provider rejects tool calls due to leaked
+  `<value#hex>` argument delimiter tags failing `enum` or scalar type checks,
+  `_llm_relay()` and the offline cron fallback retry with relaxed tool schemas
+  and `mcp_normalizer.py` / `mcp_router.py` strip leaked tags and restore
+  typed scalars before returning or executing tool calls. It also
   receives `camera_stream_start` / `camera_stream_stop` control frames that
   start the OV2640 live-stream task on demand, plus `tts_say` frames for
   backend-triggered local speech such as owner welcome alerts. `tts_say` can
@@ -1728,3 +1733,4 @@ Append-only session log. Newest first. One line per change:
 - 2026-12-06 — Moved mobile Cloud help into tooltips, kept its configuration actions on one row, and fitted mobile Chat around the keyboard so only history scrolls (files: App.tsx, GlassNav.tsx, Cloud.tsx, Chat.tsx, DESIGN.MD).
 - 2026-12-06 — Moved Hybrid Mode help to the left of the mobile Cloud configuration buttons (files: Cloud.tsx, DESIGN.MD).
 - 2026-12-06 — Fitted desktop Chat to the viewport, restored visible personality preset names, and locked background scrolling beneath dashboard dialogs and selection popups (files: App.tsx, Chat.tsx, global.css, DESIGN.MD).
+- 2026-12-07 — Added upstream tool-call recovery for leaked `<value#hex>` argument delimiter tags: detected provider `"Could not execute tool(s): ... not in enum"` validation rejections in `_llm_relay()` and offline cron fallback, retried with `enum`-folded (and scalar-type-relaxed) tool schemas, stripped leaked `<value#hex>` prefixes/suffixes and restored typed scalars in `mcp_normalizer.py` / `mcp_router.py`, and added regression tests in `test_cron_schedules.py` (files: espet-backend/api/mcp_normalizer.py, espet-backend/api/cloud_router.py, espet-backend/api/mcp_router.py, espet-backend/tests/test_cron_schedules.py, .agent/SYSTEM_OVERVIEW.md).

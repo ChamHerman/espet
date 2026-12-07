@@ -12,6 +12,7 @@ REST       : binding inspection/management, guarded by the device key.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -26,6 +27,12 @@ from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from auth.dashboard_auth import has_session, same_origin
 from auth.device_auth import verify_device_key
 from config import settings
+from api.mcp_normalizer import (
+    is_upstream_tool_validation_error,
+    relax_tool_schemas,
+    sanitize_llm_tool_calls_response,
+    strip_leaked_value_tags,
+)
 from mcp.agent_tools import expand_tool_documentation
 from mcp.integrations import integrations
 from services.device_registry import DeviceRegistry
@@ -1290,13 +1297,13 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
         else:
             messages.extend(original_messages[history_start:])
     used_model = body.get("model") if isinstance(body, dict) else None
+    original_tools = copy.deepcopy(body.get("tools")) if isinstance(body, dict) and isinstance(body.get("tools"), list) else None
 
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     try:
+        headers = {"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=90) as client:
-            resp = await client.post(
-                url, json=body,
-                headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"})
+            resp = await client.post(url, json=body, headers=headers)
         logger.info("LLM relay: %s model=%s -> HTTP %d (%d bytes)",
                     url, used_model, resp.status_code, len(resp.text))
         if (
@@ -1304,6 +1311,7 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
             and isinstance(body, dict)
             and initial_schedule
             and not _has_tool_calls(resp.text)
+            and not is_upstream_tool_validation_error(resp.text)
             and isinstance(body.get("tools"), list)
             and body["tools"]
         ):
@@ -1318,11 +1326,10 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                     retry_body = body.copy()
                     retry_body["tool_choice"] = {"type": "function", "function": {"name": "request_full_context"}}
                     async with httpx.AsyncClient(timeout=90) as retry_client:
-                        retry_resp = await retry_client.post(
-                            url, json=retry_body,
-                            headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"},
-                        )
-                    if retry_resp.status_code == 200 and _has_tool_calls(retry_resp.text):
+                        retry_resp = await retry_client.post(url, json=retry_body, headers=headers)
+                    if retry_resp.status_code == 200 and (
+                        _has_tool_calls(retry_resp.text) or is_upstream_tool_validation_error(retry_resp.text)
+                    ):
                         resp = retry_resp
             else:
                 logger.warning("LLM relay: schedule intent produced text without tool call — retrying with tool enforcement")
@@ -1341,25 +1348,51 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
                     *messages[1:],
                 ]
                 async with httpx.AsyncClient(timeout=90) as retry_client:
-                    retry_resp = await retry_client.post(
-                        url, json=retry_body,
-                        headers={"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"},
-                    )
-                if retry_resp.status_code == 200 and _has_tool_calls(retry_resp.text):
+                    retry_resp = await retry_client.post(url, json=retry_body, headers=headers)
+                if retry_resp.status_code == 200 and (
+                    _has_tool_calls(retry_resp.text) or is_upstream_tool_validation_error(retry_resp.text)
+                ):
                     resp = retry_resp
                 else:
                     logger.warning("LLM relay: enforced schedule retry status=%d", retry_resp.status_code)
+
+        if (
+            resp.status_code == 200
+            and isinstance(body, dict)
+            and not compact
+            and isinstance(body.get("tools"), list)
+            and body["tools"]
+            and is_upstream_tool_validation_error(resp.text)
+        ):
+            for strip_types in (False, True):
+                logger.warning(
+                    "LLM relay: upstream rejected tool schema (strip_types=%s) — retrying with relaxed schema",
+                    strip_types,
+                )
+                retry_body = dict(body)
+                retry_body["tools"] = relax_tool_schemas(body["tools"], strip_types=strip_types)
+                if initial_schedule:
+                    retry_body["tool_choice"] = "required"
+                async with httpx.AsyncClient(timeout=90) as retry_client:
+                    retry_resp = await retry_client.post(url, json=retry_body, headers=headers)
+                if retry_resp.status_code == 200:
+                    resp = retry_resp
+                    if not is_upstream_tool_validation_error(resp.text):
+                        break
+
         if resp.status_code != 200 or len(resp.text) < 400:
             logger.info("LLM relay payload preview: %.300s", resp.text)
         reply_body = (
-            _apply_schedule_delivery_default(resp.text, request_prefix, user_query)
-            if resp.status_code == 200 and not compact and request_prefix else resp.text
+            sanitize_llm_tool_calls_response(resp.text, tools=original_tools)
+            if resp.status_code == 200 else resp.text
         )
+        if resp.status_code == 200 and not compact and request_prefix:
+            reply_body = _apply_schedule_delivery_default(reply_body, request_prefix, user_query)
         await _reply(resp.status_code == 200, resp.status_code, reply_body)
         if resp.status_code == 200:
             if not compact:
                 asyncio.create_task(_capture_episodic_action(device_id, reply_body))
-            reply_text = _final_reply_text(resp.text)
+            reply_text = _final_reply_text(reply_body)
             if user_query and reply_text and not scheduled_execution:
                 asyncio.create_task(_extract_conversation_memory(
                     device_id, user_query, reply_text, expected_user_version=expected_user_version,
@@ -1885,13 +1918,25 @@ async def _run_backend_agent_cron_fallback(device_id: str, job: dict, chat_id: s
 
     url = cfg["base_url"].rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {cfg['api_key']}", "Accept": "application/json"}
+    original_tools = copy.deepcopy(tools_list)
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             for _ in range(4):
                 resp = await client.post(url, json=body, headers=headers)
                 if resp.status_code != 200:
                     break
-                data = resp.json()
+                if is_upstream_tool_validation_error(resp.text):
+                    for strip_types in (False, True):
+                        retry_body = dict(body)
+                        retry_body["tools"] = relax_tool_schemas(original_tools, strip_types=strip_types)
+                        retry_resp = await client.post(url, json=retry_body, headers=headers)
+                        if retry_resp.status_code == 200:
+                            resp = retry_resp
+                            body["tools"] = retry_body["tools"]
+                            if not is_upstream_tool_validation_error(resp.text):
+                                break
+                clean_text = sanitize_llm_tool_calls_response(resp.text, tools=original_tools)
+                data = json.loads(clean_text)
                 choice = (data.get("choices") or [{}])[0]
                 msg = choice.get("message") or {}
                 tcs = msg.get("tool_calls") or []
@@ -1900,9 +1945,9 @@ async def _run_backend_agent_cron_fallback(device_id: str, job: dict, chat_id: s
                 body["messages"].append(msg)
                 for tc in tcs:
                     fn = tc.get("function") or {}
-                    tname = fn.get("name", "")
+                    tname = strip_leaked_value_tags(fn.get("name", ""))
                     try:
-                        targs = json.loads(fn.get("arguments") or "{}")
+                        targs = strip_leaked_value_tags(json.loads(fn.get("arguments") or "{}"))
                     except Exception:
                         targs = {}
                     targs.setdefault("device_id", device_id)

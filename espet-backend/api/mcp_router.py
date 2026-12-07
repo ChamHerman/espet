@@ -23,7 +23,11 @@ from mcp.integrations import integrations
 from auth.device_auth import verify_device_key
 from mcp.client import mcp_client_manager
 from api.custom_tools import CUSTOM_TOOLS
-from api.mcp_normalizer import normalize_arguments, auto_recover_arguments
+from api.mcp_normalizer import (
+    auto_recover_arguments,
+    normalize_arguments,
+    strip_leaked_value_tags,
+)
 from api.cloud_router import registry
 
 router = APIRouter(prefix="/api", tags=["mcp"])
@@ -176,6 +180,7 @@ async def execute_tool(
     """
     _check_rate_limit()
 
+    request.arguments = strip_leaked_value_tags(request.arguments)
     did = x_device_id or request.arguments.get("device_id") or registry.get_latest_device_id()
 
     logger.info(
