@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define TTS_SEGMENT_MIN_BYTES 24
+#define TTS_SEGMENT_MIN_BYTES 96
 
 static size_t utf8_width(const char *text)
 {

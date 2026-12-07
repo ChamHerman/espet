@@ -130,6 +130,10 @@ static StaticSemaphore_t    s_tts_init_buf;
 static SemaphoreHandle_t    s_tts_init_mutex = NULL;
 static StaticSemaphore_t    s_speech_mutex_buf;
 static SemaphoreHandle_t    s_speech_mutex = NULL;
+static StaticSemaphore_t    s_voice_http_mutex_buf;
+static SemaphoreHandle_t    s_voice_http_mutex = NULL;
+static esp_http_client_handle_t s_voice_http_client = NULL;
+static char                 s_voice_http_base[96] = {0};
 static volatile bool        s_running        = false;
 static volatile bool        s_listen_enabled = true;  /* autonomous VAD listener toggle (always on by default) */
 static volatile bool        s_remote_wake_requested = false;
@@ -442,6 +446,113 @@ static esp_err_t rx_event_handler(esp_http_client_event_t *evt)
  * Ack: fetch "Yes?" once, keep in PSRAM
  * --------------------------------------------------------------------- */
 
+static void voice_http_reset_locked(void)
+{
+    if (s_voice_http_client) {
+        esp_http_client_cleanup(s_voice_http_client);
+        s_voice_http_client = NULL;
+    }
+    s_voice_http_base[0] = '\0';
+}
+
+/* Shared keep-alive POST helper for /api/voice/... so STT and TTS segments reuse
+ * the same TLS socket instead of paying ~1.5-2.5 s per-request mbedTLS handshakes. */
+static esp_err_t voice_http_post(const char *path, const char *content_type,
+                                 const char *stt_mode, int audio_rate,
+                                 const char *body, size_t body_len,
+                                 rx_buf_t *rx, int *out_status)
+{
+    if (!s_voice_http_mutex) {
+        s_voice_http_mutex = xSemaphoreCreateMutexStatic(&s_voice_http_mutex_buf);
+    }
+    if (!s_voice_http_mutex) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    char base[96];
+    backend_discovery_base_url(base, sizeof(base));
+    char url[128];
+    snprintf(url, sizeof(url), "%s%s", base, path);
+
+    xSemaphoreTake(s_voice_http_mutex, portMAX_DELAY);
+
+    esp_err_t err = ESP_FAIL;
+    int status = 0;
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (s_voice_http_client && strcmp(s_voice_http_base, base) != 0) {
+            voice_http_reset_locked();
+        }
+        if (!s_voice_http_client) {
+            esp_http_client_config_t cfg = {
+                .url = url,
+                .method = HTTP_METHOD_POST,
+                .timeout_ms = VOICE_HTTP_TIMEOUT_MS,
+                .event_handler = rx_event_handler,
+                .user_data = rx,
+                .buffer_size = VOICE_TX_CHUNK,
+                .buffer_size_tx = VOICE_TX_CHUNK,
+                .crt_bundle_attach = esp_crt_bundle_attach,
+                .keep_alive_enable = true,
+                .keep_alive_idle = 15,
+                .keep_alive_interval = 5,
+                .keep_alive_count = 3,
+            };
+            s_voice_http_client = esp_http_client_init(&cfg);
+            if (!s_voice_http_client) {
+                err = ESP_ERR_NO_MEM;
+                break;
+            }
+            strlcpy(s_voice_http_base, base, sizeof(s_voice_http_base));
+            esp_http_client_set_header(s_voice_http_client, "Authorization",
+                                       "Bearer " MIMI_BACKEND_API_KEY);
+        } else {
+            esp_http_client_set_url(s_voice_http_client, url);
+            esp_http_client_set_user_data(s_voice_http_client, rx);
+        }
+
+        esp_http_client_set_header(s_voice_http_client, "Content-Type", content_type);
+        if (stt_mode && stt_mode[0] != '\0') {
+            esp_http_client_set_header(s_voice_http_client, "X-STT-Mode", stt_mode);
+        } else {
+            esp_http_client_delete_header(s_voice_http_client, "X-STT-Mode");
+        }
+        if (audio_rate > 0) {
+            char rate_hdr[12];
+            snprintf(rate_hdr, sizeof(rate_hdr), "%d", audio_rate);
+            esp_http_client_set_header(s_voice_http_client, "X-Audio-Rate", rate_hdr);
+        } else {
+            esp_http_client_delete_header(s_voice_http_client, "X-Audio-Rate");
+        }
+        esp_http_client_set_post_field(s_voice_http_client, body, (int)body_len);
+
+        rx->len = 0;
+        rx->oom = false;
+        rx->oled_line1[0] = '\0';
+        rx->oled_line2[0] = '\0';
+
+        bool reused = (attempt == 0);
+        err = esp_http_client_perform(s_voice_http_client);
+        status = (err == ESP_OK) ? esp_http_client_get_status_code(s_voice_http_client) : 0;
+
+        if (err == ESP_OK) {
+            break;
+        }
+        ESP_LOGW(TAG, "Voice HTTP %s failed (attempt %d, err=%s); resetting connection",
+                 path, attempt + 1, esp_err_to_name(err));
+        voice_http_reset_locked();
+        if (!reused) {
+            break;
+        }
+    }
+
+    xSemaphoreGive(s_voice_http_mutex);
+    if (out_status) {
+        *out_status = status;
+    }
+    return err;
+}
+
 static bool ack_fetch(void)
 {
     s_ack_wav = heap_caps_calloc(1, ACK_CACHE_BYTES, MALLOC_CAP_SPIRAM);
@@ -451,32 +562,11 @@ static bool ack_fetch(void)
 
     tool_audio_speaker_session_begin();   /* feeder parks for download too */
     bool ok = false;
-    char *body = "{\"text\":\"Yes?\"}";
-    char url[128];
-    voice_backend_url(url, sizeof(url), "/api/voice/tts");
+    const char *body = "{\"text\":\"Yes?\"}";
     rx_buf_t rx = { .buf = s_ack_wav, .len = 0, .cap = ACK_CACHE_BYTES, .oom = false };
-
-    esp_http_client_config_t cfg = {
-        .url = url,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = VOICE_HTTP_TIMEOUT_MS,
-        .event_handler = rx_event_handler,
-        .user_data = &rx,
-        .buffer_size = VOICE_TX_CHUNK,
-        .buffer_size_tx = VOICE_TX_CHUNK,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-    };
-    esp_http_client_handle_t client = esp_http_client_init(&cfg);
-    if (!client) {
-        tool_audio_speaker_session_end();
-        return false;
-    }
-    esp_http_client_set_header(client, "Authorization", "Bearer " MIMI_BACKEND_API_KEY);
-    esp_http_client_set_header(client, "Content-Type", "application/json");
-    esp_http_client_set_post_field(client, body, (int)strlen(body));
-    esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
-    esp_http_client_cleanup(client);
+    int status = 0;
+    esp_err_t err = voice_http_post("/api/voice/tts", "application/json",
+                                    NULL, 0, body, strlen(body), &rx, &status);
 
     if (err == ESP_OK && status == 200 && !rx.oom && rx.len > 44) {
         s_ack_wav_len = rx.len;
@@ -535,41 +625,11 @@ bool voice_client_transcribe_with_mode(const int16_t *pcm, size_t samples,
         return false;
     }
 
-    char url[128];
-    voice_backend_url(url, sizeof(url), "/api/voice/transcribe");
-
-    esp_http_client_config_t cfg = {
-        .url = url,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = VOICE_HTTP_TIMEOUT_MS,
-        .event_handler = rx_event_handler,
-        .user_data = rx,
-        .buffer_size = VOICE_TX_CHUNK,
-        .buffer_size_tx = VOICE_TX_CHUNK,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-    };
-    esp_http_client_handle_t client = esp_http_client_init(&cfg);
-    if (!client) {
-        free(rx->buf);
-        free(rx);
-        return false;
-    }
-    esp_http_client_set_header(client, "Authorization", "Bearer " MIMI_BACKEND_API_KEY);
-    esp_http_client_set_header(client, "Content-Type", "application/octet-stream");
-    if (stt_mode && stt_mode[0] != '\0') {
-        esp_http_client_set_header(client, "X-STT-Mode", stt_mode);
-    }
-    {
-        char rate_hdr[12];
-        snprintf(rate_hdr, sizeof(rate_hdr), "%d", TOOL_AUDIO_SAMPLE_RATE);
-        esp_http_client_set_header(client, "X-Audio-Rate", rate_hdr);
-    }
-    esp_http_client_set_post_field(client, (const char *)pcm, (int)body_len);
-
     uint32_t t0 = (uint32_t)(esp_timer_get_time() / 1000);
-    esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
-    esp_http_client_cleanup(client);
+    int status = 0;
+    esp_err_t err = voice_http_post("/api/voice/transcribe", "application/octet-stream",
+                                    stt_mode, TOOL_AUDIO_SAMPLE_RATE,
+                                    (const char *)pcm, body_len, rx, &status);
     uint32_t dt = (uint32_t)(esp_timer_get_time() / 1000) - t0;
 
     bool ok = false;
@@ -851,32 +911,10 @@ static tts_segment_audio_t voice_tts_fetch(const tts_segment_request_t *request)
         return audio;
     }
 
-    char url[128];
-    voice_backend_url(url, sizeof(url), "/api/voice/tts");
-    esp_http_client_config_t cfg = {
-        .url = url,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = VOICE_HTTP_TIMEOUT_MS,
-        .event_handler = rx_event_handler,
-        .user_data = &rx,
-        .buffer_size = VOICE_TX_CHUNK,
-        .buffer_size_tx = VOICE_TX_CHUNK,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-    };
-    esp_http_client_handle_t client = esp_http_client_init(&cfg);
-    if (!client) {
-        free(rx.buf);
-        free(body);
-        return audio;
-    }
-    esp_http_client_set_header(client, "Authorization", "Bearer " MIMI_BACKEND_API_KEY);
-    esp_http_client_set_header(client, "Content-Type", "application/json");
-    esp_http_client_set_post_field(client, body, (int)strlen(body));
-
     uint32_t t0 = (uint32_t)(esp_timer_get_time() / 1000);
-    esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
-    esp_http_client_cleanup(client);
+    int status = 0;
+    esp_err_t err = voice_http_post("/api/voice/tts", "application/json",
+                                    NULL, 0, body, strlen(body), &rx, &status);
     uint32_t dt = (uint32_t)(esp_timer_get_time() / 1000) - t0;
     free(body);
 
@@ -1757,6 +1795,10 @@ void voice_client_stop(void)
     s_running = false;
     cancel_conversation();
     tool_audio_rx_stream_stop();
+    if (s_voice_http_mutex && xSemaphoreTake(s_voice_http_mutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+        voice_http_reset_locked();
+        xSemaphoreGive(s_voice_http_mutex);
+    }
 }
 
 void voice_client_set_listen(bool enable)
