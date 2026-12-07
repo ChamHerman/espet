@@ -424,9 +424,14 @@ static void handle_frame(char *json_str)
         const cJSON *line1 = cJSON_GetObjectItem(root, "display_title");
         const cJSON *line2 = cJSON_GetObjectItem(root, "display_body");
         const cJSON *snote = cJSON_GetObjectItem(root, "session_note");
+        const cJSON *force_item = cJSON_GetObjectItem(root, "force");
+        bool force = cJSON_IsBool(force_item) && cJSON_IsTrue(force_item);
         const char *s = cJSON_IsString(text) ? text->valuestring : "";
         if (s[0] != '\0') {
-            if (s_tts_active) {
+            if (!force && voice_client_is_conversation_busy()) {
+                ESP_LOGI(TAG, "Suppressing background tts_say while voice conversation is busy");
+                send_json("{\"type\":\"tts_say_status\",\"ok\":false,\"error\":\"voice_busy\"}");
+            } else if (s_tts_active) {
                 send_json("{\"type\":\"tts_say_status\",\"ok\":false,\"error\":\"tts_busy\"}");
             } else {
                 if (!s_tts_stack) {

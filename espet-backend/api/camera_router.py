@@ -113,6 +113,11 @@ async def _send_tts_say(
 
 
 async def _send_owner_welcome(device_id: str, fallback_text: str) -> bool:
+    from api.cloud_router import is_device_voice_busy
+
+    if is_device_voice_busy(device_id):
+        logger.info("Skipping owner welcome TTS while %s has an active LLM/voice turn", device_id)
+        return False
     briefing = await build_owner_welcome_briefing(fallback_text)
     return await _send_tts_say(
         device_id,
@@ -169,6 +174,8 @@ async def _handle_gesture_action(device_id: str, gesture: str, jpeg: bytes) -> b
 
 
 async def _handle_stranger_alert(device_id: str, jpeg: bytes, unknown_count: int) -> bool:
+    from api.cloud_router import is_device_voice_busy
+
     qh = quiet_hours_status(store.get_device_settings_readonly(device_id))
     if qh["active"] and qh["mode"] == "suppress":
         return False
@@ -178,13 +185,15 @@ async def _handle_stranger_alert(device_id: str, jpeg: bytes, unknown_count: int
         jpeg,
         f"⚠️ [Stranger Alert] {who} detected at your desk!",
     )
-    if not qh["active"]:
+    if not qh["active"] and not is_device_voice_busy(device_id):
         await _send_tts_say(
             device_id,
             f"Warning! {who} detected at your desk.",
             display_title="Stranger Alert",
             display_body="Unknown Person" if unknown_count == 1 else f"{unknown_count} Strangers",
         )
+    elif is_device_voice_busy(device_id):
+        logger.info("Muted stranger alert TTS while %s has an active LLM/voice turn", device_id)
     return tg_sent or True
 
 

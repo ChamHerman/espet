@@ -301,6 +301,19 @@ bool voice_client_is_turn_aborted(uint32_t turn_gen)
     return aborted;
 }
 
+bool voice_client_is_conversation_busy(void)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    bool busy = s_vad_busy || tool_audio_is_speaker_busy();
+    taskENTER_CRITICAL(&s_voice_mux);
+    if (!busy) {
+        busy = s_agent_turn_active ||
+               (s_followup_deadline_ms != 0 && now < s_followup_deadline_ms);
+    }
+    taskEXIT_CRITICAL(&s_voice_mux);
+    return busy;
+}
+
 static uint32_t voice_abort_if_turn_active(void)
 {
     uint32_t aborted_gen = 0;
@@ -1572,7 +1585,14 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
         return false;
     }
 
-    if (turn_gen == 0) cancel_conversation();
+    if (turn_gen == 0) {
+        taskENTER_CRITICAL(&s_voice_mux);
+        if (!s_agent_turn_active || s_active_turn_gen != s_conversation_gen) {
+            s_conversation_gen = 0;
+            s_followup_deadline_ms = 0;
+        }
+        taskEXIT_CRITICAL(&s_voice_mux);
+    }
     bool played = voice_speak_internal(text, line1, line2, turn_gen);
     /* Echo guard: drop mic input for ECHO_GUARD_MS after playback. The amp
      * tail + room reverb outlive the WAV by hundreds of ms; without this the
@@ -1581,6 +1601,7 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
     mic_guard_start(ECHO_GUARD_MS);
     /* Clear cache so wake listener starts completely fresh */
     tool_audio_clear_cache();
+    bool turn_still_thinking = false;
     taskENTER_CRITICAL(&s_voice_mux);
     /* The thinking watchdog can expire during a long answer. The originating
      * generation remains authoritative until superseded, cancelled or aborted. */
@@ -1588,12 +1609,17 @@ bool voice_client_speak_with_display_turn(const char *text, const char *line1,
         !(s_has_aborted && (int32_t)(s_aborted_gen - turn_gen) >= 0)) {
         s_followup_deadline_ms = s_mic_guard_until_ms + FOLLOWUP_LEAD_MS;
     }
+    turn_still_thinking = (turn_gen == 0 && s_agent_turn_active);
     taskEXIT_CRITICAL(&s_voice_mux);
     voice_client_turn_finished(turn_gen);
 
     bool aborted = (turn_gen != 0 && voice_client_is_turn_aborted(turn_gen));
     if (!aborted) {
-        display_status_idle();
+        if (turn_still_thinking) {
+            display_status_set(MIMI_AGENT_WORKING_STATUS, "");
+        } else {
+            display_status_idle();
+        }
         ESP_LOGI(TAG, "voice reply complete — %d ms echo guard, returning to listener", ECHO_GUARD_MS);
     }
     xSemaphoreGive(s_speech_mutex);

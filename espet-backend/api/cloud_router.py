@@ -1141,8 +1141,33 @@ def _is_heartbeat_turn(user_query: str) -> bool:
     return "HEARTBEAT.md" in q and "HEARTBEAT_OK" in q
 
 
+_active_llm_relays: dict[str, int] = {}
+
+
+def is_device_voice_busy(device_id: str | None) -> bool:
+    """True while an LLM relay turn is actively running for the target device."""
+    did = (device_id or "").strip()
+    if not did:
+        return any(count > 0 for count in _active_llm_relays.values())
+    return _active_llm_relays.get(did, 0) > 0
+
+
 async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",
                      *, compact: bool = False) -> None:
+    did = (device_id or "espet_s3_01").strip() or "espet_s3_01"
+    _active_llm_relays[did] = _active_llm_relays.get(did, 0) + 1
+    try:
+        await _llm_relay_impl(websocket, request_id, body_str, device_id=device_id, compact=compact)
+    finally:
+        rem = _active_llm_relays.get(did, 1) - 1
+        if rem <= 0:
+            _active_llm_relays.pop(did, None)
+        else:
+            _active_llm_relays[did] = rem
+
+
+async def _llm_relay_impl(websocket, request_id, body_str: str, device_id: str = "espet_s3_01",
+                          *, compact: bool = False) -> None:
     cfg = gateway_settings.llm_config()
 
     async def _reply(ok: bool, status: int, body_text: str) -> None:

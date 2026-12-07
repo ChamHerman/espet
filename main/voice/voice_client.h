@@ -112,6 +112,12 @@ void voice_client_request_abort(uint32_t turn_gen);
 bool voice_client_is_turn_aborted(uint32_t turn_gen);
 
 /**
+ * @brief True while a voice capture, active agent turn, speaker reply, or
+ *        follow-up listening window is in progress.
+ */
+bool voice_client_is_conversation_busy(void);
+
+/**
  * @brief Structured STT result including wake word match status.
  */
 typedef struct {

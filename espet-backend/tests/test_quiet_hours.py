@@ -485,6 +485,29 @@ class TestQuietHoursProactiveEngines(unittest.IsolatedAsyncioTestCase):
             tg_mock.assert_not_awaited()
             tts_mock.assert_not_awaited()
 
+    async def test_active_voice_turn_mutes_stranger_alert_and_welcome_tts(self):
+        did = "ESP-VOICEBUSY"
+        store.update_device_settings(
+            name="ESPET",
+            timezone_iana="Asia/Kuala_Lumpur",
+            sync_interval_s=300,
+            quiet_hours_enabled=False,
+            device_id=did,
+        )
+        with (
+            patch("api.camera_router._publish_snap_to_telegram", AsyncMock(return_value=True)) as tg_mock,
+            patch("api.camera_router._send_tts_say", AsyncMock(return_value=True)) as tts_mock,
+            patch.dict(cloud_router._active_llm_relays, {did: 1}),
+        ):
+            res_stranger = await camera_router._handle_stranger_alert(did, b"jpg", 1)
+            self.assertTrue(res_stranger)
+            tg_mock.assert_awaited_once()
+            tts_mock.assert_not_awaited()
+
+            res_welcome = await camera_router._send_owner_welcome(did, "Welcome back!")
+            self.assertFalse(res_welcome)
+            tts_mock.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()
