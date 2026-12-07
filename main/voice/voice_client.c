@@ -1,21 +1,17 @@
 /*
- * voice_client.c — hands-free voice pipeline (VAD + backend Whisper wake-word verification & TTS)
+ * voice_client.c — hands-free voice pipeline (esp-sr WakeNet wake word + backend Whisper STT & TTS)
  *
  * Flow:
- *   LISTEN   VAD monitors the I2S mic stream for speech activity (RMS > threshold).
- *            Continuous listening consumes virtually 0% CPU (simple RMS calculation).
- *   CAPTURE  When speech is detected, arms capture with a 250ms pre-roll from the
- *            ring buffer (so initial syllables like "Mi-" or "Hey" are preserved).
- *            Captures until the wake silence threshold or the 15s cap.
- *   VERIFY   Audio is sent to backend /api/voice/transcribe (Whisper).
- *            Whisper transcribes and checks for configured wake words ("Mimi", "Hey Mimi", "米米", etc.).
- *            - If wake word NOT present: silently ignored (zero false actions).
- *            - If one-shot command ("Hey Mimi turn on LED"):
- *                Remaining command is queued directly to agent ReAct loop!
- *            - If wake word only ("Mimi"):
- *                Plays the cached "Yes?" ack and arms command capture as playback ends.
+ *   LISTEN   esp-sr WakeNet continuously monitors the 16 kHz I2S mic stream
+ *            on-chip for the configured wake word ("Hey Nova").
+ *   WAKE     When WakeNet triggers:
+ *            - Interrupts any active agent/TTS turn (barge-in).
+ *            - Plays the cached "Yes?" ack and arms command capture.
+ *   COMMAND  Captures the user's command until trailing silence, sends only the
+ *            command audio to backend /api/voice/transcribe (Whisper), and
+ *            queues the transcript to the agent ReAct loop.
  *   SPEAK    A local voice reply plays through the speaker. After the echo guard,
- *            listen briefly for another command in the same session.
+ *            listens briefly for another follow-up command in the same session.
  */
 
 #include "voice/voice_client.h"
@@ -40,6 +36,9 @@
 #include "cJSON.h"
 #include "esp_mac.h"
 #include "mbedtls/base64.h"
+#include "esp_wn_iface.h"
+#include "esp_wn_models.h"
+#include "model_path.h"
 
 #include <string.h>
 #include <strings.h>
@@ -59,7 +58,7 @@ static const char *TAG = "voice";
 /* -----------------------------------------------------------------------
  * Tuning
  * --------------------------------------------------------------------- */
-#define VOICE_TASK_STACK       (12 * 1024)  /* stack lives in PSRAM */
+#define VOICE_TASK_STACK       (16 * 1024)  /* stack lives in PSRAM */
 #define VOICE_TASK_PRIO        3            /* low priority to not starve IDLE0 */
 #define VOICE_TASK_CORE        0            /* Core 0 */
 #define VOICE_TTS_TASK_STACK   (12 * 1024)  /* stack lives in PSRAM */
@@ -149,6 +148,17 @@ static int64_t              s_mic_guard_until_ms = 0; /* post-playback echo guar
 static int                  s_consec_http_failures = 0; /* debounce backend_discovery_invalidate */
 static uint8_t             *s_ack_wav        = NULL;  /* "Yes?" cache */
 static size_t               s_ack_wav_len    = 0;
+
+/* WakeNet state — MUST be initialized from an internal-SRAM task stack
+ * (e.g. app_main -> voice_client_start), NEVER from voice_task whose stack
+ * lives in PSRAM, because esp_srmodel_init() calls esp_partition_mmap()
+ * which freezes Flash/PSRAM caches and asserts internal stack sanity. */
+static srmodel_list_t       *s_wn_models     = NULL;
+static char                 *s_wn_model_name = NULL;
+static const esp_wn_iface_t *s_wakenet       = NULL;
+static model_iface_data_t   *s_wn_data       = NULL;
+static int                   s_wn_chunk      = 0;
+static int16_t              *s_wn_buf        = NULL;
 
 static uint32_t voice_next_turn_gen_locked(void)
 {
@@ -1302,30 +1312,33 @@ static void voice_run_command(uint32_t parent_gen, int64_t followup_deadline_ms)
 }
 
 /* -----------------------------------------------------------------------
- * VAD Wake listener task
+ * WakeNet Wake listener task (esp-sr on-chip wake word)
  * --------------------------------------------------------------------- */
 
 static void voice_task(void *arg)
 {
-    int16_t vad_chunk[VAD_CHUNK_SAMPLES];
-    size_t  vad_filled = 0;
-    int     consec_speech = 0;
+    const esp_wn_iface_t *wakenet    = s_wakenet;
+    model_iface_data_t   *wn_data    = s_wn_data;
+    const char           *model_name = s_wn_model_name ? s_wn_model_name : "wakenet";
+    int                   wn_chunk   = s_wn_chunk;
+    int16_t              *wn_buf     = s_wn_buf;
+    size_t                wn_filled  = 0;
+
+    if (wakenet && wn_data && wn_buf && wn_chunk > 0) {
+        ESP_LOGI(TAG, "WakeNet listener active: model='%s', chunk=%d samples (say \"Hey Nova\")",
+                 model_name, wn_chunk);
+    } else {
+        ESP_LOGW(TAG, "WakeNet unavailable — only gesture/remote wake active");
+    }
 
     /* ---- listen diagnostics (rate-limited) ---- */
     uint32_t dbg_frames   = 0;
-    uint64_t dbg_rms_sum  = 0;
-    int32_t  dbg_rms_peak = 0;
-    uint32_t dbg_loud     = 0;
     uint32_t dbg_empties  = 0;
     int64_t  dbg_last_report_ms = esp_timer_get_time() / 1000;
     bool     was_paused = false;
 
-    ESP_LOGI(TAG, "software wake listener running — say \"Hey ESPET\" or \"ESPET\" (sounds like \"Expert\") "
-                  "(adaptive VAD: feeder floor, base thr=%d, x1.33)",
-             VAD_SPEECH_RMS_START);
-
     while (s_running) {
-        /* Handle remote wake trigger (e.g., Thumbs-Up gesture) before VAD idle check */
+        /* Handle remote wake trigger (e.g., Thumbs-Up gesture) before idle check */
         if (s_remote_wake_requested && !s_vad_busy && !tool_audio_is_speaker_busy() &&
             !tool_audio_is_busy() && !tool_audio_is_manual_active()) {
             s_remote_wake_requested = false;
@@ -1337,11 +1350,14 @@ static void voice_task(void *arg)
             ack_play();
             voice_run_command(0, 0);
             tool_camera_stream_pause_for_voice(false);
+            tool_audio_ring_flush();
+            if (wakenet && wn_data) wakenet->clean(wn_data);
+            wn_filled = 0;
             s_vad_busy = false;
             continue;
         }
 
-        /* When autonomous VAD listening is disabled, sleep quietly without sampling or logging */
+        /* When autonomous listening is disabled, sleep quietly without sampling or logging */
         if (!s_listen_enabled) {
             vTaskDelay(pdMS_TO_TICKS(150));
             continue;
@@ -1350,7 +1366,6 @@ static void voice_task(void *arg)
         /* ---- 5-second debug report & watchdog ---- */
         int64_t now = esp_timer_get_time() / 1000;
         if (now - dbg_last_report_ms >= 5000) {
-            uint32_t avg = dbg_frames ? (uint32_t)(dbg_rms_sum / dbg_frames) : 0;
             bool turn_active_snap = false;
             uint32_t active_gen_snap = 0;
             int64_t turn_start_snap = 0;
@@ -1360,15 +1375,14 @@ static void voice_task(void *arg)
             turn_start_snap = s_turn_start_ms;
             taskEXIT_CRITICAL(&s_voice_mux);
 
-            ESP_LOGI(TAG, "[listen] 5s: frames=%u avg_rms=%u peak_rms=%d loud=%u paused/empty=%u",
-                     (unsigned)dbg_frames, avg, (int)dbg_rms_peak,
-                     (unsigned)dbg_loud, (unsigned)dbg_empties);
+            ESP_LOGI(TAG, "[listen] 5s: wn_frames=%u paused/empty=%u",
+                     (unsigned)dbg_frames, (unsigned)dbg_empties);
             ESP_LOGI(TAG, "[debug] feeder: dma_reads=%u zero_reads=%u ring_written=%u | vad_busy=%d turn_active=%d(gen=%lu) audio_busy=%d spk_busy=%d",
                      (unsigned)s_feeder_reads, (unsigned)s_feeder_zeros,
                      (unsigned)s_ring_written,
                      s_vad_busy, turn_active_snap, (unsigned long)active_gen_snap,
                      tool_audio_is_busy(), tool_audio_is_speaker_busy());
-            dbg_frames = 0; dbg_rms_sum = 0; dbg_rms_peak = 0; dbg_loud = 0; dbg_empties = 0;
+            dbg_frames = 0; dbg_empties = 0;
             dbg_last_report_ms = now;
 
             /* Auto-recover if an agent turn dropped without calling voice_client_turn_finished() */
@@ -1380,21 +1394,20 @@ static void voice_task(void *arg)
             }
         }
 
-        /* Pause while speaker plays, own VAD capture is active, another audio recording
+        /* Pause while speaker plays, own capture is active, another audio recording
          * or manual upload session is active, or the post-playback echo guard is active.
          * s_agent_turn_active does NOT pause listening so wake-word barge-in works. */
         if (s_vad_busy || tool_audio_is_speaker_busy() || mic_guard_active() || tool_audio_is_busy() || tool_audio_is_manual_active()) {
             dbg_empties++;
             was_paused = true;
-            consec_speech = 0;
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
         if (was_paused) {
             was_paused = false;
             tool_audio_clear_cache();   /* drop everything buffered during the pause */
-            vad_filled = 0;
-            consec_speech = 0;
+            if (wakenet && wn_data) wakenet->clean(wn_data);
+            wn_filled = 0;
         }
 
         int64_t deadline = 0;
@@ -1406,164 +1419,40 @@ static void voice_task(void *arg)
             /* Success installed a new generation. Timeout, stop and errors close this one. */
             voice_client_close_followup(parent_gen);
             tool_camera_stream_pause_for_voice(false);
-            vad_filled = 0;
-            consec_speech = 0;
+            tool_audio_ring_flush();
+            if (wakenet && wn_data) wakenet->clean(wn_data);
+            wn_filled = 0;
             continue;
         }
 
-        /* Read one VAD chunk from the ring */
-        while (vad_filled < VAD_CHUNK_SAMPLES) {
-            size_t got = tool_audio_ring_read(vad_chunk + vad_filled,
-                                              VAD_CHUNK_SAMPLES - vad_filled,
+        if (!wakenet || !wn_data || !wn_buf) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+
+        /* Read one WakeNet chunk from the RX ring */
+        while (wn_filled < (size_t)wn_chunk) {
+            size_t got = tool_audio_ring_read(wn_buf + wn_filled,
+                                              (size_t)wn_chunk - wn_filled,
                                               20);
             if (got == 0) {
                 dbg_empties++;
                 break;
             }
-            vad_filled += got;
+            wn_filled += got;
         }
-        if (vad_filled < VAD_CHUNK_SAMPLES) {
+        if (wn_filled < (size_t)wn_chunk) {
             vTaskDelay(1);
             continue;
         }
-        vad_filled = 0;
-
-        /* Calculate AC-RMS of the chunk (zero-mean) */
-        int32_t rms = calc_ac_rms(vad_chunk, VAD_CHUNK_SAMPLES);
-        int32_t vad_thr = vad_trigger_threshold();
+        wn_filled = 0;
         dbg_frames++;
-        dbg_rms_sum += rms;
-        if (rms > dbg_rms_peak) dbg_rms_peak = rms;
 
-        /* If ambient floor or signal is persistently railed (> 25000 RMS), do not trigger VAD.
-         * Report wiring error periodically and pause to avoid permanent capture loops. */
-        if (s_mic_floor > 25000 && rms > 25000) {
-            consec_speech = 0;
-            static int64_t s_last_railed_log = 0;
-            if (now - s_last_railed_log >= 5000) {
-                s_last_railed_log = now;
-                ESP_LOGW(TAG, "[VAD] mic signal railed (rms=%d, floor=%d) — check INMP441 GND/VDD/SD wiring",
-                         (int)rms, (int)s_mic_floor);
-            }
-            vTaskDelay(pdMS_TO_TICKS(100));
-            continue;
-        }
-
-        if (rms >= vad_thr) {
-            consec_speech++;
-            dbg_loud++;
-            ESP_LOGI(TAG, "🎤 [VAD] speech energy: rms=%d (frame %d/%d, thr=%d)",
-                     rms, consec_speech, VAD_TRIGGER_CONSEC, vad_thr);
-        } else {
-            consec_speech = 0;
-        }
-
-        /* Noise floor is maintained by the always-running mic feeder
-         * (s_mic_floor in tool_audio.c) — it keeps updating even while this
-         * task is blocked in capture/STT, which is exactly when the old
-         * in-loop estimator fell behind and never converged. */
-
-        /* Need N consecutive frames (~96 ms) above the adaptive threshold */
-        if (consec_speech >= VAD_TRIGGER_CONSEC) {
-            consec_speech = 0;
+        wakenet_state_t state = wakenet->detect(wn_data, wn_buf);
+        if (state == WAKENET_DETECTED) {
+            ESP_LOGI(TAG, "*** WAKENET DETECTED (%s) — playing 'Yes?' and listening for command ***",
+                     model_name);
             s_vad_busy = true;
-            ESP_LOGI(TAG, ">>> SPEECH DETECTED (rms=%d) — capturing utterance with 250ms pre-roll...", rms);
-
-            /* Arm capture with 250ms (4000 samples) pre-roll from the ring */
-            if (!tool_audio_capture_arm_preroll(CMD_MAX_SAMPLES, VAD_PREROLL_SAMPLES)) {
-                ESP_LOGW(TAG, "could not arm capture (bus busy)");
-                s_vad_busy = false;
-                continue;
-            }
-
-            int32_t floor = s_mic_floor;
-            int32_t silence_cutoff = floor + floor / 4;  /* 1.25x floor */
-            if (silence_cutoff < CMD_SILENCE_RMS) silence_cutoff = CMD_SILENCE_RMS;
-            if (silence_cutoff > VAD_RMS_THRESHOLD_MAX) silence_cutoff = VAD_RMS_THRESHOLD_MAX;
-
-            int16_t scratch[VAD_CHUNK_SAMPLES];
-            size_t total = 0;
-            int64_t last_voice_ms = esp_timer_get_time() / 1000;
-            int64_t start_ms = last_voice_ms;
-
-            bool capturing = true;
-            while (capturing && s_running && !tool_audio_is_speaker_busy()) {
-                size_t written = 0;
-                bool full = false;
-                capturing = tool_audio_rx_read(scratch, VAD_CHUNK_SAMPLES, &written,
-                                               &total, &full, VAD_CHUNK_MS);
-
-                if (written > 0) {
-                    int32_t chunk_rms = calc_ac_rms(scratch, written);
-                    if (chunk_rms >= silence_cutoff) {
-                        last_voice_ms = esp_timer_get_time() / 1000;
-                    }
-                }
-                if (full) {
-                    break;
-                }
-                int64_t cur_ms = esp_timer_get_time() / 1000;
-                /* Stop on trailing silence */
-                if (cur_ms - last_voice_ms >= WAKE_SILENCE_MS) {
-                    ESP_LOGI(TAG, "[utterance] silence timeout (%d ms)", WAKE_SILENCE_MS);
-                    break;
-                }
-                /* Hard cap for utterance (15.0s) */
-                if (cur_ms - start_ms >= UTTERANCE_MAX_MS) {
-                    ESP_LOGI(TAG, "[utterance] max %d ms reached", UTTERANCE_MAX_MS);
-                    break;
-                }
-            }
-
-            tool_audio_capture_disarm();
-            if (tool_audio_was_capture_preempted()) {
-                ESP_LOGI(TAG, "[utterance] preempted by speaker playback — discarding partial capture");
-                s_vad_busy = false;
-                continue;
-            }
-            uint32_t dur = (uint32_t)(esp_timer_get_time() / 1000) - (uint32_t)start_ms;
-            ESP_LOGI(TAG, "[utterance] captured %u samples (%u ms)", (unsigned)total, (unsigned)dur);
-
-            /* If captured audio is too short (< 0.25s), discard */
-            if (total < TOOL_AUDIO_SAMPLE_RATE / 4) {
-                ESP_LOGI(TAG, "[utterance] too short (< 250ms), ignoring");
-                s_vad_busy = false;
-                continue;
-            }
-
-            size_t cap_samples = 0;
-            uint32_t cap_dur = 0;
-            const int16_t *pcm = tool_audio_get_last_capture(&cap_samples, &cap_dur);
-            if (!pcm || cap_samples == 0) {
-                s_vad_busy = false;
-                continue;
-            }
-
-            voice_stt_result_t stt_res;
-            bool ok = voice_client_transcribe_full(pcm, cap_samples, &stt_res);
-            if (!ok) {
-                ESP_LOGW(TAG, "[utterance] STT failed or backend unavailable");
-                s_vad_busy = false;
-                continue;
-            }
-
-            if (!stt_res.wake_matched) {
-                ESP_LOGI(TAG, "[wake] not matched — raw='%.60s' (ignoring ambient talk)",
-                         stt_res.raw_text ? stt_res.raw_text : "");
-                free(stt_res.text);
-                free(stt_res.raw_text);
-                free(stt_res.wake_word);
-                tool_audio_ring_flush();
-                consec_speech = 0;
-                vad_filled = 0;
-                s_vad_busy = false;
-                continue;
-            }
-
-            /* --- WAKE WORD MATCHED! --- */
-            ESP_LOGI(TAG, "*** WAKE WORD MATCHED: '%s' (raw='%.60s') ***",
-                     stt_res.wake_word ? stt_res.wake_word : "",
-                     stt_res.raw_text ? stt_res.raw_text : "");
 
             uint32_t aborted_gen = voice_abort_if_turn_active();
             if (aborted_gen != 0) {
@@ -1571,51 +1460,16 @@ static void voice_task(void *arg)
                          (unsigned long)aborted_gen);
             }
 
-            /* Feedback will be sent below depending on one-shot vs wake-only */
             display_status_set("Listening...", "");
-
-            if (stt_res.text && strlen(stt_res.text) > 0) {
-                /* Case 1: One-shot command! E.g. "Hey Mimi turn on the LED" */
-                ESP_LOGI(TAG, "*** ONE-SHOT COMMAND: '%.60s' ***", stt_res.text);
-                display_status_set(MIMI_AGENT_WORKING_STATUS, "");
-
-                uint32_t new_gen = begin_turn(0, true, 0);
-                mimi_msg_t msg = {0};
-                strlcpy(msg.channel, MIMI_CHAN_SYSTEM, sizeof(msg.channel));
-                strlcpy(msg.chat_id, "voice", sizeof(msg.chat_id));
-                msg.content = strdup(stt_res.text);
-                msg.turn_gen = new_gen;
-                esp_err_t perr = msg.content ? message_bus_push_inbound(&msg) : ESP_ERR_NO_MEM;
-                if (perr != ESP_OK) {
-                    ESP_LOGE(TAG, "inbound push failed: %s", esp_err_to_name(perr));
-                    free(msg.content);
-                    voice_client_turn_finished(new_gen);
-                    tool_audio_clear_cache();
-                    display_status_idle();
-                } else {
-                    ESP_LOGI(TAG, "one-shot command queued to agent (gen=%lu): %.60s",
-                             (unsigned long)new_gen, stt_res.text);
-                    tool_audio_ring_flush();
-                    char notif[384];
-                    snprintf(notif, sizeof(notif), "🎤 Wake word matched: %s\n🗣️ You: \"%s\"",
-                             stt_res.wake_word ? stt_res.wake_word : "ESPET", stt_res.text);
-                    queue_wake_notification(notif);
-                }
-                s_vad_busy = false;
-            } else {
-                /* Case 2: Wake word only! E.g. "Mimi" or "Hey Mimi" */
-                ESP_LOGI(TAG, "*** WAKE WORD ONLY — playing 'Yes?' and listening for command ***");
-                tool_camera_stream_pause_for_voice(true);
-                queue_wake_notification("🎤 I heard you! Listening for your command...");
-                ack_play();
-                voice_run_command(0, 0);
-                tool_camera_stream_pause_for_voice(false);
-                s_vad_busy = false;
-            }
-
-            free(stt_res.text);
-            free(stt_res.raw_text);
-            free(stt_res.wake_word);
+            tool_camera_stream_pause_for_voice(true);
+            queue_wake_notification("🎤 Hey Nova! Listening for your command...");
+            ack_play();
+            voice_run_command(0, 0);
+            tool_camera_stream_pause_for_voice(false);
+            tool_audio_ring_flush();
+            wakenet->clean(wn_data);
+            wn_filled = 0;
+            s_vad_busy = false;
         }
 
         vTaskDelay(1);
@@ -1831,11 +1685,37 @@ esp_err_t voice_client_start(void)
         ESP_LOGW(TAG, "ack not cached (backend down?) — falling back to beep");
     }
 
-    /* Gap-free mic stream for VAD listening */
+    /* Gap-free mic stream for WakeNet listening */
     esp_err_t serr = tool_audio_rx_stream_start();
     if (serr != ESP_OK) {
         ESP_LOGE(TAG, "mic feeder failed to start: %s", esp_err_to_name(serr));
         return serr;
+    }
+
+    /* Initialize WakeNet here on main_task (internal SRAM stack) so
+     * esp_partition_mmap() inside esp_srmodel_init("model") never runs
+     * with a PSRAM stack (which would panic on cache freeze). */
+    if (!s_wn_models) {
+        s_wn_models = esp_srmodel_init("model");
+        s_wn_model_name = s_wn_models ? esp_srmodel_filter(s_wn_models, ESP_WN_PREFIX, NULL) : NULL;
+        s_wakenet = s_wn_model_name ? esp_wn_handle_from_name(s_wn_model_name) : NULL;
+        s_wn_data = s_wakenet ? s_wakenet->create(s_wn_model_name, DET_MODE_90) : NULL;
+        s_wn_chunk = s_wn_data ? s_wakenet->get_samp_chunksize(s_wn_data) : 0;
+        if (s_wn_chunk > 0 && !s_wn_buf) {
+            s_wn_buf = heap_caps_malloc((size_t)s_wn_chunk * sizeof(int16_t),
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!s_wn_buf) {
+                s_wn_buf = malloc((size_t)s_wn_chunk * sizeof(int16_t));
+            }
+        }
+        if (s_wakenet && s_wn_data && s_wn_buf) {
+            ESP_LOGI(TAG, "WakeNet initialized: model='%s', chunk=%d samples, rate=%d Hz",
+                     s_wn_model_name, s_wn_chunk, s_wakenet->get_samp_rate(s_wn_data));
+        } else {
+            ESP_LOGE(TAG, "WakeNet init failed (models=%p, name=%s, wn=%p, data=%p, buf=%p)",
+                     (void *)s_wn_models, s_wn_model_name ? s_wn_model_name : "NULL",
+                     (const void *)s_wakenet, (void *)s_wn_data, (void *)s_wn_buf);
+        }
     }
 
     s_running = true;
@@ -1867,7 +1747,7 @@ esp_err_t voice_client_start(void)
         ESP_LOGW(TAG, "voice task using small internal-stack fallback");
     }
     ESP_LOGI(TAG, "voice task created (%s stack)",
-             s_voice_stack ? "12 KB PSRAM" : "6 KB internal");
+             s_voice_stack ? "16 KB PSRAM" : "6 KB internal");
     return ESP_OK;
 }
 

@@ -55,3 +55,15 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     "HOST_IP=\"${HOST_IP}\""
     "BACKEND_IP=\"${HOST_IP}\""
 )
+
+# Register missing w8a16 1x1 no-bias Conv kernel needed by WakeNet10 ("Hey Nova")
+idf_build_get_property(_build_components BUILD_COMPONENTS)
+if("espressif__esp-dl" IN_LIST _build_components)
+    idf_component_get_property(_espdl_dir espressif__esp-dl COMPONENT_DIR)
+elseif("esp-dl" IN_LIST _build_components)
+    idf_component_get_property(_espdl_dir esp-dl COMPONENT_DIR)
+endif()
+if(_espdl_dir)
+    include(${_espdl_dir}/cmake/compile_register.cmake)
+    esp_dl_compile_add_yml(${COMPONENT_DIR}/esp-dl-wakenet10.yml)
+endif()

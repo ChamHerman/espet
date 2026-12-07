@@ -419,7 +419,7 @@ esp_err_t tool_audio_init(void)
     }
     s_i2s_initialized = true;
     ESP_LOGI(TAG, "[4/4] tool_audio_init COMPLETE — TX and RX enabled");
-    ESP_LOGI(TAG, "  Say \"Hi ESP\" to wake the voice assistant.");
+    ESP_LOGI(TAG, "  Say \"Hey Nova\" to wake the voice assistant.");
     ESP_LOGI(TAG, "  Serial REPL: tool_exec audio_play_tone \"{}\" to test the speaker.");
     return ESP_OK;
 

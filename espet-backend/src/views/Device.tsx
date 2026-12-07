@@ -103,8 +103,6 @@ export function DeviceView() {
   const [photoTelegramChat, setPhotoTelegramChat] = useState(dev?.photo_telegram_chat_id ?? "");
   const [telegramChats, setTelegramChats] = useState<string[]>([]);
   const [speakerVoices, setSpeakerVoices] = useState<{ value: string; label: string }[]>([]);
-  const [pronunciation, setPronunciation] = useState("");
-  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [tz, setTz] = useState(dev?.timezone ?? "");
   const [interval, setIntervalS] = useState(dev?.sync_interval_s ?? 300);
 
@@ -115,7 +113,6 @@ export function DeviceView() {
       setSpeakerVolume(config.device.tts_volume ?? DEFAULT_SPEAKER_VOLUME);
       setPhotoDestination(config.device.photo_destination ?? "web");
       setPhotoTelegramChat(config.device.photo_telegram_chat_id ?? "");
-      setPronunciation(config.device.wake_pronunciation ?? "");
       setTz(config.device.timezone ?? "");
       setIntervalS(config.device.sync_interval_s ?? 300);
     }
@@ -131,18 +128,6 @@ export function DeviceView() {
     });
     return () => { active = false; };
   }, [selectedDeviceId, toast]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setSuggestions([]);
-    const value = name.trim();
-    const timer = window.setTimeout(() => {
-      if (value) client.checkWakeName(value).then(({ suggestions }) => {
-        if (!cancelled) setSuggestions(suggestions);
-      }).catch(() => {});
-    }, 300);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [name]);
 
   useEffect(() => {
     let active = true;
@@ -168,7 +153,6 @@ export function DeviceView() {
     (needsTelegramChat && photoTelegramChat !== savedPhotoChat);
   const photoSelectionValid = !needsTelegramChat || telegramChats.includes(photoTelegramChat);
   const otherSettingsDirty =
-    dev.wake_pronunciation === undefined || pronunciation.trim() !== dev.wake_pronunciation ||
     name.trim() !== dev.name ||
     tz !== dev.timezone ||
     speakerVoice !== (dev.tts_voice ?? "") ||
@@ -179,7 +163,6 @@ export function DeviceView() {
     try {
       const res = await client.saveDevice({
         name: name.trim(),
-        wake_pronunciation: pronunciation.trim(),
         tts_voice: speakerVoice,
         tts_volume: speakerVolume,
         timezone: tz,
@@ -258,15 +241,13 @@ export function DeviceView() {
             <div className={`${styles.grid} ${styles.cols2}`}>
               <Field
                 label="Device name"
-                hint={`Wake phrase after saving: Hey ${pronunciation || name.trim() || "…"}`}
+                hint='Display name in the dashboard. Voice wake phrase is fixed to "Hey Nova" (on-chip WakeNet).'
               >
                 <Input
                   maxLength={31}
                   value={name}
                   onChange={(e) => {
                     setName(e.target.value);
-                    setPronunciation(e.target.value.trim() === dev.name ? dev.wake_pronunciation ?? "" : "");
-                    setSuggestions([]);
                     setDirty(
                       "device",
                       e.target.value.trim() !== dev.name ||
@@ -277,28 +258,6 @@ export function DeviceView() {
                     );
                   }}
                 />
-                {(suggestions.length > 0 || pronunciation) && (
-                  <div style={{ marginTop: 8 }}>
-                    <div style={{ fontSize: 12, color: "#737373", marginBottom: 4 }}>
-                      {suggestions.length > 0
-                        ? "No English dictionary entry. Choose what to say to wake the device."
-                        : "Wake pronunciation"}
-                    </div>
-                    <Select
-                      aria-label="Wake pronunciation"
-                      style={{ width: "100%" }}
-                      placeholder="Choose a wake pronunciation"
-                      value={pronunciation || undefined}
-                      allowClear
-                      onChange={(value) => {
-                        setPronunciation(value ?? "");
-                        setDirty("device", true);
-                      }}
-                      options={[...new Set([...suggestions, ...(pronunciation ? [pronunciation] : [])])]
-                        .map((value) => ({ value, label: value }))}
-                    />
-                  </div>
-                )}
               </Field>
               <Field
                 label="Timezone"

@@ -610,16 +610,7 @@ void app_main(void)
         heartbeat_start();
         ESP_ERROR_CHECK(ws_server_start());
 
-        /* Hands-free wake word listener ("Hi ESP" -> Yes? -> command -> speaker) */
-        esp_err_t v_err = voice_client_start();
-        if (v_err != ESP_OK) {
-            ESP_LOGW(TAG, "voice wake listener not started: %s", esp_err_to_name(v_err));
-        }
-
-        xTaskCreate(remote_tools_fetch_task, "tools_fetch", 8192, NULL,
-                    tskIDLE_PRIORITY + 2, NULL);
-
-        /* Check the backend after the other network services have started. */
+        /* Start config_sync before WakeNet/dl::Model reserves internal SRAM */
 #if MIMI_CONFIG_SYNC_ENABLED
         if (config_sync_start() != ESP_OK) {
             backend_discovery_start();
@@ -628,8 +619,17 @@ void app_main(void)
         backend_discovery_start();
 #endif
 
+        /* Hands-free wake word listener ("Hey Nova" -> Yes? -> command -> speaker) */
+        esp_err_t v_err = voice_client_start();
+        if (v_err != ESP_OK) {
+            ESP_LOGW(TAG, "voice wake listener not started: %s", esp_err_to_name(v_err));
+        }
+
+        xTaskCreate(remote_tools_fetch_task, "tools_fetch", 8192, NULL,
+                    tskIDLE_PRIORITY + 2, NULL);
+
         ESP_LOGI(TAG, "All services started!");
-        display_status_idle();   /* shows "Hi ESP to wake" */
+        display_status_idle();
     }
 
     ESP_LOGI(TAG, "ESPET ready. Type 'help' for CLI commands.");
