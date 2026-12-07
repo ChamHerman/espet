@@ -1499,6 +1499,90 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             "category": "preference",
         })
 
+    async def test_llm_relay_recovers_from_interval_s_expected_integer_error_in_one_retry(self):
+        """Reproduces `\"interval_s\": expected integer, got string` and verifies 1-step type relaxation."""
+        type_err_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": '⚠️ Could not execute tool(s): "interval_s": expected integer, got string',
+                    },
+                }]
+            }),
+        )
+        ok_resp = SimpleNamespace(
+            status_code=200,
+            text=json.dumps({
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "call_int_1",
+                            "type": "function",
+                            "function": {
+                                "name": "manage_schedules",
+                                "arguments": json.dumps({
+                                    "action": "create",
+                                    "name": "Drink water",
+                                    "schedule_type": "every",
+                                    "interval_s": "300",
+                                    "message": "Drink water",
+                                }),
+                            },
+                        }],
+                    },
+                }]
+            }),
+        )
+        sent_payloads: list[dict] = []
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, json=None, headers=None):
+                sent_payloads.append(json)
+                return type_err_resp if len(sent_payloads) == 1 else ok_resp
+
+        ws = AsyncMock()
+        req_body = {
+            "messages": [
+                {"role": "system", "content": "You are ESPET."},
+                {"role": "user", "content": "[via telegram]: Remind me to drink water after 5 minutes."},
+            ],
+            "tools": [],
+        }
+        with (
+            patch.object(cloud_router.gateway_settings, "llm_config", return_value={
+                "api_key": "k",
+                "base_url": "https://api.xkiro.com/v1",
+                "model": "sensenova/sensenova-6.8-flash-lite",
+            }),
+            patch.object(cloud_router, "_run_rag_and_action_lookup", return_value=({"results": []}, [])),
+            patch.object(cloud_router.httpx, "AsyncClient", _FakeAsyncClient),
+        ):
+            await cloud_router._llm_relay(ws, 90, json.dumps(req_body), device_id="ESP-VALINT1", compact=False)
+
+        self.assertEqual(len(sent_payloads), 2)
+        sched_p2 = next(t for t in sent_payloads[1]["tools"] if t["function"]["name"] == "manage_schedules")
+        self.assertEqual(sched_p2["function"]["parameters"]["properties"]["interval_s"]["type"], "string")
+        pushed = json.loads(ws.send_text.await_args.args[0])
+        args = json.loads(json.loads(pushed["body"])["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(args["interval_s"], 300)
+        self.assertIsInstance(args["interval_s"], int)
+        self.assertEqual(args["channel"], "both")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,7 @@ from api.mcp_normalizer import (
     relax_tool_schemas,
     sanitize_llm_tool_calls_response,
     strip_leaked_value_tags,
+    upstream_error_needs_type_relaxation,
 )
 from mcp.agent_tools import expand_tool_documentation
 from mcp.integrations import integrations
@@ -1364,7 +1365,8 @@ async def _llm_relay(websocket, request_id, body_str: str, device_id: str = "esp
             and body["tools"]
             and is_upstream_tool_validation_error(resp.text)
         ):
-            for strip_types in (False, True):
+            type_steps = (True,) if upstream_error_needs_type_relaxation(resp.text) else (False, True)
+            for strip_types in type_steps:
                 logger.warning(
                     "LLM relay: upstream rejected tool schema (strip_types=%s) — retrying with relaxed schema",
                     strip_types,
@@ -1926,7 +1928,8 @@ async def _run_backend_agent_cron_fallback(device_id: str, job: dict, chat_id: s
                 if resp.status_code != 200:
                     break
                 if is_upstream_tool_validation_error(resp.text):
-                    for strip_types in (False, True):
+                    type_steps = (True,) if upstream_error_needs_type_relaxation(resp.text) else (False, True)
+                    for strip_types in type_steps:
                         retry_body = dict(body)
                         retry_body["tools"] = relax_tool_schemas(original_tools, strip_types=strip_types)
                         retry_resp = await client.post(url, json=retry_body, headers=headers)

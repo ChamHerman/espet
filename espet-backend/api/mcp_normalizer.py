@@ -10,9 +10,20 @@ _LEAKED_VALUE_PREFIX_RE = re.compile(r"^\s*<value#[0-9a-fA-F]{4,16}>(?:\r?\n)?")
 _LEAKED_VALUE_SUFFIX_RE = re.compile(r"(?:\r?\n)?</value(?:#[0-9a-fA-F]{4,16})?>\s*$")
 _UPSTREAM_TOOL_VALIDATION_ERR_RE = re.compile(
     r"(?:^|\n)\s*(?:⚠️\s*)?Could not execute tool\(s\):|"
-    r'"[a-zA-Z0-9_.-]+":\s*value\s+"[^"]*"\s+not in enum\s+\[',
+    r'"[a-zA-Z0-9_.-]+":\s*(?:value\s+"[^"]*"\s+not in enum\s+\[|expected\s+(?:integer|number|boolean)\b)',
     re.IGNORECASE,
 )
+
+
+def upstream_error_needs_type_relaxation(resp_text: str) -> bool:
+    """Return True when the upstream validation error rejected a scalar type rather than only an enum."""
+    try:
+        payload = json.loads(resp_text)
+        content = ((payload.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    except (ValueError, IndexError, TypeError, AttributeError):
+        return False
+    low = str(content).lower()
+    return "expected " in low and "not in enum" not in low
 
 
 def strip_leaked_value_tags(value: Any) -> Any:
