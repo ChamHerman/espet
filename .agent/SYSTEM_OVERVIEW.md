@@ -726,7 +726,9 @@ can play the reply while the gateway sends the text.
 
 Web Chat posts camera snapshots as photos and vision replies as photos with the
 same description sent to Telegram. After a camera result, Web Chat suppresses a
-standalone photo acknowledgement from the same device.
+standalone photo acknowledgement from the same device. Vision queries
+(`/api/camera/vision-query` and `/api/camera/routed-vision-query`) route images
+to the backend's configured LLM provider and model (`gateway_settings.llm_config()`).
 
 Device settings save the physical camera button destination and its selected
 Telegram chat. Button captures default to Web Chat. Telegram delivery requires
@@ -955,6 +957,7 @@ guide is `scripts/benchmark_espet.md`.
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
 
+- 2026-12-08 — Removed unconfigurable separate `vision_model` so `/api/camera/vision-query` and `/api/camera/routed-vision-query` send images directly to the backend's configured LLM provider and model (`gateway_settings.llm_config()`), and hardened response extraction for `null` content, `<think>` blocks, and SSE streams (files: espet-backend/api/camera_router.py, espet-backend/services/gateway_settings.py, espet-backend/tests/test_camera_vision.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-07 — Added user-configurable Sleep / Quiet Hours across the backend proactive interruption gate (Backend Scheduler, 30-Min Heartbeat, and Proactive Vision with `suppress` and `silent` modes) and responsive `DESIGN.MD`-compliant dashboard UI on Device, Schedule, and Camera views (files: espet-backend/services/quiet_hours.py, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/api/cloud_router.py, espet-backend/services/camera_processor.py, espet-backend/api/camera_router.py, espet-backend/src/types.ts, espet-backend/src/api.ts, espet-backend/src/time.ts, espet-backend/src/components/Icon.tsx, espet-backend/src/global.css, espet-backend/src/views/Device.tsx, espet-backend/src/views/Schedule.tsx, espet-backend/src/views/Camera.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_quiet_hours.py, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).
 
 - 2026-12-06 — Fitted the System tab’s messaging and sync cards to narrow phones without clipping actions, badges, or sync values (files: espet-backend/src/views/Device.tsx, DESIGN.MD).

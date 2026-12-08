@@ -268,6 +268,114 @@ class TestCameraVision(unittest.TestCase):
     def test_vision_query_markdown_codeblock(self):
         asyncio.run(self._run_vision_query_markdown_codeblock())
 
+    def test_vision_query_uses_configured_provider_and_model_ignoring_stale_vision_model(self):
+        from services.gateway_settings import GatewaySettings
+
+        async def exercise():
+            with tempfile.TemporaryDirectory() as directory:
+                cfg_path = Path(directory) / "gateway_config.json"
+                cfg_path.write_text(json.dumps({
+                    "llm_base_url": "https://custom-provider.example/v1/",
+                    "llm_api_key": "sk-custom-key",
+                    "llm_model": "google/gemini-2.5-flash",
+                    "vision_model": "sensenova/sensenova-6.8-flash-lite",
+                }))
+                gw_settings = GatewaySettings(cfg_path)
+                self.assertNotIn("vision_model", gw_settings.get())
+
+                fake_jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 20
+                mock_request = MagicMock(spec=Request)
+                mock_request.body = AsyncMock(return_value=fake_jpeg)
+                mock_request.headers = {"x-photo-origin": "telegram", "x-photo-chat-id": "-100"}
+
+                mock_gw = MagicMock()
+                mock_gw.send_photo = AsyncMock(return_value=True)
+                mock_gw.send_text = AsyncMock(return_value=True)
+
+                mock_http_resp = httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": '{"oled": ["Desk Lamp", "Keyboard"], "reply": "A desk lamp and keyboard."}'}}]},
+                    request=httpx.Request("POST", "https://custom-provider.example/v1/chat/completions"),
+                )
+
+                with (
+                    patch("api.camera_router.gateway_settings", gw_settings),
+                    patch("api.camera_router.get_gateway", return_value=mock_gw),
+                    patch("api.camera_router.registry.chats_for_device", return_value=["-100"]),
+                    patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=mock_http_resp) as post_mock,
+                ):
+                    res = await vision_query(mock_request, query="What is on the desk?", device_id="ESP-1")
+
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["reply"], "A desk lamp and keyboard.")
+                call_args = post_mock.await_args
+                self.assertEqual(call_args.args[0], "https://custom-provider.example/v1/chat/completions")
+                self.assertEqual(call_args.kwargs["headers"]["Authorization"], "Bearer sk-custom-key")
+                sent_json = call_args.kwargs["json"]
+                self.assertEqual(sent_json["model"], "google/gemini-2.5-flash")
+                self.assertIs(sent_json["stream"], False)
+                user_content = sent_json["messages"][1]["content"]
+                self.assertEqual(user_content[0], {"type": "text", "text": "What is on the desk?"})
+                self.assertTrue(user_content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+
+        asyncio.run(exercise())
+
+    def test_vision_query_handles_null_content_think_and_sse(self):
+        async def exercise():
+            fake_jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 20
+            mock_request = MagicMock(spec=Request)
+            mock_request.body = AsyncMock(return_value=fake_jpeg)
+            mock_request.headers = {}
+
+            mock_gw = MagicMock()
+            mock_gw.send_photo = AsyncMock(return_value=True)
+            mock_gw.send_text = AsyncMock(return_value=True)
+
+            null_resp = httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": None}}]},
+                request=httpx.Request("POST", "https://api.test.com/v1/chat/completions"),
+            )
+            think_resp = httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '<think>reasoning</think>\n{"oled": ["Cup", "On Desk"], "reply": "A cup on the desk."}'}}]},
+                request=httpx.Request("POST", "https://api.test.com/v1/chat/completions"),
+            )
+            sse_body = (
+                'data: {"choices":[{"delta":{"content":"{\\"oled\\":[\\"Cat\\",\\"Sleeping\\"],"}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":"\\"reply\\":\\"A cat is sleeping.\\"}"}}]}\n\n'
+                'data: [DONE]\n'
+            )
+            sse_resp = httpx.Response(
+                200,
+                text=sse_body,
+                headers={"content-type": "text/event-stream"},
+                request=httpx.Request("POST", "https://api.test.com/v1/chat/completions"),
+            )
+
+            with (
+                patch("api.camera_router.get_gateway", return_value=mock_gw),
+                patch("api.camera_router.registry.primary_chat_for_device", return_value="123456"),
+                patch("api.camera_router._broadcast_to_web_chat", new_callable=AsyncMock, return_value=True),
+            ):
+                with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=null_resp):
+                    res = await vision_query(mock_request, query="What is this?", device_id="ESP-1")
+                    self.assertEqual(res["reply"], "I'm sorry, I could not analyze the image right now.")
+
+                with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=think_resp):
+                    res = await vision_query(mock_request, query="What is this?", device_id="ESP-1")
+                    self.assertEqual(res["reply"], "A cup on the desk.")
+                    self.assertEqual(res["oled_l1"], "Cup")
+                    self.assertEqual(res["oled_l2"], "On Desk")
+
+                with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=sse_resp):
+                    res = await vision_query(mock_request, query="What is this?", device_id="ESP-1")
+                    self.assertEqual(res["reply"], "A cat is sleeping.")
+                    self.assertEqual(res["oled_l1"], "Cat")
+                    self.assertEqual(res["oled_l2"], "Sleeping")
+
+        asyncio.run(exercise())
+
 
 if __name__ == "__main__":
     unittest.main()

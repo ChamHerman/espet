@@ -29,7 +29,6 @@ _KEYS = (
     "llm_api_key",
     "llm_base_url",
     "llm_model",
-    "vision_model",
     "allow_agent_memory_delete",
 )
 
@@ -51,7 +50,6 @@ class GatewaySettings:
             "llm_api_key": getattr(settings, "llm_api_key", ""),
             "llm_base_url": getattr(settings, "llm_base_url", "https://api.openai.com/v1"),
             "llm_model": getattr(settings, "llm_model", ""),
-            "vision_model": getattr(settings, "vision_model", "sensenova/sensenova-6.8-flash-lite"),
             "allow_agent_memory_delete": bool(getattr(settings, "allow_agent_memory_delete", False)),
         }
         try:

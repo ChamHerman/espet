@@ -748,6 +748,41 @@ async def owner_face_preview(device_id: str = Query("espet_s3_01")):
     return Response(content=data, media_type=content_type)
 
 
+def _extract_vision_response_text(resp: httpx.Response) -> str:
+    """Extract assistant text from a JSON or SSE chat completion response."""
+    try:
+        data = resp.json()
+        choices = data.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            message = choices[0].get("message") or {}
+            content = message.get("content")
+            if isinstance(content, str):
+                return content.strip()
+            if isinstance(content, list):
+                parts = [
+                    part["text"]
+                    for part in content
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                ]
+                return "".join(parts).strip()
+        return ""
+    except (json.JSONDecodeError, ValueError):
+        pass
+
+    chunks: list[str] = []
+    for line in resp.text.splitlines():
+        sline = line.strip()
+        if sline.startswith("data:") and not sline.startswith("data: [DONE]"):
+            try:
+                chunk = json.loads(sline[5:].strip())
+                delta = ((chunk.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                if isinstance(delta, str) and delta:
+                    chunks.append(delta)
+            except Exception:
+                pass
+    return "".join(chunks).strip()
+
+
 @router.post("/routed-vision-query")
 async def routed_vision_query(
     request: Request,
@@ -870,16 +905,16 @@ async def vision_query(
     user_caption = f'👤 You asked:\n"{clean_query}"'
     photo_task = asyncio.create_task(send_photo_to_telegram(user_caption))
 
-    # Call Vision LLM
+    # Call Vision LLM using the backend's configured provider & model
     cfg = gateway_settings.llm_config()
-    snap = gateway_settings.get()
-    vision_model = snap.get("vision_model") or "sensenova/sensenova-6.8-flash-lite"
-    api_key = cfg.get("api_key")
-    base_url = (cfg.get("base_url") or "https://api.xkiro.com/v1").rstrip("/")
+    vision_model = (cfg.get("model") or "").strip() or "gpt-4o-mini"
+    api_key = (cfg.get("api_key") or "").strip()
+    base_url = (cfg.get("base_url") or "https://api.openai.com/v1").strip().rstrip("/")
 
     img_b64 = base64.b64encode(image_bytes).decode("ascii")
     payload = {
         "model": vision_model,
+        "stream": False,
         "messages": [
             {
                 "role": "system",
@@ -902,7 +937,7 @@ async def vision_query(
                 ],
             },
         ],
-        "max_tokens": 512,
+        "max_tokens": 1024,
     }
 
     ai_reply = "I'm sorry, I could not analyze the image right now."
@@ -917,18 +952,17 @@ async def vision_query(
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
+                    "Accept": "application/json",
                     "User-Agent": "ESPET-Backend/1.0",
                 },
             )
             if resp.status_code == 200:
-                data = resp.json()
-                choices = data.get("choices", [])
-                if choices and "message" in choices[0]:
-                    raw_content = choices[0]["message"].get("content", "").strip()
+                raw_content = _extract_vision_response_text(resp)
+                if raw_content:
                     logger.info("Vision LLM (%s) raw content: %s", vision_model, raw_content)
 
-                    # Strip markdown codeblocks if model included them
-                    cleaned_json = raw_content
+                    # Strip reasoning blocks and markdown codeblocks if model included them
+                    cleaned_json = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
                     if cleaned_json.startswith("```"):
                         lines = cleaned_json.splitlines()
                         if len(lines) >= 2 and lines[0].startswith("```"):
@@ -956,12 +990,14 @@ async def vision_query(
                                 oled_l1 = _clean_oled_line(str(oled_items[0]))
                             if len(oled_items) > 1:
                                 oled_l2 = _clean_oled_line(str(oled_items[1]))
-                    else:
-                        ai_reply = raw_content
+                    elif cleaned_json:
+                        ai_reply = cleaned_json
+                else:
+                    logger.warning("Vision LLM (%s @ %s) returned empty content: %.300s", vision_model, base_url, resp.text)
             else:
-                logger.error("Vision LLM failed: HTTP %d %s", resp.status_code, resp.text)
+                logger.error("Vision LLM failed (%s @ %s): HTTP %d %.500s", vision_model, base_url, resp.status_code, resp.text)
     except Exception as exc:
-        logger.error("Vision LLM call exception: %r", exc)
+        logger.error("Vision LLM call exception (%s @ %s): %r", vision_model, base_url, exc)
 
     # Fallback for OLED lines if model did not supply valid ones
     if not oled_l1 and not oled_l2:
