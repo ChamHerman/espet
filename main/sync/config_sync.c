@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -31,8 +32,11 @@ static const char *TAG = "cfg_sync";
 /* Buffer for the /api/skills/sync bundle: up to 16 skills x 8 KB content
    plus JSON overhead. PSRAM-first, rejected on overflow. */
 #define SKILLS_BUF_SIZE (192 * 1024)
-#define MIMI_BACKEND_HEALTH_TIMEOUT_MS 3000
-#define MIMI_BACKEND_RECONNECT_INTERVAL_S 10
+#define MIMI_BACKEND_HEALTH_TIMEOUT_MS       3000
+#define MIMI_BACKEND_HTTPS_HEALTH_TIMEOUT_MS 10000
+#define MIMI_BACKEND_RECONNECT_INTERVAL_S    10
+#define MIMI_BACKEND_STARTUP_RETRIES         2
+#define MIMI_BACKEND_STARTUP_RETRY_DELAY_MS  2000
 
 /* Section indexes */
 enum {
@@ -345,9 +349,14 @@ static cJSON *fetch_json(const char *base_url, const char *path, size_t buf_size
         snprintf(url, sizeof(url), "%s%s", base_url, path);
     }
 
+    bool is_https = strncasecmp(base_url, "https://", 8) == 0;
+    int timeout_ms = (authenticated || is_https)
+                         ? MIMI_BACKEND_HTTPS_HEALTH_TIMEOUT_MS
+                         : MIMI_BACKEND_HEALTH_TIMEOUT_MS;
+
     esp_http_client_config_t config = {
         .url = url,
-        .timeout_ms = authenticated ? 10000 : MIMI_BACKEND_HEALTH_TIMEOUT_MS,
+        .timeout_ms = timeout_ms,
         .event_handler = http_event_handler,
         .user_data = &body,
         .buffer_size = 4096,
@@ -524,7 +533,30 @@ static void check_backend_on_startup(void)
 
         char base_url[96];
         backend_discovery_base_url(base_url, sizeof(base_url));
-        if (backend_is_healthy(base_url) ||
+        bool healthy = false;
+        bool url_changed = false;
+        for (int attempt = 0; attempt < MIMI_BACKEND_STARTUP_RETRIES; attempt++) {
+            if (!wifi_manager_is_connected()) {
+                break;
+            }
+            if (backend_is_healthy(base_url)) {
+                healthy = true;
+                break;
+            }
+            if (attempt + 1 < MIMI_BACKEND_STARTUP_RETRIES) {
+                vTaskDelay(pdMS_TO_TICKS(MIMI_BACKEND_STARTUP_RETRY_DELAY_MS));
+                char latest_url[96];
+                backend_discovery_base_url(latest_url, sizeof(latest_url));
+                if (strcmp(latest_url, base_url) != 0) {
+                    url_changed = true;
+                    break;
+                }
+            }
+        }
+        if (url_changed) {
+            continue;
+        }
+        if (healthy ||
             (wifi_manager_is_connected() &&
              backend_discovery_try_lan_fallback(base_url, backend_is_healthy))) {
             return;
@@ -580,12 +612,23 @@ static void sync_task_main(void *arg)
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 
-    check_backend_on_startup();
+    /* Skip the /health probe and BLE recovery when first_sync already proved
+     * the backend is reachable; avoids a tight TLS timeout racing cloud_link
+     * and voice_client during boot. */
+    if (!s_first_sync_ok) {
+        check_backend_on_startup();
+    }
 
     ESP_LOGI(TAG, "Config sync started (every %us)", (unsigned)s_interval_s);
 
+    bool skip_initial_sync = s_first_sync_ok;
     for (;;) {
-        bool backend_online = sync_or_reconnect();
+        bool backend_online = true;
+        if (skip_initial_sync) {
+            skip_initial_sync = false;
+        } else {
+            backend_online = sync_or_reconnect();
+        }
         /* A section that failed to apply gets a short retry; anything else
          * waits the full interval (or the reconnect interval when offline). */
         uint32_t wait_s;
