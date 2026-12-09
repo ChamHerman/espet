@@ -16,7 +16,6 @@ Behavior Rules:
 - **OLED Display Header**: Every final conversational response MUST begin with `[OLED: Line 1 | Line 2]` (max 16 ASCII chars per line summarizing key action/status) followed immediately by your conversational text.
 
 Hardware Mapping:
-- White LED: GPIO 42
 - Green Button: GPIO 41
 - Audio: GPIO 38 (BCLK), GPIO 39 (WS), GPIO 21 (Amp DIN), GPIO 40 (Mic SD)
 

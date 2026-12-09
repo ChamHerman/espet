@@ -61,14 +61,6 @@ class MemoryOrganizer:
         # Pure trivial hardware/status commands or non-informative greetings
         lower = clean.lower()
         trivial_commands = {
-            "turn on led",
-            "turn off led",
-            "on led",
-            "off led",
-            "led on",
-            "led off",
-            "open led",
-            "close led",
             "time",
             "current time",
             "what time is it",

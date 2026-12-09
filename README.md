@@ -39,7 +39,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 1. <img src="./docs/assets/icons/mic.svg" alt="" width="16" height="16" align="absmiddle" /> **Hands-Free Full-Duplex Voice & Generation-Scoped Barge-In**: Continuous offline **"Hi ESP"** (`ESP-SR` WakeNet) detection over full-duplex I2S0 with DC-blocking high-pass filtering, adaptive noise-floor VAD, preemptible background capture, and monotonic `turn_gen` tracking so new wake commands cleanly interrupt active speech without audio lockouts.
 2. <img src="./docs/assets/icons/camera.svg" alt="" width="16" height="16" align="absmiddle" /> **Embodied Vision & Expressive OLED Personality**: Hardware button capture + multimodal **SenseNova / OpenAI-compatible** vision queries, live **MJPEG / JPEG** LAN camera relay, optional **InsightFace** owner recognition, and autonomous **SSD1306** eye animations synchronized to listening, thinking, and speaking states.
 3. <img src="./docs/assets/icons/plug.svg" alt="" width="16" height="16" align="absmiddle" /> **Hybrid Cloud Link & Google Workspace MCP**: Routes Telegram polling, encrypted Google OAuth 2.0 tokens (`Gmail`, `Google Calendar`, `Google Drive`, `Google Docs`), small-LLM parameter normalization, and SQLite vector RAG through `espet-backend` while preserving local hardware GPIO/OLED/audio/camera tool dispatch on-device.
-4. <img src="./docs/assets/icons/shield.svg" alt="" width="16" height="16" align="absmiddle" /> **Zero-Config Provisioning & Hardware Safety**: Provision Wi-Fi and backend URLs wirelessly over **BLE GATT** (`ble_prov.html`) or Serial CLI with loopback URL protection, **mDNS** (`_espet._tcp`) + `HOST_IP`/`BACKEND_IP` discovery, and strict **GPIO safety allowlisting** (`GPIO 41, 42`) protecting flash, USB, I2C, I2S, and camera buses.
+4. <img src="./docs/assets/icons/shield.svg" alt="" width="16" height="16" align="absmiddle" /> **Zero-Config Provisioning & Hardware Safety**: Provision Wi-Fi and backend URLs wirelessly over **BLE GATT** (`ble_prov.html`) or Serial CLI with loopback URL protection, **mDNS** (`_espet._tcp`) + `HOST_IP`/`BACKEND_IP` discovery, and strict **GPIO safety allowlisting** (`GPIO 41`) protecting flash, USB, I2C, I2S, and camera buses.
 
 ---
 
@@ -111,7 +111,7 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
          │  • SSD1306 I2C OLED Display      │   │  • MCP Host (Gmail, Calendar, Drive)   │
          │  • MAX98357A Speaker / INMP441   │   │  • Faster-Whisper STT & Edge-TTS       │
          │  • OV2640 Camera (DVP)           │   │  • Vision LLM Relay & Face Detection   │
-         │  • GPIO 41 Button · GPIO 42 LED  │   │  • sqlite-vec + fastembed RAG Memory   │
+         │  • GPIO 41 Push Button           │   │  • sqlite-vec + fastembed RAG Memory   │
          └──────────────────────────────────┘   │  • React 19 Control Center UI          │
                                                 └────────────────────────────────────────┘
 ```
@@ -161,11 +161,10 @@ Configured in [`main/mimi_config.h`](./main/mimi_config.h) and [`main/tools/gpio
 | **Audio I2S Clock** | INMP441 / MAX98357A | **GPIO 38 (BCLK), GPIO 39 (WS)** | Shared full-duplex I2S0 master clocks (protected) |
 | **Audio Data** | INMP441 / MAX98357A | **GPIO 40 (Mic IN), GPIO 21 (Spk OUT)** | Full-duplex 16 kHz I2S0 audio (protected) |
 | **Tactile Button** | Green Push Button | **GPIO 41** | Input pull-up; short click = snapshot, hold = voice query |
-| **Status LED** | Discrete White LED | **GPIO 42** | Digital output (`1` = ON, `0` = OFF; LLM-controllable) |
 | **UART Console** | CP2102 / CH340 Bridge | **GPIO 43 (TX), GPIO 44 (RX)** | Interactive Serial REPL (`115200` baud; protected) |
 | **Native USB** | USB Serial / JTAG | **GPIO 19 (D-), GPIO 20 (D+)** | High-speed `idf.py flash` (protected) |
 
-> **Hardware Safety**: LLM-callable GPIO tools (`gpio_write`, `gpio_read`, `gpio_read_all`) are strictly constrained to allowlisted safe pins (`41, 42`), preventing accidental interference with Octal PSRAM/Flash (`GPIO 33–37`), audio clocks, OLED I2C, or camera lines.
+> **Hardware Safety**: LLM-callable GPIO tools (`gpio_write`, `gpio_read`, `gpio_read_all`) are strictly constrained to allowlisted safe pin (`41`), preventing accidental interference with Octal PSRAM/Flash (`GPIO 33–37`), audio clocks, OLED I2C, or camera lines.
 
 ---
 
@@ -224,7 +223,7 @@ espet> wifi_status
 ### 4. Hardware Smoke Tests
 
 ```text
-espet> tool_exec gpio_write '{"pin":42,"state":1}'   # Turn ON white status LED
+espet> tool_exec gpio_read '{"pin":41}'              # Read Green Push Button state
 espet> tool_exec audio_play_tone "{}"                # Test speaker (440 Hz sine wave)
 espet> tool_exec audio_record_test "{}"              # Test INMP441 microphone capture
 espet> heap_info                                     # Inspect SRAM & PSRAM headroom

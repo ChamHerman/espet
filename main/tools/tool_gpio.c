@@ -13,20 +13,7 @@ static const char *TAG = "tool_gpio";
 
 esp_err_t tool_gpio_init(void)
 {
-    ESP_LOGI(TAG, "GPIO tool initialized (setting output pins to OFF on 1st init)");
-
-    /* Reset and set output GPIO pins (White LED pin 42, etc.) to LOW/OFF */
-    const int output_pins[] = { MIMI_GPIO_LED_WHITE };
-    for (size_t i = 0; i < sizeof(output_pins) / sizeof(output_pins[0]); i++) {
-        int pin = output_pins[i];
-        if (gpio_policy_pin_is_allowed(pin)) {
-            gpio_reset_pin((gpio_num_t)pin);
-            gpio_set_direction((gpio_num_t)pin, GPIO_MODE_OUTPUT);
-            gpio_set_level((gpio_num_t)pin, 0);
-            ESP_LOGI(TAG, "GPIO %d initialized to OFF (LOW)", pin);
-        }
-    }
-
+    ESP_LOGI(TAG, "GPIO tool initialized (allowed pins: %s)", MIMI_GPIO_ALLOWED_CSV);
     return ESP_OK;
 }
 

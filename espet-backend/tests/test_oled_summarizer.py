@@ -17,8 +17,8 @@ class TestOledSummarizer(unittest.TestCase):
 
     def test_line_length_invariant(self):
         samples = [
-            "I have turned on the status LED for you, please let me know if you need anything else!",
-            "Sure thing! I have switched off the white LED on GPIO pin 42.",
+            "The green button on GPIO 41 is currently pressed, please let me know if you need anything else!",
+            "Sure thing! I have checked the button state on GPIO 41 and it is HIGH.",
             "The weather in Kuala Lumpur today is 32 degrees Celsius and partly cloudy with chance of rain.",
             "📸 Snapshot taken successfully! Here is the photo from the ESP32 camera sent to Telegram.",
             "Artificial intelligence is intelligence demonstrated by machines, as opposed to natural intelligence.",
@@ -39,16 +39,16 @@ class TestOledSummarizer(unittest.TestCase):
             self.assertNotIn("\n", l2)
             self.assertNotIn("\r", l2)
 
-    def test_hardware_led_intent(self):
-        l1, l2 = extract_oled_keywords("I've turned on the white LED on GPIO 42")
-        self.assertIn("LED", l1)
-        self.assertIn("ON", l2)
+    def test_hardware_gpio_intent(self):
+        l1, l2 = extract_oled_keywords("The green button on GPIO 41 is LOW")
+        self.assertIn("GPIO 41", l1)
+        self.assertIn("LOW", l2)
         self.assertLessEqual(len(l1), 16)
         self.assertLessEqual(len(l2), 16)
 
-        l1, l2 = extract_oled_keywords("The RGB LED has been turned off")
-        self.assertIn("RGB LED", l1)
-        self.assertIn("OFF", l2)
+        l1, l2 = extract_oled_keywords("GPIO 41 state is HIGH")
+        self.assertIn("GPIO 41", l1)
+        self.assertIn("HIGH", l2)
 
     def test_camera_intent(self):
         l1, l2 = extract_oled_keywords("I captured a photo and sent it to Telegram")

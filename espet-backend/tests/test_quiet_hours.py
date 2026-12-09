@@ -299,7 +299,7 @@ class TestQuietHoursProactiveEngines(unittest.IsolatedAsyncioTestCase):
             "kind": "every",
             "interval_s": 300,
             "execution_mode": "agent",
-            "message": "Turn on the LED",
+            "message": "Take a photo with the camera",
             "channel": "both",
             "chat_id": "555",
         }, device_id=did)

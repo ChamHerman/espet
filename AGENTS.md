@@ -9,7 +9,7 @@
 
 **ESPET** (**ESPet** — **Embodied ESP32 Pet**, pronounced **"Expert"** in English) is an embodied personal AI assistant built upon the MimiClaw/OpenClaw architecture as a Final Year Project (TAR UMT) by **Cham Herman** and **Jeff Wong**. It is divided across two synchronized components:
 
-1. **ESP32-S3 Firmware (`main/`)**: Pure C firmware running under FreeRTOS on ESP-IDF (`v5.5.4`). It operates directly on an ESP32-S3 microcontroller (16 MB Flash, 8 MB Octal PSRAM) to manage local hardware peripherals (OLED display, I2S microphone/speaker, OV2640 camera, push buttons, status LED), local SPIFFS markdown memory, multi-channel communication (Telegram bot, Feishu/Lark, WebSocket, UART serial console), and an on-device ReAct agent loop (Core 1, up to 10 turns) communicating with Anthropic or OpenAI-compatible LLM endpoints.
+1. **ESP32-S3 Firmware (`main/`)**: Pure C firmware running under FreeRTOS on ESP-IDF (`v5.5.4`). It operates directly on an ESP32-S3 microcontroller (16 MB Flash, 8 MB Octal PSRAM) to manage local hardware peripherals (OLED display, I2S microphone/speaker, OV2640 camera, push button), local SPIFFS markdown memory, multi-channel communication (Telegram bot, Feishu/Lark, WebSocket, UART serial console), and an on-device ReAct agent loop (Core 1, up to 10 turns) communicating with Anthropic or OpenAI-compatible LLM endpoints.
 2. **FastAPI Companion Backend (`espet-backend/`)**: An asynchronous Python 3.11+ service operating on the local network (default port 8000). It serves as a Model Context Protocol (MCP) host, managing connections to external services (Google Docs, Gmail, Calendar, Drive), storing encrypted OAuth tokens in SQLite, handling parameter normalization for small LLMs, and providing bidirectional configuration synchronization.
 
 **Core Architectural Invariant**: The ESP32 never runs Python, node runtimes, or complex OAuth handshakes; the Python backend never directly touches hardware GPIO, I2C, or I2S buses.
@@ -214,7 +214,7 @@ idf.py build
    - Pins reserved for Octal Flash/PSRAM (GPIO 33–37), USB JTAG (GPIO 19, 20), and UART console (GPIO 43, 44) are strictly blocked.
 
 5. **Hardware Tool-First Mandate**:
-   - If a user prompt requests hardware interaction (LED toggle, OLED render, audio tone, button inspection), the agent loop strictly requires calling `gpio_write`, `oled_print`, or `audio_play_tone` **before** outputting conversational text. Never ask the user for pin numbers.
+   - If a user prompt requests hardware interaction (OLED render, audio tone, button inspection), the agent loop strictly requires calling `gpio_read`, `oled_print`, or `audio_play_tone` **before** outputting conversational text. Never ask the user for pin numbers.
 
 ### Python Backend (`espet-backend/`)
 
@@ -281,7 +281,7 @@ idf.py build
 1. **Interactive Serial CLI Smoke Tests**:
    Connect a terminal to the UART COM port at 115200 baud and execute:
    ```text
-   mimi> tool_exec gpio_write '{"pin":42,"state":1}'  # Verify status LED
+   mimi> tool_exec gpio_read '{"pin":41}'             # Verify Green Push Button
    mimi> tool_exec audio_play_tone "{}"               # Test speaker (440Hz sine wave)
    mimi> tool_exec audio_record_test "{}"             # Test microphone capture
    mimi> heap_info                                    # Check PSRAM and internal SRAM leaks
@@ -291,9 +291,8 @@ idf.py build
 2. **Physical Button & Telegram Runbook (`docs/telegram_hardware_testing.md`)**:
    - **Green Button (GPIO 41)**: Short click captures an OV2640 snapshot; press and hold performs multimodal push-to-talk (snapshot + INMP441 voice query). *(White Button is unassigned/disabled; GPIO 38/39 are shared I2S audio clocks.)*
    - **Telegram Commands**: Send prompts to verify the ReAct loop:
-     - `"Turn on the white LED"` → verifies `gpio_write` on pin 42.
      - `"Display 'Hello' on OLED"` → verifies `oled_print` on GPIO 1 (SDA) / GPIO 2 (SCL).
-     - `"Read all GPIO pins"` → verifies `gpio_read_all` (safe pins `41, 42`).
+     - `"Read all GPIO pins"` → verifies `gpio_read_all` (safe pin `41`).
 
 ### Backend Verification Procedures
 ```bash
@@ -325,7 +324,6 @@ Centrally configured in `main/mimi_config.h` and documented in `.agent/ESPET_PIN
 | **OLED Data** | SSD1306 | **GPIO 1** | I2C0 SDA (400 kHz, internal pull-up) |
 | **White Push Button** | Tactile Switch | *Unassigned* | Unassigned / disabled |
 | **Green Push Button** | Tactile Switch | **GPIO 41** | Input pull-up; Any-edge interrupt (PTT voice record) |
-| **Status LED** | Discrete White LED | **GPIO 42** | Output (1 = HIGH / ON, 0 = LOW / OFF) |
 | **Audio I2S BCLK** | INMP441 / MAX98357A | **GPIO 38** | I2S0 Master Bit Clock |
 | **Audio I2S WS** | INMP441 / MAX98357A | **GPIO 39** | I2S0 Word Select / Frame Clock |
 | **Audio Mic Data In** | INMP441 Microphone | **GPIO 40** | I2S0 Data Input (`DIN`/`SD`) |

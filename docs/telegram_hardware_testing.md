@@ -12,7 +12,6 @@ This guide provides step-by-step instructions to test every connected hardware c
 | **SSD1306 OLED SDA** | **GPIO 47** | I2C Data | Telegram Prompt / `oled_print` |
 | **WHITE Push Button** | **GPIO 38** | Falling Edge Interrupt | **Physical Press** (Camera Snap) |
 | **GREEN Push Button** | **GPIO 39** | Any-Edge Interrupt (PTT) | **Physical Press & Hold** (Mic Recording) |
-| **WHITE Status LED** | **GPIO 40** | Output (HIGH/LOW) | Telegram Prompt / `gpio_write` |
 | **INMP441 + MAX98357A** | **GPIO 41** | Shared I2S Bit Clock (`BCLK`/`SCK`) | Automatic / Shared Clock Line |
 | **INMP441 + MAX98357A** | **GPIO 42** | Shared I2S Frame Sync (`WS`/`LRC`) | Automatic / Shared Clock Line |
 | **MAX98357A Speaker** | **GPIO 2** | I2S Data Output (`DIN`) | Telegram Prompt / `audio_play_tone` |
@@ -51,25 +50,19 @@ This guide provides step-by-step instructions to test every connected hardware c
 
 Connect to your Telegram bot channel and send the following prompts:
 
-### A. WHITE Status LED Test (GPIO 40)
-- **Send Prompt**: `"Turn on the white LED"`
-  - *Expected Reply*: `"Pin 40 set to HIGH"` (White LED lights UP).
-- **Send Prompt**: `"Turn off the white LED"`
-  - *Expected Reply*: `"Pin 40 set to LOW"` (White LED turns OFF).
-
-### B. SSD1306 OLED Display Test (GPIO 21 & 47)
+### A. SSD1306 OLED Display Test (GPIO 21 & 47)
 - **Send Prompt**: `"Display 'Hello ESPET' on the OLED screen"`
   - *Expected Reply*: Confirmation message from `oled_print`; text appears on physical 0.96" OLED screen.
 
-### C. MAX98357A Speaker Test (GPIO 41, 42, 2)
+### B. MAX98357A Speaker Test (GPIO 41, 42, 2)
 - **Send Prompt**: `"Play audio test tone on speaker"`
   - *Expected Reply*: Confirmation message from `audio_play_tone`; audible 444Hz beep tone plays from the 3W speaker.
 
-### D. INMP441 Microphone Test (GPIO 41, 42, 1)
+### C. INMP441 Microphone Test (GPIO 41, 42, 1)
 - **Send Prompt**: `"Test microphone recording"`
   - *Expected Reply*: Json output with sample count and non-zero `rms_level` verifying microphone audio capture.
 
-### E. Check All GPIO Pin States
+### D. Check All GPIO Pin States
 - **Send Prompt**: `"Read all GPIO pins"`
   - *Expected Reply*:
     ```

@@ -18,9 +18,9 @@ client = TestClient(app)
 def test_oled_tts_headers():
     test_cases = [
         (
-            "I have turned on the status LED on GPIO 42 for you!",
-            "Status LED",
-            "ON",
+            "The green button on GPIO 41 is currently LOW.",
+            "GPIO 41",
+            "LOW",
         ),
         (
             "The weather in Kuala Lumpur today is 31 degrees and sunny with clear skies.",

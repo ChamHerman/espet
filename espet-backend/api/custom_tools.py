@@ -1545,15 +1545,15 @@ def _resolve_cron_expr(arguments: dict) -> str | None:
 
 
 _AGENT_TASK_HINT_RE = re.compile(
-    r"(?:\bcheck\b.{0,24}(?:\bemail|\bgmail|\binbox|\bcalendar|\bweather|\bnews|\bstatus|\bbutton|\bled|\bsensor)|"
+    r"(?:\bcheck\b.{0,24}(?:\bemail|\bgmail|\binbox|\bcalendar|\bweather|\bnews|\bstatus|\bbutton|\bsensor)|"
     r"\bsummarize\b|\bsummary\b|\bbrief(?:ing)?\b|\bhow many\b|"
     r"\bturn on\b|\bturn off\b|\bswitch on\b|\bswitch off\b|"
     r"\btake (?:a )?(?:photo|picture|snapshot)\b|\bsearch (?:the )?(?:web|for)\b|"
     r"\blist (?:my )?(?:events|emails|files|reminders|jobs)\b|"
     r"\bread (?:my )?(?:emails|gmail|calendar|file)\b|"
     r"\bsend (?:an? )?email\b|\bgmail\b|\bgoogle calendar\b|\bweather\b|\bnews\b|"
-    r"\bwhite led\b|\bgpio\b|\bcamera\b|\bsnapshot\b|"
-    r"帮我查|总结|摘要|查看邮件|查邮件|查看日历|查日历|查天气|查新闻|简报|开灯|关灯|拍照|发邮件)",
+    r"\bgpio\b|\bcamera\b|\bsnapshot\b|"
+    r"帮我查|总结|摘要|查看邮件|查邮件|查看日历|查日历|查天气|查新闻|简报|拍照|发邮件)",
     re.IGNORECASE,
 )
 
@@ -2258,7 +2258,7 @@ CUSTOM_TOOLS["manage_schedules"] = {
         "Full CRUD manager for backend-scheduled jobs (up to 500 jobs, evaluated in device timezone e.g. Asia/Kuala_Lumpur). "
         "Actions: 'create', 'list', 'update', 'toggle', 'delete'. "
         "Choose execution_mode='direct' for passive human reminders (e.g. drink water, wake up, stretch) and "
-        "execution_mode='agent' when ESPET must run tools/AI (check email/calendar/weather/news, turn on/off LED, take photo)."
+        "execution_mode='agent' when ESPET must run tools/AI (check email/calendar/weather/news, take photo, check GPIO)."
     ),
     "input_schema": {
         "type": "object",

@@ -10,7 +10,6 @@ Source of truth for GPIO assignments on the ESP32-S3-WROOM-1-N16R8.
 | OLED Clock | SSD1306 | **2** | 21 | I2C SCL |
 | OLED Data | SSD1306 | **1** | 47 | I2C SDA |
 | Green Push Button | Tactile Switch | **41** | 39 | Input pull-up; press-hold = PTT voice record |
-| Status LED (white) | Discrete LED | **42** | 40 | Output (1 = ON, 0 = OFF) |
 | Audio BCLK / SCK | INMP441 + MAX98357A | **38** | 41 | I2S bit clock (shared mic + amp) |
 | Audio WS / LRC | INMP441 + MAX98357A | **39** | 42 | I2S word select (shared mic + amp) |
 | Mic Data In (SD) | INMP441 | **40** | 1 | I2S data input |
@@ -37,5 +36,5 @@ D0 **11** · VSYNC **6** · HREF **7** · PCLK **13**
 | UART0 Console | 43 (TX), 44 (RX) | Serial REPL (115200) |
 | Camera DVP bus | 4–18 | Camera-only |
 
-Active user-GPIO allowlist in `main/tools/gpio_policy.h` is `"41,42"` (Green Button
-and White LED only; I2S, OLED I2C, and Camera DVP pins are protected).
+Active user-GPIO allowlist in `main/tools/gpio_policy.h` is `"41"` (Green Button
+only; I2S, OLED I2C, and Camera DVP pins are protected).

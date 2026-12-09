@@ -149,29 +149,7 @@ def extract_oled_keywords(text: str) -> Tuple[str, str]:
 
     lower = cleaned.lower()
 
-    # 2. Hardware: LED controls
-    if "led" in lower:
-        # Determine LED color/type
-        if "white" in lower:
-            led_type = "White LED"
-        elif "status" in lower:
-            led_type = "Status LED"
-        elif "rgb" in lower:
-            led_type = "RGB LED"
-        else:
-            led_type = "LED"
-
-        pin_match = re.search(r"gpio\s*(\d+)|pin\s*(\d+)", lower)
-        pin_str = f"P{pin_match.group(1) or pin_match.group(2)}" if pin_match else ""
-
-        if any(w in lower for w in ["turned on", "turn on", "on", "high", "enabled"]):
-            state = f"{pin_str} ON".strip() if pin_str else "State: ON"
-            return (led_type[:MAX_LINE_CHARS], state[:MAX_LINE_CHARS])
-        elif any(w in lower for w in ["turned off", "turn off", "off", "low", "disabled"]):
-            state = f"{pin_str} OFF".strip() if pin_str else "State: OFF"
-            return (led_type[:MAX_LINE_CHARS], state[:MAX_LINE_CHARS])
-
-    # 3. Hardware: Camera / Snapshot
+    # 2. Hardware: Camera / Snapshot
     if any(k in lower for k in ["photo", "camera", "picture", "snapshot", "image"]):
         if any(k in lower for k in ["telegram", "sent", "uploaded"]):
             return ("Photo Captured", "Sent to Telegram")
@@ -300,10 +278,10 @@ async def extract_oled_keywords_llm(text: str) -> Tuple[str, str]:
                     "3. ASCII characters only (English or Romanized Pinyin). No Chinese characters, emojis, or punctuation symbols like quotes.\n"
                     "4. Output only the 2 lines, nothing else.\n\n"
                     "Example 1:\n"
-                    "Input: I have turned on the status LED on GPIO 42.\n"
+                    "Input: The green button on GPIO 41 is currently LOW.\n"
                     "Output:\n"
-                    "Status LED\n"
-                    "State: ON\n\n"
+                    "GPIO 41\n"
+                    "State: LOW\n\n"
                     "Example 2:\n"
                     "Input: 好的，我现在为您查询吉隆坡的天气。今天有小雨，气温28度。\n"
                     "Output:\n"

@@ -412,10 +412,10 @@ esp_err_t tool_registry_init(void)
 
     mimi_tool_t gw = {
         .name = "gpio_write",
-        .description = "Set a GPIO pin HIGH (1) or LOW (0). Fixed hardware pins: GPIO 42 = WHITE LED.",
+        .description = "Set an allowlisted user GPIO pin HIGH (1) or LOW (0).",
         .input_schema_json =
             "{\"type\":\"object\","
-            "\"properties\":{\"pin\":{\"type\":\"integer\",\"description\":\"GPIO pin number (e.g. 42 for WHITE LED)\"},"
+            "\"properties\":{\"pin\":{\"type\":\"integer\",\"description\":\"Allowlisted GPIO pin number\"},"
             "\"state\":{\"type\":\"integer\",\"description\":\"1 for HIGH (ON), 0 for LOW (OFF)\"}},"
             "\"required\":[\"pin\",\"state\"]}",
         .execute = tool_gpio_write_execute,
@@ -435,7 +435,7 @@ esp_err_t tool_registry_init(void)
 
     mimi_tool_t ga = {
         .name = "gpio_read_all",
-        .description = "Read all allowed GPIO pin states at once (GPIO 41, 42).",
+        .description = "Read all allowed GPIO pin states at once (GPIO 41).",
         .input_schema_json =
             "{\"type\":\"object\","
             "\"properties\":{},"

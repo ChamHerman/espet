@@ -41,7 +41,7 @@ This document records the nine architectural decisions (`1A`–`9A`) agreed upon
   4. Offline handling: `at` jobs overdue `>900 s` expire cleanly; `every` / `cron` jobs skip missed ticks to the next future run without burst catch-up; Telegram-targeted jobs continue firing from the backend even when the ESP32 is powered off.
 
 ### `3A` — Explicit `execution_mode`: `"direct"` vs. `"agent"`
-- **Problem**: Passive reminders (*"Drink water"*) do not need the ESP32 ReAct AI loop (which adds LLM latency/tokens and can misinterpret simple text), whereas smart tasks (*"Check unread emails"*, *"Turn off white LED"*) require tools and reasoning.
+- **Problem**: Passive reminders (*"Drink water"*) do not need the ESP32 ReAct AI loop (which adds LLM latency/tokens and can misinterpret simple text), whereas smart tasks (*"Check unread emails"*, *"Take a photo"*) require tools and reasoning.
 - **Decision**: Every job carries `execution_mode: "direct" | "agent"`:
   - **`direct`**: Zero LLM cost. Sends `tts_say` to ESP32 (`system`) or sends `"⏰ Reminder: <message>"` directly via Telegram Bot API (`telegram`).
   - **`agent`**: Sends `cron_fire` to ESP32 (`message_bus_push_inbound`) to execute the full ReAct `agent_loop` with hardware and MCP tools.
@@ -63,7 +63,7 @@ This document records the nine architectural decisions (`1A`–`9A`) agreed upon
 
 ### `7A` — Offline `agent` Fallback for Telegram
 - **Decision**: When an `agent` job's deadline arrives while the ESP32 is offline:
-  - If `channel == "system"` or hardware-bound (`LED`, `GPIO`, `camera`, `photo`, `button`, `OLED`), hold within the 15-minute grace window (`at`) or skip (`every`/`cron`).
+  - If `channel == "system"` or hardware-bound (`GPIO`, `camera`, `photo`, `button`, `OLED`), hold within the 15-minute grace window (`at`) or skip (`every`/`cron`).
   - If `channel == "telegram"` and non-hardware-dependent (e.g., Gmail, Calendar, Drive, web search), run `_run_backend_agent_cron_fallback()` using backend LLM + `CUSTOM_TOOLS` + connected MCP servers and deliver the result to Telegram directly.
 
 ### `8A` — Pure-Python Matcher, Scale Bounds, and Burst Pacing
@@ -73,4 +73,4 @@ This document records the nine architectural decisions (`1A`–`9A`) agreed upon
   - Stagger multiple WebSocket deliveries to the same device by `0.25 s` inside `run_cron_scheduler_tick()` so simultaneous `:00` jobs never overflow ESP32's 16-slot `s_inbound_queue`.
 
 ### `9A` — AI Auto-Classification (`direct` vs. `agent`)
-- **Decision**: When creating a job via Voice or Text (`manage_schedules`), passive human reminders (*"remind me to drink water"*, *"wake me up"*, *"stretch"*) resolve to **`direct`**, while action/query/tool requests (*"check unread emails"*, *"summarize calendar"*, *"turn off LED"*, *"take photo"*) resolve to **`agent`**. The tool response explicitly states whether a **Direct Reminder** or **AI Agent Task** was created so the user can adjust immediately or in the UI.
+- **Decision**: When creating a job via Voice or Text (`manage_schedules`), passive human reminders (*"remind me to drink water"*, *"wake me up"*, *"stretch"*) resolve to **`direct`**, while action/query/tool requests (*"check unread emails"*, *"summarize calendar"*, *"take photo"*) resolve to **`agent`**. The tool response explicitly states whether a **Direct Reminder** or **AI Agent Task** was created so the user can adjust immediately or in the UI.

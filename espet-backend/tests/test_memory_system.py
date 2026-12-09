@@ -62,7 +62,7 @@ class TestMemorySystem(unittest.TestCase):
         """Verify tool action traces go strictly to action_logs and never pollute vec_memories."""
         device_id = "espet_test_01"
 
-        act_id1 = self.rag.log_tool_action(device_id, "gpio_write", '{"pin":42,"state":1}', "OK")
+        act_id1 = self.rag.log_tool_action(device_id, "gpio_write", '{"pin":41,"state":1}', "OK")
         act_id2 = self.rag.log_tool_action(device_id, "get_current_time", "{}", "2026-11-20T22:00:00")
 
         self.assertGreater(act_id1, 0)
@@ -294,7 +294,7 @@ class TestMemorySystem(unittest.TestCase):
         """Verify should_skip correctly filters out trivial chatter and greetings."""
         self.assertTrue(MemoryOrganizer.should_skip(""))
         self.assertTrue(MemoryOrganizer.should_skip("   "))
-        self.assertTrue(MemoryOrganizer.should_skip("turn on led"))
+        self.assertTrue(MemoryOrganizer.should_skip("ping"))
         self.assertTrue(MemoryOrganizer.should_skip("hi"))
         self.assertTrue(MemoryOrganizer.should_skip("hello"))
         self.assertTrue(MemoryOrganizer.should_skip("thanks"))

@@ -51,13 +51,13 @@ class TestContextEngineering(unittest.TestCase):
     def test_extract_query_skips_action_lookup_for_ordinary_turn(self):
         messages = [
             {"role": "system", "content": "System prompt"},
-            {"role": "user", "content": "[via telegram]: please turn on the white status LED"},
+            {"role": "user", "content": "[via telegram]: please take a photo with the camera"},
         ]
 
         user_query, search_query, include_actions = cloud_router._extract_query_and_rag_inputs(messages)
 
-        self.assertEqual(user_query, "please turn on the white status LED")
-        self.assertEqual(search_query, "please turn on the white status LED")
+        self.assertEqual(user_query, "please take a photo with the camera")
+        self.assertEqual(search_query, "please take a photo with the camera")
         self.assertFalse(include_actions)
 
     def test_stt_command_prompt_extracts_entities_and_excludes_wake_words(self):

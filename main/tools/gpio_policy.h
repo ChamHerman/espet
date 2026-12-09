@@ -3,12 +3,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Safe user-accessible GPIO pins (41 = Green Button, 42 = White LED).
+/* Safe user-accessible GPIO pins (41 = Green Button).
  * Excludes I2S audio (21,38,39,40), OLED I2C (1,2), Camera DVP (4-18),
  * USB JTAG (19,20), Flash/PSRAM (26-37), and UART0 (43,44). */
 #define MIMI_GPIO_MIN_PIN 41
-#define MIMI_GPIO_MAX_PIN 42
-#define MIMI_GPIO_ALLOWED_CSV "41,42"
+#define MIMI_GPIO_MAX_PIN 41
+#define MIMI_GPIO_ALLOWED_CSV "41"
 
 /**
  * Check if a pin is allowed for user GPIO operations.

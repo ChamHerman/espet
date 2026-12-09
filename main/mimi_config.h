@@ -126,7 +126,6 @@
 #define MIMI_GPIO_OLED_SDA 1       /* SSD1306 OLED SDA (was 47) */
 #define MIMI_GPIO_BTN_CAM 41       /* Camera Push Button (Input Pull-Up): short=snap photo, hold=video */
 #define MIMI_GPIO_BTN_WHITE -1     /* (Unassigned) */
-#define MIMI_GPIO_LED_WHITE 42     /* White LED Output (was 40) */
 #define MIMI_GPIO_I2S_BCLK 38      /* Shared Audio BCLK / SCK (Mic + Amp) (was 41) */
 #define MIMI_GPIO_I2S_WS 39        /* Shared Audio WS / LRC (Mic + Amp) (was 42) */
 #define MIMI_GPIO_I2S_DOUT 21      /* MAX98357A Amp DIN (was 2) */

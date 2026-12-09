@@ -1458,8 +1458,8 @@ async def debug_regression(req: RegressionRequest | None = None):
             })
 
     def _case_wake_en():
-        matched, word, cmd = check_wake_word("Hey Mimi turn on the white LED", ["hey mimi"])
-        assert matched and word == "hey mimi" and cmd == "turn on the white LED", (matched, word, cmd)
+        matched, word, cmd = check_wake_word("Hey Mimi take a photo", ["hey mimi"])
+        assert matched and word == "hey mimi" and cmd == "take a photo", (matched, word, cmd)
         return f"matched='{word}', cmd='{cmd}'"
 
     def _case_wake_zh():
@@ -1517,9 +1517,9 @@ async def debug_regression(req: RegressionRequest | None = None):
         return f"model ok, text='{res['text']}', logp={res['avg_logprob']:.2f}, nsp={res['no_speech_prob']:.2f}"
 
     def _case_tts_sanitize_and_oled():
-        clean = sanitize_tts_text("LED is on! 🎉🔥✅")
-        assert "🎉" not in clean and "LED is on!" in clean, clean
-        l1, l2 = extract_oled_keywords("Turned on the white LED")
+        clean = sanitize_tts_text("Photo is ready! 🎉🔥✅")
+        assert "🎉" not in clean and "Photo is ready!" in clean, clean
+        l1, l2 = extract_oled_keywords("The green button on GPIO 41 is LOW")
         assert len(l1) <= 16 and len(l2) <= 16 and l1.isascii() and l2.isascii(), (l1, l2)
         return f"sanitized='{clean}', oled=('{l1}', '{l2}')"
 

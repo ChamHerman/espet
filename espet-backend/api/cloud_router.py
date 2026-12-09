@@ -1928,8 +1928,8 @@ async def trigger_tts_say(
 _cron_scheduler_task: asyncio.Task | None = None
 
 _HARDWARE_BOUND_RE = re.compile(
-    r"(?:\bled\b|\bgpio\b|\bcamera\b|\bphoto\b|\bsnapshot\b|\bbutton\b|\boled\b|\bspeaker\b|"
-    r"\bspiffs\b|\brestart_device\b|开灯|关灯|拍照|屏幕|硬件)",
+    r"(?:\bgpio\b|\bcamera\b|\bphoto\b|\bsnapshot\b|\bbutton\b|\boled\b|\bspeaker\b|"
+    r"\bspiffs\b|\brestart_device\b|拍照|屏幕|硬件)",
     re.IGNORECASE,
 )
 
