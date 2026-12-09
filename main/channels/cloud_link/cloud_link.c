@@ -677,14 +677,19 @@ static esp_err_t cloud_open(void)
     char url[160];
     build_ws_url(url, sizeof(url));
 
+    bool is_wss = strncmp(url, "wss://", 6) == 0;
     esp_websocket_client_config_t cfg = {
         .uri = url,
         .reconnect_timeout_ms = 5000,
-        .network_timeout_ms = 10000,
+        .network_timeout_ms = is_wss ? 20000 : 10000,
         .buffer_size = 4096,
         .task_stack = 8192,
         .disable_auto_reconnect = false,
         .enable_close_reconnect = true,
+        .keep_alive_enable = true,
+        .keep_alive_idle = 30,
+        .keep_alive_interval = 10,
+        .keep_alive_count = 3,
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
     s_client = esp_websocket_client_init(&cfg);

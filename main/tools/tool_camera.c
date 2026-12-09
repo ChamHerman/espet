@@ -137,6 +137,28 @@ void tool_camera_return_picture(camera_fb_t *fb)
 
 static volatile bool s_stream_running = false;
 static atomic_bool s_stream_voice_paused = false;
+static atomic_bool s_stream_ws_failed = false;
+
+static void camera_ws_event_handler(void *handler_args, esp_event_base_t base,
+                                    int32_t event_id, void *event_data)
+{
+    (void)handler_args;
+    (void)base;
+    (void)event_data;
+    if (event_id == WEBSOCKET_EVENT_ERROR || event_id == WEBSOCKET_EVENT_DISCONNECTED) {
+        atomic_store(&s_stream_ws_failed, true);
+    }
+}
+
+static void camera_stream_sleep_ms(int total_ms)
+{
+    int elapsed = 0;
+    while (s_stream_running && elapsed < total_ms) {
+        int step = (total_ms - elapsed > 100) ? 100 : (total_ms - elapsed);
+        vTaskDelay(pdMS_TO_TICKS(step));
+        elapsed += step;
+    }
+}
 
 void tool_camera_stream_pause_for_voice(bool paused)
 {
@@ -173,6 +195,7 @@ static void camera_stream_task(void *arg)
 {
     (void)arg;
     ESP_LOGI(TAG, "Camera stream task started");
+    int retry_backoff_ms = 1500;
 
     while (s_stream_running) {
         if (atomic_load(&s_stream_voice_paused)) {
@@ -181,40 +204,61 @@ static void camera_stream_task(void *arg)
         }
         char url[256];
         build_camera_ws_url(url, sizeof(url));
+        bool is_wss = strncmp(url, "wss://", 6) == 0;
+        int connect_timeout_ms = is_wss ? 20000 : 5000;
 
+        atomic_store(&s_stream_ws_failed, false);
         esp_websocket_client_config_t cfg = {
             .uri = url,
-            .network_timeout_ms = 5000,
+            .network_timeout_ms = connect_timeout_ms,
             .buffer_size = 16384,
             .task_stack = 8192,
             .disable_auto_reconnect = true,
+            .keep_alive_enable = true,
+            .keep_alive_idle = 20,
+            .keep_alive_interval = 5,
+            .keep_alive_count = 3,
             .crt_bundle_attach = esp_crt_bundle_attach,
         };
         esp_websocket_client_handle_t ws = esp_websocket_client_init(&cfg);
-        if (!ws || esp_websocket_client_start(ws) != ESP_OK) {
-            ESP_LOGW(TAG, "Camera stream WS connect failed; retrying");
+        if (!ws ||
+            esp_websocket_register_events(ws, WEBSOCKET_EVENT_ANY, camera_ws_event_handler, NULL) != ESP_OK ||
+            esp_websocket_client_start(ws) != ESP_OK) {
+            ESP_LOGW(TAG, "Camera stream WS connect failed; retrying in %d ms", retry_backoff_ms);
             if (ws) {
                 esp_websocket_client_destroy(ws);
             }
-            vTaskDelay(pdMS_TO_TICKS(1500));
+            camera_stream_sleep_ms(retry_backoff_ms);
+            if (retry_backoff_ms < 15000) {
+                retry_backoff_ms = (retry_backoff_ms * 2 > 15000) ? 15000 : (retry_backoff_ms * 2);
+            }
             continue;
         }
 
         int wait_ms = 0;
-        while (s_stream_running && !esp_websocket_client_is_connected(ws) && wait_ms < 5000) {
+        while (s_stream_running &&
+               !esp_websocket_client_is_connected(ws) &&
+               !atomic_load(&s_stream_ws_failed) &&
+               wait_ms < connect_timeout_ms) {
             vTaskDelay(pdMS_TO_TICKS(100));
             wait_ms += 100;
         }
         if (!s_stream_running || !esp_websocket_client_is_connected(ws)) {
-            ESP_LOGW(TAG, "Camera stream WS did not connect; retrying");
+            if (s_stream_running) {
+                ESP_LOGW(TAG, "Camera stream WS did not connect; retrying in %d ms", retry_backoff_ms);
+            }
             esp_websocket_client_stop(ws);
             esp_websocket_client_destroy(ws);
             if (s_stream_running) {
-                vTaskDelay(pdMS_TO_TICKS(1500));
+                camera_stream_sleep_ms(retry_backoff_ms);
+                if (retry_backoff_ms < 15000) {
+                    retry_backoff_ms = (retry_backoff_ms * 2 > 15000) ? 15000 : (retry_backoff_ms * 2);
+                }
             }
             continue;
         }
 
+        retry_backoff_ms = 1500;
         ESP_LOGI(TAG, "Camera stream connected at %d fps", s_stream_fps);
         int consecutive_send_failures = 0;
 
@@ -269,7 +313,7 @@ static void camera_stream_task(void *arg)
         esp_websocket_client_stop(ws);
         esp_websocket_client_destroy(ws);
         if (s_stream_running) {
-            vTaskDelay(pdMS_TO_TICKS(1500));
+            camera_stream_sleep_ms(1500);
         }
     }
 
@@ -295,10 +339,18 @@ esp_err_t tool_camera_stream_start(int fps)
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!s_stream_task) {
-        free(s_stream_stack); s_stream_stack = NULL;
-        free(s_stream_tcb);   s_stream_tcb = NULL;
+    /* Guard against overwriting s_stream_stack/s_stream_tcb if a prior stop timed out. */
+    int64_t wait_deadline = esp_timer_get_time() + 1000000;
+    while (s_stream_task != NULL && esp_timer_get_time() < wait_deadline) {
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
+    if (s_stream_task != NULL) {
+        ESP_LOGW(TAG, "Camera stream task still unwinding; deferring restart");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    free(s_stream_stack); s_stream_stack = NULL;
+    free(s_stream_tcb);   s_stream_tcb = NULL;
 
     s_stream_fps = fps;
     s_stream_running = true;

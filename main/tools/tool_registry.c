@@ -715,11 +715,12 @@ esp_err_t tool_registry_fetch_remote_tools(void)
     char url[256];
     snprintf(url, sizeof(url), "%s/api/tools", base);
 
+    bool is_https = strncmp(base, "https://", 8) == 0;
     esp_http_client_config_t config = {
         .url = url,
         .event_handler = http_event_handler,
         .user_data = &resp_ctx,
-        .timeout_ms = 10000,
+        .timeout_ms = is_https ? 15000 : 10000,
         .buffer_size = 4096,
         .buffer_size_tx = 1024,
         .crt_bundle_attach = esp_crt_bundle_attach,
