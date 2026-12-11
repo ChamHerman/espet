@@ -1,5 +1,5 @@
 """
-Host E2E tests for ESPET hybrid mode (docs/HYBRID_MODE_PLAN.md §4).
+Host E2E tests for ESPET hybrid mode (vault/docs/HYBRID_MODE_PLAN.md §4).
 
 No hardware needed:
   - a mock Telegram HTTP server (records sendMessage / sendPhoto calls)

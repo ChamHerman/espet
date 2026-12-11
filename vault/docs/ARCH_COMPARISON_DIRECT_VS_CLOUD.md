@@ -5,8 +5,8 @@
 > proposed **product/cloud-gateway architecture** (Plan C), with data flows,
 > pros/cons, and a migration map.
 >
-> Read together with: [`.agent/SYSTEM_OVERVIEW.md`](../.agent/SYSTEM_OVERVIEW.md)
-> (current system detail) · [`.agent/ESPET_PINS.MD`](../.agent/ESPET_PINS.MD) (wiring).
+> Read together with: [system overview](../../docs/SYSTEM_OVERVIEW.md)
+> (current system detail) · [pin map](../../docs/ESPET_PINS.MD) (wiring).
 
 ---
 

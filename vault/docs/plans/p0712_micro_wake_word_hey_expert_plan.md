@@ -16,13 +16,13 @@ Espressif's `WakeNet` training pipeline is closed-source, leaving three realisti
 | :--- | :--- | :--- | :--- | :--- |
 | **Custom Phrase Training** | Closed-source (impossible locally) | Zero training (on-device `flite_g2p`) | **Open-source Colab GPU (~1.5–2 hrs)** | Full control over `"Hey Expert"` & Malaysian English accents |
 | **Model Flash Size** | `465 KB` (`srmodels.bin`) | `~2.95 MB` (`mn7_en` + `fst`) | **`~55–65 KB`** (C header or SPIFFS) | **8× smaller than WakeNet10**; no `partitions.csv` resize required |
-| **PSRAM Footprint (8 MB total)** | `~200 KB` | `~3.2–3.8 MB` (`~1.3 MB` flash mode) | **`~50–64 KB`** (Tensor Arena in PSRAM) | Preserves the **contiguous `4.0 MB` PSRAM block** required by `VID_AVI_MAX_BYTES` in [`tool_camera.c`](../../main/tools/tool_camera.c) |
+| **PSRAM Footprint (8 MB total)** | `~200 KB` | `~3.2–3.8 MB` (`~1.3 MB` flash mode) | **`~50–64 KB`** (Tensor Arena in PSRAM) | Preserves the **contiguous `4.0 MB` PSRAM block** required by `VID_AVI_MAX_BYTES` in [`tool_camera.c`](../../../main/tools/tool_camera.c) |
 | **Internal SRAM Footprint** | `~15 KB` | `~35–50 KB` | **`< 4 KB`** (control structs only) | Protects ESPET's tight internal SRAM (Wi-Fi + NimBLE internal mode + camera/I2S DMA + `agent_loop` / `snap_proc` stacks) |
 | **ESP32-S3 CPU Load** | `~6–8%` (1 core) | `~25–35%` (1 core) | **`~3–5%`** (1 core w/ `esp-nn` SIMD) | Runs ~1 ms every 30 ms on Core 0 without starving TLS or audio DMA |
 
 > [!IMPORTANT]
 > **Why `MultiNet7` Was Ruled Out**:
-> Loading `mn7_en` consumes >3 MB of PSRAM and ~40 KB of internal DRAM, which breaks ESPET's 4 MB MJPEG AVI video capture buffer (`tool_camera_video_start()`), overflows the 2 MB `model` flash partition in [`partitions.csv`](../../partitions.csv), and risks internal-SRAM starvation during concurrent HTTPS/TLS + BLE + camera operations.
+> Loading `mn7_en` consumes >3 MB of PSRAM and ~40 KB of internal DRAM, which breaks ESPET's 4 MB MJPEG AVI video capture buffer (`tool_camera_video_start()`), overflows the 2 MB `model` flash partition in [`partitions.csv`](../../../partitions.csv), and risks internal-SRAM starvation during concurrent HTTPS/TLS + BLE + camera operations.
 
 ---
 
@@ -155,7 +155,7 @@ Record:
 
 ### 1. Component Dependencies
 
-#### [MODIFY] [idf_component.yml](../../main/idf_component.yml)
+#### [MODIFY] [idf_component.yml](../../../main/idf_component.yml)
 Add official ESP32-S3 SIMD-accelerated TensorFlow Lite Micro and the microfrontend feature extractor, and retire `espressif/esp-sr` once `hey_expert.tflite` is verified:
 
 ```yaml
@@ -185,7 +185,7 @@ open('main/voice/hey_expert_model.h', 'w').write(
 "
 ```
 
-#### [MODIFY] [CMakeLists.txt](../../main/CMakeLists.txt)
+#### [MODIFY] [CMakeLists.txt](../../../main/CMakeLists.txt)
 1. Add `"voice/micro_wake.cpp"` to `SRCS`.
 2. Remove the WakeNet10 `esp-dl-wakenet10.yml` custom kernel block (lines 59–69) and delete `main/esp-dl-wakenet10.yml` once `esp-sr` is removed.
 
@@ -194,7 +194,7 @@ open('main/voice/hey_expert_model.h', 'w').write(
 ### 3. Streaming C++ Wrapper (`micro_wake`)
 
 #### [NEW] `main/voice/micro_wake.h`
-Clean C-compatible interface called by [`voice_client.c`](../../main/voice/voice_client.c):
+Clean C-compatible interface called by [`voice_client.c`](../../../main/voice/voice_client.c):
 
 ```c
 #pragma once
@@ -261,7 +261,7 @@ Key implementation responsibilities:
 
 ### 4. Wiring into ESPET's Voice Pipeline
 
-#### [MODIFY] [voice_client.c](../../main/voice/voice_client.c)
+#### [MODIFY] [voice_client.c](../../../main/voice/voice_client.c)
 Swap WakeNet calls 1-for-1 with `micro_wake` while keeping ESPET's entire battle-tested voice state machine intact:
 1. Replace `#include "esp_wn_iface.h"` / `esp_wn_models.h` / `model_path.h` with `#include "voice/micro_wake.h"`.
 2. In `voice_client_start()` (lines 1764–1785):
@@ -274,22 +274,22 @@ Swap WakeNet calls 1-for-1 with `micro_wake` while keeping ESPET's entire battle
    - `ECHO_GUARD_MS` (`700 ms` post-TTS deafening) + `was_paused -> micro_wake_reset()` prevents speaker tail reverb from priming the `"hey"` state variables.
    - Barge-in (`voice_abort_if_turn_active()`), camera stream pause (`tool_camera_stream_pause_for_voice()`), cached `"Yes?"` ack (`ack_play()`), and `FOLLOWUP_LEAD_MS` (`6000 ms`) multi-turn conversation remain 100% unchanged.
 
-#### [MODIFY] [sdkconfig.defaults.esp32s3](../../sdkconfig.defaults.esp32s3)
+#### [MODIFY] [sdkconfig.defaults.esp32s3](../../../sdkconfig.defaults.esp32s3)
 Remove `CONFIG_SR_WN_WN10_HEYNOVA=y` (lines 52–54) and run `idf.py fullclean && idf.py build`.
 
 ---
 
 ## Phase 3: Dashboard UI & Session Memory Sync
 
-Per repository rules in [`AGENTS.md`](../../AGENTS.md):
+Per repository rules in [`AGENTS.md`](../../../AGENTS.md):
 
-1. **[MODIFY] [Device.tsx](../../espet-backend/src/views/Device.tsx)** (Line 317):
+1. **[MODIFY] [Device.tsx](../../../espet-backend/src/views/Device.tsx)** (Line 317):
    - Update the `Device name` field hint from:
      `Display name in the dashboard. Voice wake phrase is fixed to "Hey Nova" (on-chip WakeNet).`
      to:
      `Display name in the dashboard. Voice wake phrase is "Hey Expert" (on-chip microWakeWord).`
-   - Follow [`DESIGN.MD`](../../DESIGN.MD) tokens strictly (no layout/token drift) and rebuild static bundle via `cd espet-backend && npm run build:app`.
-2. **[MODIFY] [SYSTEM_OVERVIEW.md](../../.agent/SYSTEM_OVERVIEW.md)**:
+   - Follow [`DESIGN.MD`](../../../DESIGN.MD) tokens strictly (no layout/token drift) and rebuild static bundle via `cd espet-backend && npm run build:app`.
+2. **[MODIFY] [SYSTEM_OVERVIEW.md](../../../docs/SYSTEM_OVERVIEW.md)**:
    - Update hardware table, §7.1 Voice flow, §10 Known limitations, and append a dated entry under `## Recent Changes`.
 
 ---

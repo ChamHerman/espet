@@ -6,7 +6,7 @@
  * Telegram for the device (single poller) and pushes `message_in` frames;
  * the device sends replies as `message_out` frames.
  *
- * Protocol v1 (docs/HYBRID_MODE_PLAN.md §2):
+ * Protocol v1 (vault/docs/HYBRID_MODE_PLAN.md §2):
  *   device → cloud : hello, message_out, photo_out, ping
  *   cloud  → device: hello_ack, message_in, pong, error
  *
