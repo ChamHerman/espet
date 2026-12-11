@@ -19,6 +19,6 @@
 
 ### Pilot 01 diagnostic follow-up
 
-- The board's serial `config_show` reported `https://espet.herman.qzz.io` as its backend URL.
+- The board's serial `config_show` reported `https://<domain>` as its backend URL.
 - A separate Mac request to that backend's `/health` returned HTTP 200 with status `healthy` in 2,123 ms. This timed the Mac-to-backend path.
 - Decoding the captured backtrace against the local `build/mimiclaw.elf` resolved a frame to FreeRTOS's `vApplicationStackOverflowHook`. This suggests a firmware task stack overflow during the serial-triggered call. The exact task and the match between the local ELF and flashed binary remain unverified.

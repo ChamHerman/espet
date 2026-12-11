@@ -104,7 +104,7 @@ Authorization: Bearer <device_api_key>
 {
   "tool_name": "gmail_send_email",
   "arguments": {
-    "to": "supervisor@tar.edu.my",
+    "to": "supervisor@example.com",
     "subject": "FYP Progress Update",
     "body": "Hello Dr Wong, here is the latest update..."
   }
@@ -171,7 +171,7 @@ Step 5: Backend routes to mcp-docs server
 Step 6: MimiClaw feeds tool result back to LLM (iteration 2)
         LLM THINKS: "Now I have the content. Let me summarize and email it."
         ──► Returns: tool_use("gmail_send_email", {
-              "to": "drwong@tar.edu.my",
+              "to": "supervisor@example.com",
               "subject": "Proposal Summary",
               "body": "Dear Dr Wong, here is the summary: ..."
             })

@@ -66,7 +66,13 @@
 #endif
 #define MIMI_OPENAI_API_URL          "https://apihub.agnes-ai.com/v1/chat/completions"
 #define MIMI_BACKEND_URL             "http://" BACKEND_IP ":8000"
-#define MIMI_BACKEND_API_KEY         "espet_secret_device_key_2026"
+#ifndef MIMI_BACKEND_API_KEY
+#ifdef CONFIG_ESPET_BACKEND_API_KEY
+#define MIMI_BACKEND_API_KEY         CONFIG_ESPET_BACKEND_API_KEY
+#else
+#define MIMI_BACKEND_API_KEY         "change-me-to-a-random-secret"
+#endif
+#endif
 
 /* --- Hybrid mode (Plan C-Hybrid): cloud gateway owns Telegram polling --- */
 /* When 1: the device does NOT start telegram_bot polling; it keeps ONE

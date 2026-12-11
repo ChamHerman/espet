@@ -158,7 +158,7 @@ Contains only hardware pin assignments, FreeRTOS stacks/priorities, SPIFFS layou
 #endif
 
 #define ESPET_BACKEND_URL             "http://" BACKEND_IP ":8000"
-#define ESPET_BACKEND_API_KEY         "espet_secret_device_key_2026"
+#define ESPET_BACKEND_API_KEY         "change-me-to-a-random-secret"
 #define ESPET_CLOUD_LINK_ENABLE       1
 
 /* WiFi & Networking */

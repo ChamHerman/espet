@@ -6,7 +6,9 @@ Applied to all tool-execution and service endpoints to ensure
 only authorized ESP32 devices can use the backend.
 """
 
+import hashlib
 import logging
+import secrets
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -14,6 +16,17 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from config import settings
 
 logger = logging.getLogger("espet-backend.auth")
+
+
+def is_valid_device_key(candidate: str | None) -> bool:
+    """Constant-time validation of a presented device Bearer/query API key."""
+    expected = settings.device_api_key
+    if not expected or not candidate:
+        return False
+    return secrets.compare_digest(
+        hashlib.sha256(candidate.encode("utf-8")).digest(),
+        hashlib.sha256(expected.encode("utf-8")).digest(),
+    )
 
 # Bearer token scheme
 _bearer_scheme = HTTPBearer(
@@ -43,7 +56,7 @@ async def verify_device_key(
     """
     if getattr(request.state, "dashboard_authenticated", False):
         return settings.device_api_key
-    if credentials is None or credentials.credentials != settings.device_api_key:
+    if credentials is None or not is_valid_device_key(credentials.credentials):
         logger.warning("Rejected request with invalid device API key")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

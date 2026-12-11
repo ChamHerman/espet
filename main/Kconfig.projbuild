@@ -1,5 +1,12 @@
 menu "ESPET Configuration"
 
+    config ESPET_BACKEND_API_KEY
+        string "Backend Device API Key"
+        default "change-me-to-a-random-secret"
+        help
+            Pre-shared Bearer API key matching DEVICE_API_KEY on the backend server.
+            Set your production secret locally in sdkconfig (gitignored) before flashing.
+
     config ESPET_ENABLE_FEISHU
         bool "Enable Feishu / Lark Bot Channel"
         default n

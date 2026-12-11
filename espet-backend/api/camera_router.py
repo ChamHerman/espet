@@ -27,7 +27,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, StreamingResponse
 from pathlib import Path
 
-from auth.device_auth import verify_device_key
+from auth.device_auth import is_valid_device_key, verify_device_key
 from config import settings
 import config_store as store
 from services.camera_processor import (
@@ -368,7 +368,7 @@ async def _background_stream_loop() -> None:
 
 @router.websocket("/ws/device")
 async def camera_ws_device(websocket: WebSocket, key: str = Query(""), device_id: str = Query("espet_s3_01")):
-    if not settings.device_api_key or key != settings.device_api_key:
+    if not is_valid_device_key(key):
         await websocket.accept()
         await websocket.close(code=4401)
         return

@@ -247,7 +247,7 @@ Update §3.4, §4.3, §5, §6, and append the session entry under `Recent Change
    ```
 
 ### Manual Verification
-1. Deploy backend to Oracle SG (`168.107.95.161`) via CI/CD (`main` branch push) and flash rebuilt firmware onto ESP32-S3 (`idf.py -p <PORT> flash`).
+1. Deploy backend to Oracle SG (`<ORACLE_VM_HOST>`) via CI/CD (`main` branch push) and flash rebuilt firmware onto ESP32-S3 (`idf.py -p <PORT> flash`).
 2. Confirm container time shows `MYT` (`Asia/Kuala_Lumpur`, `+08:00`) matching Malaysia wall-clock time.
 3. Create **Direct Reminder** via Dashboard UI (one-time KL time 1 min ahead + Daily/Weekly pill) -> verify instant OLED + speaker reminder at exact second, plus immediate voice follow-up (*"snooze 5 minutes"*).
 4. Create **AI Agent Task** via Telegram & Voice (*"Check how many unread emails I have every morning at 8 AM"*, *"Turn off the white LED in 1 minute"*) -> verify tool execution, Dashboard updates, and Telegram delivery even while ESP32 is unplugged for non-hardware agent tasks.

@@ -4,7 +4,7 @@
 When ESPET detects a wake word, it attempts to notify the user on Telegram via `telegram_send_to_last_chat()`. However, the device currently drops the message with:
 `W (...) telegram: Skipping Telegram send for button event: no active Telegram chat ID yet`.
 
-The device operates in Hybrid Cloud Mode (`MIMI_CLOUD_LINK_ENABLE=1`). The Telegram bot token and the device binding (`-5358063159` ↔ `ESP-14C19F51F1EC`) exist only on the backend companion server (`espet-backend`). The backend currently never informs the ESP32 of its bound chat ID, and `telegram_send_to_last_chat()` on the ESP32 only works in standalone mode using a local bot token (which is empty in hybrid mode). This plan syncs the bound chat ID from backend to ESP32 on connection/binding, persists it in NVS, and routes outbound messages through `cloud_link_send_text()`.
+The device operates in Hybrid Cloud Mode (`MIMI_CLOUD_LINK_ENABLE=1`). The Telegram bot token and the device binding (`<TELEGRAM_CHAT_ID>` ↔ `<DEVICE_ID>`) exist only on the backend companion server (`espet-backend`). The backend currently never informs the ESP32 of its bound chat ID, and `telegram_send_to_last_chat()` on the ESP32 only works in standalone mode using a local bot token (which is empty in hybrid mode). This plan syncs the bound chat ID from backend to ESP32 on connection/binding, persists it in NVS, and routes outbound messages through `cloud_link_send_text()`.
 
 ## Approach
 
@@ -75,11 +75,11 @@ The device operates in Hybrid Cloud Mode (`MIMI_CLOUD_LINK_ENABLE=1`). The Teleg
    - Must build with zero errors.
 3. **End-to-End Live Check**:
    - Flash firmware to ESP32: `idf.py -p COM3 flash monitor`.
-   - On boot, observe log: `cloud gateway accepted this device; bound chat_id from gateway: -5358063159`.
+   - On boot, observe log: `cloud gateway accepted this device; bound chat_id from gateway: <TELEGRAM_CHAT_ID>`.
    - Trigger mic wake word ("Hi expert" / "Hi ESP").
-   - Observe log: `Device reply -> Telegram chat -5358063159: I heard you dy! Mic confirmed working.`
+   - Observe log: `Device reply -> Telegram chat <TELEGRAM_CHAT_ID>: I heard you dy! Mic confirmed working.`
    - Confirm Telegram app receives the message in the bound group/chat.
 
 ## Assumptions & Contingencies
-- **Assumptions**: The backend dashboard binding `-5358063159` ↔ `ESP-14C19F51F1EC` is already saved in `espet-backend/data/cloud_bindings.json`.
+- **Assumptions**: The backend dashboard binding `<TELEGRAM_CHAT_ID>` ↔ `<DEVICE_ID>` is already saved in `espet-backend/data/cloud_bindings.json`.
 - **Contingency**: If the device boots when backend is offline or before WiFi connects, `s_bound_chat_id` is restored from local NVS (`TG_LAST_CHAT_NVS_KEY`). Once backend reconnects, `hello_ack` refreshes the value.

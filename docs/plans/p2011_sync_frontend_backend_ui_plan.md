@@ -9,8 +9,8 @@ Ensure bidirectional real-time synchronization between the ESPET microcontroller
 1. **Target Device ID Mismatch**:
    - When the agent executes self-modification tools from the ESP32 (`/api/mcp/execute`), the firmware omitted the `X-Device-Id` header.
    - The backend defaulted `device_id` to `registry.get_latest_device_id()`.
-   - `registry.get_latest_device_id()` sorted by `last_seen` timestamp only, mistakenly targeting an offline mock test device (`ESP-TIME01`) instead of the active connected hardware device (`ESP-14C19F51F1EC`).
-   - Consequently, voice changes were saved to `config_ESP-TIME01.json`, while the frontend and physical device read `config_ESP-14C19F51F1EC.json`.
+   - `registry.get_latest_device_id()` sorted by `last_seen` timestamp only, mistakenly targeting an offline mock test device (`ESP-TIME01`) instead of the active connected hardware device (`<DEVICE_ID>`).
+   - Consequently, voice changes were saved to `config_ESP-TIME01.json`, while the frontend and physical device read `config_<DEVICE_ID>.json`.
 
 2. **Preset Content Mismatch**:
    - `PERSONALITY_PRESETS` in `custom_tools.py` only contained 4 presets (missing `minimalist`), and `scholar` had subtle text differences compared to `Personality.tsx`.
@@ -101,8 +101,8 @@ esp_http_client_set_header(client, "X-Device-Id", dev_id);
 
 ### Automated Verification
 1. **Backend & Device Targeting Test**:
-   - Run a Python test script simulating tool execution with `X-Device-Id: ESP-14C19F51F1EC`.
-   - Verify `config_ESP-14C19F51F1EC.json` is updated and `config_store.get_config("ESP-14C19F51F1EC")` returns the new preset.
+   - Run a Python test script simulating tool execution with `X-Device-Id: <DEVICE_ID>`.
+   - Verify `config_<DEVICE_ID>.json` is updated and `config_store.get_config("<DEVICE_ID>")` returns the new preset.
 2. **Frontend Build Verification**:
    - Run `npm run build:app` in `espet-backend/` to confirm clean compilation.
 3. **Firmware Build Verification**:

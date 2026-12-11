@@ -25,7 +25,7 @@ import httpx
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
 from auth.dashboard_auth import has_session, same_origin
-from auth.device_auth import verify_device_key
+from auth.device_auth import is_valid_device_key, verify_device_key
 from config import settings
 from api.mcp_normalizer import (
     is_upstream_tool_validation_error,
@@ -275,7 +275,7 @@ async def notify_device_sync(device_id: str) -> bool:
 @router.websocket("/ws/device")
 async def ws_device(websocket: WebSocket, key: str = Query("")):
     # --- auth ----------------------------------------------------------------
-    if not settings.device_api_key or key != settings.device_api_key:
+    if not is_valid_device_key(key):
         await websocket.accept()
         await websocket.close(code=4401)
         logger.warning("Device WS rejected: bad or missing device key")

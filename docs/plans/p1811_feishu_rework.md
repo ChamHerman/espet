@@ -4,7 +4,7 @@
 In the monitor CLI, outbound message delivery logs the following error on every cloud-routed reply:
 ```text
 W (257886) feishu: Cannot send: no credentials configured
-E (257886) mimi: Feishu send failed for -5358063159: ESP_ERR_INVALID_STATE
+E (257886) mimi: Feishu send failed for <TELEGRAM_CHAT_ID>: ESP_ERR_INVALID_STATE
 ```
 Root cause analysis revealed two intertwined issues:
 1. **Outbound Dispatch Fallthrough Bug in `main/mimi.c`**: In `outbound_dispatch_task`, the preprocessor directives for `MIMI_CLOUD_LINK_ENABLE` and Feishu were incorrectly structured:
@@ -18,7 +18,7 @@ Root cause analysis revealed two intertwined issues:
    #endif
                esp_err_t send_err = feishu_send_message(msg.chat_id, msg.content);
    ```
-   When `MIMI_CLOUD_LINK_ENABLE` is `1` (the default Hybrid Mode), the `#else` block was omitted, leaving `feishu_send_message(msg.chat_id, msg.content)` directly attached to the cloud dispatch block without any conditional check. Thus, every message sent to Telegram via Cloud (`chat_id = -5358063159`) erroneously triggered `feishu_send_message()` as well.
+   When `MIMI_CLOUD_LINK_ENABLE` is `1` (the default Hybrid Mode), the `#else` block was omitted, leaving `feishu_send_message(msg.chat_id, msg.content)` directly attached to the cloud dispatch block without any conditional check. Thus, every message sent to Telegram via Cloud (`chat_id = <TELEGRAM_CHAT_ID>`) erroneously triggered `feishu_send_message()` as well.
 2. **Always-On Active Feishu Subsystem**: Even with no Feishu credentials configured, `feishu_bot_init()` and `feishu_bot_start()` were unconditionally executed at boot in `main/mimi.c`, Feishu serial CLI commands were registered, and captive portal WiFi onboarding exposed Feishu fields.
 
 This plan archives Feishu integration across the firmware, fixes the outbound dispatch routing logic, and introduces an ESP-IDF Kconfig (`CONFIG_ESPET_ENABLE_FEISHU`) toggle in `sdkconfig` (default `n` / disabled). When disabled, all Feishu code, tasks, commands, and allocations are compiled out entirely.

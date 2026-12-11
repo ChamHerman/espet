@@ -1211,7 +1211,7 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
         import base64
         from email import message_from_bytes
 
-        store.update_markdown("memory", "# Memory\n- Jeff Wong email: jeff.real@tarc.edu.my\n", "ESP-MAIL1")
+        store.update_markdown("memory", "# Memory\n- Jeff Wong email: jeff.real@test.invalid\n", "ESP-MAIL1")
         sent_raws: list[dict] = []
 
         class _FakeGmailClient:
@@ -1238,16 +1238,16 @@ class TestCronSchedules(unittest.IsolatedAsyncioTestCase):
             patch.object(custom_tools.token_store, "get_valid_credentials", AsyncMock(return_value=fake_creds)),
             patch.object(custom_tools.httpx, "AsyncClient", _FakeGmailClient),
         ):
-            # 1. Placeholder @example.com resolves from MEMORY.md to jeff.real@tarc.edu.my
+            # 1. Placeholder @example.com resolves from MEMORY.md to jeff.real@test.invalid
             res_found = await custom_tools.execute_gmail_send_email({
                 "device_id": "ESP-MAIL1",
                 "to": "jeff.wong@example.com",
                 "subject": "Patent",
                 "body": "Please email Dr. Wong.",
             })
-            self.assertIn("jeff.real@tarc.edu.my", res_found["result"])
+            self.assertIn("jeff.real@test.invalid", res_found["result"])
             msg1 = message_from_bytes(base64.urlsafe_b64decode(sent_raws[0]["raw"]))
-            self.assertEqual(msg1["To"], "jeff.real@tarc.edu.my")
+            self.assertEqual(msg1["To"], "jeff.real@test.invalid")
 
             # 2. Unknown recipient alerts Google OAuth owner instead of @example.com
             res_unknown = await custom_tools.execute_gmail_send_email({
