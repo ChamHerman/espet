@@ -1,6 +1,6 @@
 # ESPET — Backend / Firmware Roadmap (NOT implemented this session)
 
-This session was **frontend-only**: the dashboard was rebuilt as a React 19 +
+**Historical planning note, not current wiring guidance.** This session was **frontend-only**: the dashboard was rebuilt as a React 19 +
 antd 6 + `@lobehub/ui` SPA that consumes the *existing* FastAPI endpoints
 unchanged. Everything below was deliberately deferred. Each item is scoped so it
 can be picked up independently.
@@ -9,7 +9,7 @@ can be picked up independently.
 
 ## 1. GPIO pin remap (firmware + data) — HIGHEST PRIORITY
 
-The hardware was rewired. Authoritative map now in `.agent/ESPET_PINS.MD`.
+The hardware was rewired. For current assignments see the [authoritative pin map](../ESPET_PINS.MD).
 The firmware and all seed text still carry the **old** numbers, so the device is
 currently mis-wired relative to the docs. The new map:
 

@@ -2,7 +2,7 @@
 
 > Herman is the **proactive** half of ESPET: the embodied agent that initiates
 > helpful actions without being asked (per `AGENTS V3.MD` SPLIT v2, summarized
-> in `.agent/SYSTEM_OVERVIEW.md` §9). His research question: *how can an
+> in [the system overview](../SYSTEM_OVERVIEW.md) §9). His research question: *how can an
 > embodied agent initiate helpful actions and adapt without commands?*
 > His metrics: **trigger precision/recall**, **false-interruption rate**,
 > **memory retention**.

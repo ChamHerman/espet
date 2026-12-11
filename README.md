@@ -218,6 +218,7 @@ espet/
 │   ├── src/                       # Dashboard SPA source (React 19 + Ant Design 6 + @lobehub/ui)
 │   └── static/                    # Compiled SPA bundle, /stt debug bench & /static/ble_prov.html
 ├── docs/                          # Hardware runbooks, architecture notes & visual assets
+├── vault/                         # Archived plans, sketches & reference material
 ├── partitions.csv                 # 16 MB Flash table (2x3 MB OTA, 7.8 MB SPIFFS, 2 MB model)
 └── AGENTS.md                      # Canonical repository development guidelines
 ```
@@ -320,7 +321,7 @@ For isolated microphone and speaker diagnostics, visit `http://localhost:8000/st
 | Document | Description |
 |---|---|
 | [`AGENTS.md`](./AGENTS.md) | Canonical repo rules, FreeRTOS task layout, conventions & pinout |
-| [`.agent/SYSTEM_OVERVIEW.md`](./.agent/SYSTEM_OVERVIEW.md) | Detailed subsystem architecture & chronological change log |
+| [`docs/SYSTEM_OVERVIEW.md`](./docs/SYSTEM_OVERVIEW.md) | Detailed subsystem architecture & chronological change log |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Firmware internals, SPIFFS memory layout & gateway protocol |
 | [`docs/WIFI_BLE_PROVISIONING.md`](./docs/WIFI_BLE_PROVISIONING.md) | BLE Wi-Fi & backend provisioning guide (`PROV_ESPET_XXXX`, `ble_prov.html`) |
 | [`docs/CRON_ARCHITECTURE_DECISIONS.md`](./docs/CRON_ARCHITECTURE_DECISIONS.md) | Backend cron scheduler, quiet hours & delivery design |

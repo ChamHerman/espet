@@ -10,7 +10,7 @@
  * Full-duplex notes:
  *   Both channels are allocated as one TX+RX pair on I2S_NUM_0 (single
  *   i2s_new_channel call) so they share BCLK/WS — the two chips are wired
- *   to the same clock lines per .agent/ESPET_PINS.MD. Both channels stay
+ *   to the same clock lines per docs/ESPET_PINS.MD. Both channels stay
  *   ENABLED from init and are never toggled at runtime:
  *     - RX reads run continuously: the wake-word engine (voice_client.c)
  *       consumes the stream; command capture funnels into s_pcm_buf.

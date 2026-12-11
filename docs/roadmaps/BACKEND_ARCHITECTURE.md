@@ -2,7 +2,7 @@
 
 > **Purpose**: Detailed technical reference for the ESPET Customized Backend Server.
 > **Last updated**: 2026-08-04
-> **Status**: Design Phase (not yet built — see AGENTS v1.MD §6)
+> **Status**: Original backend design, not a description of the deployed service. See the [system overview](../SYSTEM_OVERVIEW.md) for implementation details.
 
 ---
 

@@ -34,7 +34,7 @@ static bool s_hw_ready;
  * NOTE: the ssd1306 component asserts on I2C write failure, so
  * keep the panel connected — unplugging it at runtime will
  * trigger the component assert.
- * Pins are fixed by the authoritative pin map (.agent/ESPET_PINS.MD):
+ * Pins are fixed by the authoritative pin map (docs/ESPET_PINS.MD):
  * SCL=2, SDA=1 via MIMI_GPIO_OLED_SCL/SDA. */
 static const uint8_t s_oled_addrs[2] = {0x3C, 0x3D};
 

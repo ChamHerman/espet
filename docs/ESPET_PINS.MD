@@ -17,9 +17,8 @@ Source of truth for GPIO assignments on the ESP32-S3-WROOM-1-N16R8.
 | Mic Power | INMP441 VCC | **5V** | — | — |
 | Mic Ground | INMP441 GND + L/R | **GND** | — | L/R tied low = left channel |
 
-**WHITE push button: REMOVED** (old GPIO 38 → now the I2S BCLK line). The camera
-snapshot trigger it used to provide no longer has a physical button; camera capture
-must be driven by the agent (tool call) or a future replacement input.
+The white button is unassigned. The green button on GPIO 41 handles both a
+short camera snap and a held push-to-talk query. GPIO 38 and 39 are I2S clocks.
 
 ## Camera Bus (OV2640 DVP)
 

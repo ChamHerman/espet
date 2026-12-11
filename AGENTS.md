@@ -100,8 +100,8 @@ The ESP32-S3 dual Xtensa LX7 cores strictly separate networking from agent compu
 │   └── tools/              # esbuild build script (build-app.mjs)
 ├── scripts/                # Platform setup and build helpers (setup_idf_*.sh, build_*.sh)
 ├── skills/deploy/scripts/  # Deployment orchestration (deploy.sh) and pre-flight check (validate.sh)
-├── docs/                   # Technical documentation, hardware test runbooks, integration guides
-└── .agent/                 # Architecture references, pin maps, and SOPs
+├── docs/                   # Architecture, wiring, SOPs, runbooks, and evaluation results
+└── vault/                  # Historical plans and prototypes; not build inputs
 ```
 
 ---
@@ -316,7 +316,7 @@ curl -X POST http://localhost:8000/api/mcp/execute \
 
 ## Hardware Pinout Reference
 
-Centrally configured in `main/mimi_config.h` and documented in `.agent/ESPET_PINS.MD`:
+Centrally configured in `main/mimi_config.h` and documented in `docs/ESPET_PINS.MD`:
 
 | Peripheral | Component | Pin | Protocol / Details |
 |---|---|---|---|
@@ -336,7 +336,7 @@ Centrally configured in `main/mimi_config.h` and documented in `.agent/ESPET_PIN
 
 ## SOP: Extending Capabilities
 
-Refer to `.agent/ADDING_TOOLS_SOP.md` when expanding system capabilities:
+Refer to `docs/ADDING_TOOLS_SOP.md` when expanding system capabilities:
 
 1. **Tier 1: Adding a Remote MCP Service (No C code)**:
    - Add service definition to `espet-backend/config/mcp_servers.json` with required OAuth scopes.
@@ -357,7 +357,7 @@ Refer to `.agent/ADDING_TOOLS_SOP.md` when expanding system capabilities:
 ## Session Memory Rule (Mandatory)
 
 Every update in feature/new implementation — regardless of size — MUST auto-update
-`.agent/SYSTEM_OVERVIEW.md` in the same change (no separate request needed).
+`docs/SYSTEM_OVERVIEW.md` in the same change (no separate request needed).
 
 - What to update: any section the change touches (architecture, API surface, file map,
   flows, limitations) plus a one-line entry in the "Recent Changes" log at the bottom

@@ -13,7 +13,7 @@
 > | **Backend** | Python 3.11+, FastAPI (`espet-backend/`) |
 > | **Dashboard** | Vanilla HTML/CSS/JS + anime.js (`espet-backend/static/`) |
 > | **LLM** | OpenAI-compatible endpoint (LM Studio / cloud) or Anthropic API |
-> | **Docs** | This file · `docs/ARCHITECTURE.md` (firmware detail) · `.agent/ESPET_PINS.MD` (wiring) |
+> | **Docs** | This file · [firmware architecture](ARCHITECTURE.md) · [wiring](ESPET_PINS.MD) |
 
 ---
 
@@ -181,7 +181,7 @@ wake-word models, esp-sr), 64 KB coredump.
 | White button | Push (input pull-up) | *Unassigned* | Disabled / unassigned |
 | Camera | OV2640 | (esp32-camera driver) | Snapshot + video for VLM questions |
 
-Full wiring reference: [`.agent/ESPET_PINS.MD`](./.agent/ESPET_PINS.MD), photo `esp32-pins.jpg`.
+Full wiring reference: [ESP32-S3 pin map](ESPET_PINS.MD) · [board reference photo](../vault/esp32-pins.jpg).
 
 ---
 
@@ -894,8 +894,9 @@ espet/
 │   └── data/config.json       live config (gitignored, seeded on first run)
 ├── DESIGN.MD                  dashboard design system doc (tokens, components, layout)
 ├── docs/ARCHITECTURE.md       firmware-deep architecture
-├── .agent/HERMAN_ROADMAP.MD   proactive-half gap analysis + prioritized roadmap
-└── .agent/ESPET_PINS.MD       wiring table
+├── docs/ESPET_PINS.MD         wiring table
+├── docs/roadmaps/             dated backend and proactive-assistant roadmaps
+└── vault/                     historical plans, prototypes, and reference material
 ```
 
 ---
@@ -915,8 +916,7 @@ The web dashboard + config sync span both halves (it configures Jeff's
 tools/auth *and* Herman's schedules/memory) — treat it as shared platform
 infrastructure in the reports, like L0.
 
-Herman's full gap analysis and prioritized roadmap of needed tools/functions:
-[`.agent/HERMAN_ROADMAP.MD`](./HERMAN_ROADMAP.MD).
+The [September 2026 proactive-assistant roadmap](roadmaps/HERMAN_ROADMAP.MD) records the original gap analysis for Herman's FYP.
 
 ---
 
@@ -956,6 +956,8 @@ guide is `scripts/benchmark_espet.md`.
 
 Append-only session log. Newest first. One line per change:
 `- YYYY-MM-DD — summary (files: ...)`.
+
+- 2026-12-11 — Consolidated the architecture, wiring, and tool references under `docs/`; historical project artifacts live in `vault/` (files: README.md, AGENTS.md, docs/, vault/).
 
 - 2026-12-08 — Removed unconfigurable separate `vision_model` so `/api/camera/vision-query` and `/api/camera/routed-vision-query` send images directly to the backend's configured LLM provider and model (`gateway_settings.llm_config()`), and hardened response extraction for `null` content, `<think>` blocks, and SSE streams (files: espet-backend/api/camera_router.py, espet-backend/services/gateway_settings.py, espet-backend/tests/test_camera_vision.py, .agent/SYSTEM_OVERVIEW.md).
 - 2026-12-07 — Added user-configurable Sleep / Quiet Hours across the backend proactive interruption gate (Backend Scheduler, 30-Min Heartbeat, and Proactive Vision with `suppress` and `silent` modes) and responsive `DESIGN.MD`-compliant dashboard UI on Device, Schedule, and Camera views (files: espet-backend/services/quiet_hours.py, espet-backend/config_store.py, espet-backend/api/config_router.py, espet-backend/api/cloud_router.py, espet-backend/services/camera_processor.py, espet-backend/api/camera_router.py, espet-backend/src/types.ts, espet-backend/src/api.ts, espet-backend/src/time.ts, espet-backend/src/components/Icon.tsx, espet-backend/src/global.css, espet-backend/src/views/Device.tsx, espet-backend/src/views/Schedule.tsx, espet-backend/src/views/Camera.tsx, espet-backend/static/index.html, espet-backend/static/vendor/app/, espet-backend/tests/test_quiet_hours.py, DESIGN.MD, .agent/SYSTEM_OVERVIEW.md).

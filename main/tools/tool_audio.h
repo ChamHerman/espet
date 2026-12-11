@@ -5,7 +5,7 @@
  *
  * Full-duplex TX+RX pair on I2S_NUM_0, both channels enabled from init.
  *
- * Hardware (ESP32 as master, per .agent/ESPET_PINS.MD):
+ * Hardware (ESP32 as master, per docs/ESPET_PINS.MD):
  *   GPIO 38  BCLK  — shared: ESP32 drives clock → INMP441 SCK + MAX98357A BCLK
  *   GPIO 39  WS    — shared: ESP32 drives WS    → INMP441 WS  + MAX98357A LRC
  *   GPIO 40  DIN   — INMP441 SD (data)   → ESP32 RX
