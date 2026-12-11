@@ -43,7 +43,8 @@ mmap_generate_*.h
 
 # Cache / Compiled
 .cache
-*.pyc
+__pycache__/
+*.py[co]
 *.bin
 *.log
 .pytest_cache/
