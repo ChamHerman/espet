@@ -52,7 +52,7 @@ class DashboardAuthMiddleware(BaseHTTPMiddleware):
         request.state.dashboard_authenticated = has_session(request)
         public = (
             method in {"GET", "HEAD"} and (
-                path in {"/health", "/login", "/static/brand/espet_logo.jpg"}
+                path in {"/health", "/login", "/static/brand/espet_logo.png"}
                 or normpath(path).startswith("/static/vendor/app/")
             )
         )
