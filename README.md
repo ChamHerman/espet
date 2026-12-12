@@ -30,7 +30,9 @@ An embodied, edge-cloud hybrid personal AI companion running pure-C FreeRTOS fir
 [Stack](#-technology-stack) ·
 [Architecture](#-system-architecture) ·
 [Hardware](#-hardware-pinout-reference) ·
-[Quick Start](#-quick-start) ·
+[Setup & Build](#-setup-build--flash) ·
+[Deployment](#-production-deployment-oracle-sg--kiri--caddy) ·
+[CI/CD](#-cicd-pipelines) ·
 [Docs](#-documentation)
 
 </div>
@@ -245,51 +247,132 @@ Configured in [`main/mimi_config.h`](./main/mimi_config.h) and [`main/tools/gpio
 
 ---
 
-## <img src="./docs/assets/icons/terminal.svg" alt="" width="20" height="20" align="absmiddle" /> Quick Start
+## <img src="./docs/assets/icons/terminal.svg" alt="" width="20" height="20" align="absmiddle" /> Setup, Build & Flash
 
 ### Prerequisites
-- **Hardware**: `ESP32-S3-WROOM-1-N16R8` (16 MB Flash / 8 MB Octal PSRAM) wired per the pinout table above
-- **Firmware Toolchain**: [ESP-IDF v5.5.4](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/get-started/) (`v5.5.4`)
-- **Backend Runtime**: Python `3.11+` (Node.js `18+` optional if rebuilding frontend assets under `espet-backend/src/`)
 
-### 1. Start the Companion Backend
+| Requirement | Details |
+|---|---|
+| **Hardware** | `ESP32-S3-WROOM-1-N16R8` (**16 MB QIO Flash / 8 MB Octal PSRAM**) wired per the [Hardware Pinout Reference](#-hardware-pinout-reference), plus a **USB-C data cable** |
+| **Firmware Toolchain** | [**ESP-IDF v5.5.4**](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/get-started/) (`idf.py --version` → `v5.5.4`) |
+| **Backend Runtime** | **Python 3.11+** (`espet-backend/`) |
+| **Frontend Rebuild** *(optional)* | **Node.js 18+** (only required if modifying `espet-backend/src/`; pre-built bundle in `espet-backend/static/vendor/app/` is checked into git) |
+
+<details>
+<summary><strong>Platform Toolchain Setup (Windows / Linux / macOS)</strong></summary>
+
+- **Windows (PowerShell / CMD)**: Install ESP-IDF `v5.5.4` via the Espressif Windows Installer, then activate in every new shell:
+  ```powershell
+  # PowerShell
+  . $env:IDF_PATH\export.ps1
+
+  # Command Prompt
+  %IDF_PATH%\export.bat
+  ```
+- **Ubuntu / Debian**: Use the repository helper scripts:
+  ```bash
+  ./scripts/setup_idf_ubuntu.sh
+  . "$HOME/.espressif/esp-idf-v5.5.4/export.sh"
+  # Or one-command build:
+  ./scripts/build_ubuntu.sh
+  ```
+- **macOS**: Use the repository helper scripts:
+  ```bash
+  ./scripts/setup_idf_macos.sh
+  . "$HOME/.espressif/esp-idf-v5.5.4/export.sh"
+  # Or one-command build:
+  ./scripts/build_macos.sh
+  ```
+
+</details>
+
+---
+
+### 1. Companion Backend Setup (Local Development)
+
+#### Option A: Python Virtual Environment
 
 ```bash
 cd espet-backend
 
-# Create virtual environment and install dependencies
+# 1. Create virtual environment & install dependencies
 python -m venv venv
 # Windows: venv\Scripts\activate
 source venv/bin/activate
 pip install -r requirements.txt
 
-# Configure environment variables (never commit .env!)
-# Set DASHBOARD_MASTER_PASSWORD, DEVICE_API_KEY, and optional LLM/Google/Groq/Telegram keys
+# 2. Configure environment variables (never commit .env!)
 cp .env.example .env
-
-# Run the FastAPI server on LAN (port 8000) with mDNS advertisement
-uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-Open the Web Control Center at `http://localhost:8000` (or `http://<YOUR_LAN_IP>:8000`).
-
-### 2. Configure & Flash Firmware (ESP32-S3)
-
-CMake automatically detects your workstation LAN IP (`HOST_IP` / `BACKEND_IP`) as a fallback while mDNS (`_espet._tcp`) handles runtime LAN discovery. Set your `ESPET_BACKEND_API_KEY` locally in `sdkconfig` (gitignored) to match `DEVICE_API_KEY` in `espet-backend/.env`:
+Edit `espet-backend/.env` and set the required values:
+- **Core Auth**: `DASHBOARD_MASTER_PASSWORD` (Control Center login) and `DEVICE_API_KEY` (shared Bearer secret matching firmware `CONFIG_ESPET_BACKEND_API_KEY`).
+- **Google Workspace** *(optional)*: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` (`http://localhost:8000/auth/google/callback` for local dev).
+- **Hybrid Cloud Gateway** *(optional)*: `CLOUD_GATEWAY_ENABLED=true`, `TELEGRAM_BOT_TOKEN`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`.
+- **Voice STT** *(optional)*: `GROQ_API_KEY` for Groq Whisper (`whisper-large-v3-turbo`), or local `faster-whisper` (`VOICE_STT_MODEL=base`, `VOICE_STT_DEVICE=cpu`, `VOICE_STT_COMPUTE_TYPE=int8`).
 
 ```bash
-# Activate ESP-IDF v5.5.4 environment first
-idf.py set-target esp32s3
-
-# Set CONFIG_ESPET_BACKEND_API_KEY under "ESPET Configuration" (matches backend DEVICE_API_KEY)
-idf.py menuconfig
-
-# Full clean & build (mandatory after partition or sdkconfig changes)
-idf.py fullclean && idf.py build
-
-# Flash over Native USB JTAG / UART port
-idf.py -p <PORT> flash monitor
+# 3. Run the FastAPI server on LAN (port 8000) with mDNS (_espet._tcp)
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
+
+#### Option B: Docker Compose (Local)
+
+```bash
+cd espet-backend
+cp .env.example .env   # Fill in secrets
+mkdir -p data db .cache
+docker compose up -d --build
+```
+
+Open the Control Center at `http://localhost:8000` (or `http://<YOUR_LAN_IP>:8000`).
+
+> **Rebuilding the Frontend SPA (optional)**: Only needed if you edit `espet-backend/src/**`:
+> ```bash
+> cd espet-backend
+> npm install --legacy-peer-deps
+> npm run build:app
+> ```
+
+---
+
+### 2. Firmware Configuration (`sdkconfig`), Build, Flash & Monitor
+
+The repository ships with [`sdkconfig.defaults`](./sdkconfig.defaults), [`sdkconfig.defaults.esp32s3`](./sdkconfig.defaults.esp32s3), and [`partitions.csv`](./partitions.csv) pre-configured for **16 MB QIO Flash**, **8 MB Octal PSRAM (80 MHz)**, **240 MHz CPU**, dual **3 MB OTA** slots (`ota_0`/`ota_1`), **7.8 MB SPIFFS**, and a **2 MB `model` partition** for ESP-SR WakeNet. During CMake configure, [`main/CMakeLists.txt`](./main/CMakeLists.txt) also auto-detects your workstation LAN IP (`HOST_IP` / `BACKEND_IP`) as a fallback while mDNS (`_espet._tcp`) handles runtime discovery.
+
+1. **Set target & configure secrets (`sdkconfig` is gitignored)**:
+   ```bash
+   # Activate ESP-IDF v5.5.4 first
+   idf.py set-target esp32s3
+
+   # Navigate to: ESPET Configuration → Backend Device API Key
+   # Set CONFIG_ESPET_BACKEND_API_KEY to match DEVICE_API_KEY in espet-backend/.env
+   # (Optional) Toggle CONFIG_ESPET_ENABLE_FEISHU if using Feishu/Lark
+   idf.py menuconfig
+   ```
+
+2. **Clean build** *(mandatory after editing `partitions.csv` or `sdkconfig.defaults*`)*:
+   ```bash
+   idf.py fullclean && idf.py build
+   ```
+
+3. **Identify your USB port** *(ESP32-S3 boards expose two USB-C ports)*:
+
+   | Port | Hardware | Purpose | Device Path |
+   |---|---|---|---|
+   | **Native USB (USB Serial/JTAG)** | `GPIO 19/20` | High-speed flashing (`2,000,000` baud) & JTAG | Windows: `COMx` (USB JTAG) · Linux: `/dev/ttyACM*` · macOS: `/dev/cu.usbmodem*` |
+   | **External UART (CP2102/CH340)** | `GPIO 43/44` | Interactive Serial REPL (`115,200` baud) | Windows: `COMx` (CP210x) · Linux: `/dev/ttyUSB*` · macOS: `/dev/cu.usbserial*` |
+
+4. **Flash & Monitor**:
+   ```bash
+   # Flash firmware + SPIFFS + WakeNet model partition and attach serial monitor
+   idf.py -p <PORT> flash monitor
+   ```
+   - Press `Ctrl+]` to exit the monitor.
+   - If flashing fails with `port is busy`, close any open serial monitor holding the COM/`usbmodem` port and retry.
+   - **Wi-Fi OTA Updates**: After the initial USB flash, subsequent firmware updates can be served over HTTP and applied wirelessly via the OTA endpoint/CLI (`mimiclaw.bin`).
+
+---
 
 ### 3. Wireless Provisioning (BLE) or Serial CLI Setup
 
@@ -303,8 +386,11 @@ espet> config_show
 espet> wifi_status
 ```
 
-### 4. Hardware Smoke Tests
+---
 
+### 4. Verification & Hardware Smoke Tests
+
+On the **UART Serial REPL**:
 ```text
 espet> tool_exec gpio_read '{"pin":41}'              # Read Green Push Button state
 espet> tool_exec audio_play_tone "{}"                # Test speaker (440 Hz sine wave)
@@ -312,7 +398,100 @@ espet> tool_exec audio_record_test "{}"              # Test INMP441 microphone c
 espet> heap_info                                     # Inspect SRAM & PSRAM headroom
 ```
 
+On the **Backend**:
+```bash
+curl -sf http://localhost:8000/health
+```
+
 For isolated microphone and speaker diagnostics, visit `http://localhost:8000/stt` in your browser.
+
+---
+
+## <img src="./docs/assets/icons/server.svg" alt="" width="20" height="20" align="absmiddle" /> Production Deployment (Oracle SG + Kiri + Caddy)
+
+For 24/7 cloud hosting with ~5–15 ms RTT from Southeast Asia, `espet-backend` is designed for **Oracle Cloud Infrastructure (OCI) Always Free** (`ap-singapore-1`, 2 ARM64 OCPUs / 8 GB RAM) running **Kiri** (`libracoder/kiri`, or standard Docker Compose), **Host Caddy** for automatic Let's Encrypt HTTPS/WSS, and **Cloudflare DNS-Only (Grey Cloud)**.
+
+```text
+ESP32-S3 / Browser ──HTTPS/WSS──▶ Cloudflare DNS (Grey Cloud) ──▶ Host Caddy (:80/:443, flush_interval -1)
+                                                                       │ 127.0.0.1:8000
+                                                                       ▼
+                                                                 Kiri Container (espet-backend)
+                                                                 ├─ ./db (espet.db, tokens.db)
+                                                                 ├─ ./data (Memory & Config)
+                                                                 └─ ./.cache (Whisper & FastEmbed)
+```
+
+1. **Oracle Cloud VCN & Host Firewall**:
+   - In **OCI Console → VCN → Public Subnet → Default Security List**, add ingress rules for TCP `80` and `443` from `0.0.0.0/0`.
+   - SSH into the VPS as `ubuntu`, allow ports `80`/`443` + container bridge `172.16.0.0/12` in `iptables`, and add a 2 GB swapfile:
+     ```bash
+     sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+     sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+     sudo iptables -I INPUT 1 -s 172.16.0.0/12 -j ACCEPT
+     sudo iptables -I FORWARD 1 -s 172.16.0.0/12 -j ACCEPT
+     sudo iptables -I FORWARD 1 -d 172.16.0.0/12 -j ACCEPT
+     sudo netfilter-persistent save || true
+
+     sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+     echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+     ```
+
+2. **Install Kiri & Host Caddy**:
+   ```bash
+   curl -fsSL https://runkiri.com/install.sh | bash
+   sudo kiri host-access ubuntu && newgrp kiri
+   sudo apt update && sudo apt install -y caddy git curl
+   ```
+   *(Standard Docker + `docker-compose-v2` works identically as a drop-in fallback.)*
+
+3. **Cloudflare DNS & Reverse Proxy**:
+   - Create a Cloudflare `A` record (e.g. `espet.yourdomain.com` → `<ORACLE_VPS_IP>`) with **Proxy status: DNS only (Grey Cloud)**.
+   - Clone into `/home/ubuntu/espet` (required by GitHub Actions) and configure [`espet-backend/deploy/Caddyfile`](./espet-backend/deploy/Caddyfile):
+     ```bash
+     cd /home/ubuntu && git clone https://github.com/ChamHerman/espet.git
+     sudo cp /home/ubuntu/espet/espet-backend/deploy/Caddyfile /etc/caddy/Caddyfile
+     # Replace espet.yourdomain.com with your domain, then:
+     sudo caddy validate --config /etc/caddy/Caddyfile
+     sudo systemctl enable --now caddy && sudo systemctl reload caddy
+     ```
+
+4. **Configure Production `.env` & Launch**:
+   ```bash
+   cd /home/ubuntu/espet/espet-backend
+   mkdir -p data db .cache && cp .env.example .env
+   # Set DEVICE_API_KEY, DASHBOARD_MASTER_PASSWORD, GOOGLE_REDIRECT_URI=https://espet.yourdomain.com/auth/google/callback,
+   # VOICE_STT_MODEL=base, VOICE_STT_DEVICE=cpu, VOICE_STT_COMPUTE_TYPE=int8, and optional CLOUD_GATEWAY_ENABLED=true
+   nano .env
+   kiri compose up -d --build
+   ```
+
+5. **Cut Over OAuth & ESP32-S3 (No Re-flash Required)**:
+   - Add `https://espet.yourdomain.com/auth/google/callback` to **Google Cloud Console → Authorized redirect URIs**.
+   - Point the ESP32-S3 to your HTTPS domain via Serial CLI (`set_backend https://espet.yourdomain.com`) or Web Bluetooth (`ble_prov.html`). All firmware clients automatically map `https://` → `wss://` using the embedded certificate bundle.
+
+See [`docs/ORACLE_KIRI_DEPLOYMENT.md`](./docs/ORACLE_KIRI_DEPLOYMENT.md) for the complete runbook, latency benchmarks, and troubleshooting log.
+
+---
+
+## <img src="./docs/assets/icons/wrench.svg" alt="" width="20" height="20" align="absmiddle" /> CI/CD Pipelines
+
+The repository includes three automated GitHub Actions workflows under [`.github/workflows/`](./.github/workflows/):
+
+| Workflow | Trigger | Runner / Environment | What It Does |
+|---|---|---|---|
+| [`build.yml`](./.github/workflows/build.yml) | Every `push` & `pull_request` | `espressif/idf:v5.5.4` container | Runs `idf.py set-target esp32s3 && idf.py fullclean && idf.py build` to verify firmware compilation |
+| [`deploy-backend.yml`](./.github/workflows/deploy-backend.yml) | `push` to `main` (`espet-backend/**`) or `workflow_dispatch` | `ubuntu-latest` → SSH to VPS | Syncs `~/espet` on the Oracle VPS, runs `kiri compose up -d --build`, and polls `http://127.0.0.1:8000/health` |
+| [`release.yml`](./.github/workflows/release.yml) | `push` tag `v*` | `espressif/idf:v5.5.4` container | Builds firmware, merges 16 MB QIO flash image (`esptool.py merge_bin`), and publishes a GitHub Release with merged & individual `.bin` files |
+
+### Required GitHub Actions Secrets (for `deploy-backend.yml`)
+
+In **GitHub Repository → Settings → Secrets and variables → Actions**, configure:
+
+| Secret | Value |
+|---|---|
+| `ORACLE_VM_HOST` | Public IPv4 address of your Oracle Cloud VPS |
+| `ORACLE_VM_USER` | `ubuntu` |
+| `ORACLE_VM_SSH_KEY` | Full private SSH key (`.key` / `.pem`) for the VPS |
 
 ---
 
@@ -327,6 +506,8 @@ For isolated microphone and speaker diagnostics, visit `http://localhost:8000/st
 | [`docs/CRON_ARCHITECTURE_DECISIONS.md`](./docs/CRON_ARCHITECTURE_DECISIONS.md) | Backend cron scheduler, quiet hours & delivery design |
 | [`docs/long_term_memory_accuracy.md`](./docs/long_term_memory_accuracy.md) | Hybrid & semantic vector memory accuracy benchmarks |
 | [`docs/telegram_hardware_testing.md`](./docs/telegram_hardware_testing.md) | Physical button, Telegram & hardware end-to-end verification runbook |
+| [`docs/ORACLE_KIRI_DEPLOYMENT.md`](./docs/ORACLE_KIRI_DEPLOYMENT.md) | Production deployment runbook (Oracle Cloud SG + Kiri + Caddy + Cloudflare) |
+| [`docs/ADDING_TOOLS_SOP.md`](./docs/ADDING_TOOLS_SOP.md) | Step-by-step SOP for adding remote MCP, Python, and local C hardware tools |
 
 ---
 
