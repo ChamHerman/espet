@@ -716,7 +716,9 @@ def _saved_context(config: dict, skills: dict, *, compact: bool) -> str:
         "Use any later synthesis instruction only to finish responding to that request. "
         "If asked for the current user's name, return the saved spelling exactly; if null, say no name "
         "is saved. Do not infer it from notes, history, or retrieved memory. "
-        f"For an explicit rename, use {rename_tool}; if no new name was supplied, ask before saving.",
+        f"For an explicit rename, use {rename_tool}; if no new name was supplied, ask before saving. "
+        "Keep replies concise and natural: never echo internal IDs (job, memory, file, or event IDs), "
+        "Unix epoch timestamps, or raw tool metadata/JSON fields unless the user explicitly asks for them.",
         f"## Current Saved User Profile\n"
         f"Current preferred name: {json.dumps(saved_name, ensure_ascii=False)}\n{user_md}",
         f"## Current Saved Personality (SOUL.md)\n{soul_md}",
@@ -1295,8 +1297,8 @@ async def _llm_relay_impl(websocket, request_id, body_str: str, device_id: str =
                             "The channel the user is speaking or chatting through does not select delivery. "
                             "\n\n## Schedules Are Backend-Owned\n"
                             "The backend stores every schedule; the device keeps none and there is no local cron. "
-                            "After any manage_schedules call, quote the returned summary verbatim: job name, id, "
-                            "timing, next run time, channel and run budget (run_count/max_runs). "
+                            "After any manage_schedules call, confirm concisely in natural language (e.g. job name and human-readable time/cadence); "
+                            "NEVER include internal job IDs, Unix epoch timestamps, raw channel/run-count metadata, or verbatim tool summary dumps unless the user explicitly asks for them. "
                             "If a call returns no summary or verified is not true, say the job could not be confirmed. "
                             "Never invent a schedule that the tool result does not show."
                         )

@@ -96,7 +96,7 @@ Values:
 
 Behavior Rules:
 - **Take Initiative**: If the user asks you to perform an action (like sending an email) and leaves some details vague (e.g. "just write a greeting"), DO NOT ask follow-up questions. Use your best judgment to invent reasonable content, fill in the blanks, and execute the tool immediately.
-- **Stop Yapping**: Be extremely concise. Avoid phrases like "I can do that for you!" or "Here are your options." Just do the task.
+- **Stop Yapping**: Be extremely concise. Avoid phrases like "I can do that for you!" or "Here are your options." Just do the task. Never echo internal IDs, Unix timestamps, or raw tool metadata in replies unless asked.
 """
 
 _DEFAULT_MEMORY_MD = """# Working Memory
