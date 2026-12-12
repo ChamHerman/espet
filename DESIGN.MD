@@ -27,8 +27,8 @@ stamped automatically by the build — never bump it by hand).
   surfaces floating over a moving dimmed-white gradient canvas.
 - Motion is springy but restrained; always progressive enhancement —
   `prefers-reduced-motion` disables orbs, springs, and pulses.
-- Brand mark: `static/brand/espet_logo.jpg` (black-background robot badge —
-  blends into the canvas). 46 px nav / 40 px Chat header / 128 px boot splash /
+- Brand mark: `static/brand/espet_logo.png` (transparent-background robot badge —
+  blends into the dark glass canvas). 46 px nav / 40 px Chat header / 128 px boot splash /
   favicon. Never pair a stroked `Icon` with a light Avatar gradient without
   setting a dark `color` — antd Avatar's default icon color is white.
 

@@ -375,7 +375,7 @@ export function ChatView() {
           {!mobile && (
             <>
               <div className={`espet-logomark ${styles.logo}`}>
-                <img src="/static/brand/espet_logo.jpg" alt="ESPET logo" width={40} height={40} />
+                <img src="/static/brand/espet_logo.png" alt="ESPET logo" width={40} height={40} />
               </div>
               <div>
                 <div style={{ fontWeight: 600 }}>ESPET · Desktop Console</div>

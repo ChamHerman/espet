@@ -254,7 +254,7 @@ function BrandMark() {
       whileTap={reduce ? undefined : { scale: 0.92 }}
       transition={{ type: "spring", stiffness: 400, damping: 12 }}
     >
-      <img src="/static/brand/espet_logo.jpg" alt="ESPET logo" width={46} height={46} />
+      <img src="/static/brand/espet_logo.png" alt="ESPET logo" width={46} height={46} />
     </motion.span>
   );
 }

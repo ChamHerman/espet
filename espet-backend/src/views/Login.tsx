@@ -17,7 +17,7 @@ export function Login() {
       <main className="espet-login">
         <Card className="espet-login-card">
           <form method="post" action="/login" onSubmit={() => setSubmitting(true)}>
-            <img src="/static/brand/espet_logo.jpg" alt="" width="48" height="48" />
+            <img src="/static/brand/espet_logo.png" alt="" width="48" height="48" />
             <h1>Sign in to ESPET</h1>
             {message && <Alert type="error" message={message} showIcon />}
             <label htmlFor="master-password">Master password</label>
